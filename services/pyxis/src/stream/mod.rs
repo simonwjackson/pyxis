@@ -24,7 +24,7 @@ use tokio_util::io::ReaderStream;
 use crate::accounts::SCOPE_ACCOUNT_READ;
 use crate::api::AppState;
 use crate::db::store::AccountId;
-use crate::media::{ResolveOutcome, ResolvedLocation};
+use crate::media::{media_mime_type, ResolveOutcome, ResolvedLocation};
 use crate::plugin_credentials::CredentialVault;
 use crate::plugins::host::PluginHost;
 use crate::rpc::contract::RpcFailure;
@@ -566,27 +566,6 @@ fn format_matches_selected(format: Option<&str>, selected_format: Option<&str>) 
     format == selected || format.starts_with(&format!("{selected}/"))
 }
 
-pub(crate) fn media_mime_type(format: Option<&str>) -> &'static str {
-    let format = format.unwrap_or_default().to_ascii_lowercase();
-    if format.contains("webm") {
-        "audio/webm"
-    } else if format.contains("mp4") || format.contains("m4a") {
-        "audio/mp4"
-    } else if format.contains("aac") {
-        "audio/aac"
-    } else if format.contains("mp3") {
-        "audio/mpeg"
-    } else if format.contains("ogg") || format.contains("opus") {
-        "audio/ogg"
-    } else if format.contains("flac") {
-        "audio/flac"
-    } else if format.contains("wav") {
-        "audio/wav"
-    } else {
-        "application/octet-stream"
-    }
-}
-
 fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(header::AUTHORIZATION)?
@@ -625,14 +604,6 @@ fn failure(status: StatusCode, failure: RpcFailure) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn media_mime_mapping_is_shared_by_http_and_output_metadata() {
-        assert_eq!(media_mime_type(Some("aac")), "audio/aac");
-        assert_eq!(media_mime_type(Some("m4a/mp4a.40.2")), "audio/mp4");
-        assert_eq!(media_mime_type(Some("webm/opus")), "audio/webm");
-        assert_eq!(media_mime_type(Some("flac")), "audio/flac");
-    }
 
     #[test]
     fn parses_open_ended_and_suffix_ranges() {

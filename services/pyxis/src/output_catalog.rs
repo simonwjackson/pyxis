@@ -717,7 +717,7 @@ impl OutputCatalog {
             (
                 "mimeType".to_string(),
                 Value::String(
-                    crate::stream::media_mime_type(resolved_format.as_deref()).to_string(),
+                    crate::media::media_mime_type(resolved_format.as_deref()).to_string(),
                 ),
             ),
         ]);

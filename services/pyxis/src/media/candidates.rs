@@ -282,34 +282,15 @@ impl CandidateRepository {
         live_plugin_ids: &BTreeSet<String>,
         local: &LocalMediaStore,
     ) -> Result<ResolveOutcome, CandidateError> {
-        let mut candidates = self.list_for_track(account, track_id)?;
+        let candidates = self.list_for_track(account, track_id)?;
         let settings = crate::accounts::settings::read(&self.store, account)?;
-        let priority = |candidate: &MediaCandidate| match &candidate.location {
-            CandidateLocation::Plugin { plugin_id, .. } => settings
-                .source_priority
-                .iter()
-                .position(|id| id == plugin_id)
-                .unwrap_or(usize::MAX),
-            CandidateLocation::Local { .. } => 0,
-        };
-        candidates.sort_by(|left, right| {
-            right
-                .fidelity
-                .cmp(&left.fidelity)
-                .then_with(|| is_local(right).cmp(&is_local(left)))
-                .then_with(|| priority(left).cmp(&priority(right)))
-                .then_with(|| right.id.cmp(&left.id))
-        });
-
-        for candidate in candidates {
-            if let ResolveOutcome::Ready(candidate) =
-                resolve_candidate(candidate, account, live_plugin_ids, local)?
-            {
-                return Ok(ResolveOutcome::Ready(candidate));
-            }
-        }
-
-        Ok(ResolveOutcome::Unavailable)
+        resolve_best(
+            candidates,
+            &settings.source_priority,
+            account,
+            live_plugin_ids,
+            local,
+        )
     }
 
     pub(crate) fn best_local_fidelity(
@@ -382,6 +363,42 @@ impl CandidateRepository {
         )?;
         Ok(())
     }
+}
+
+/// Picks the candidate that playback uses: the highest fidelity first, then a local file, then
+/// the account's source priority, then the newest id. The first one that can play now wins.
+fn resolve_best(
+    mut candidates: Vec<MediaCandidate>,
+    source_priority: &[String],
+    account: &AccountId,
+    live_plugin_ids: &BTreeSet<String>,
+    local: &LocalMediaStore,
+) -> Result<ResolveOutcome, CandidateError> {
+    let priority = |candidate: &MediaCandidate| match &candidate.location {
+        CandidateLocation::Plugin { plugin_id, .. } => source_priority
+            .iter()
+            .position(|id| id == plugin_id)
+            .unwrap_or(usize::MAX),
+        CandidateLocation::Local { .. } => 0,
+    };
+    candidates.sort_by(|left, right| {
+        right
+            .fidelity
+            .cmp(&left.fidelity)
+            .then_with(|| is_local(right).cmp(&is_local(left)))
+            .then_with(|| priority(left).cmp(&priority(right)))
+            .then_with(|| right.id.cmp(&left.id))
+    });
+
+    for candidate in candidates {
+        if let ResolveOutcome::Ready(candidate) =
+            resolve_candidate(candidate, account, live_plugin_ids, local)?
+        {
+            return Ok(ResolveOutcome::Ready(candidate));
+        }
+    }
+
+    Ok(ResolveOutcome::Unavailable)
 }
 
 fn resolve_candidate(

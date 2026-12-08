@@ -3,6 +3,7 @@
 pub mod candidates;
 pub mod fidelity;
 pub mod import_local;
+pub mod mime;
 pub mod probe;
 pub mod store;
 
@@ -16,6 +17,7 @@ pub use candidates::{
     ResolvedCandidate, ResolvedLocation,
 };
 pub use fidelity::Fidelity;
+pub use mime::media_mime_type;
 pub use store::MediaFileStatus;
 
 use candidates::{CandidateError, CandidateRepository};
