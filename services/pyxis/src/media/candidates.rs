@@ -1,6 +1,6 @@
 //! Playable candidates and quality-first resolution.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -291,6 +291,44 @@ impl CandidateRepository {
             live_plugin_ids,
             local,
         )
+    }
+
+    /// Resolves many tracks with one read of the candidates and settings. Each requested id
+    /// gets the outcome `resolve` would return for it now; an id with no candidate is
+    /// `Unavailable`.
+    pub fn resolve_many<'a>(
+        &self,
+        account: &AccountId,
+        track_ids: impl IntoIterator<Item = &'a str>,
+        live_plugin_ids: &BTreeSet<String>,
+        local: &LocalMediaStore,
+    ) -> Result<BTreeMap<String, ResolveOutcome>, CandidateError> {
+        let mut grouped: BTreeMap<String, Vec<MediaCandidate>> = track_ids
+            .into_iter()
+            .map(|id| (id.to_owned(), Vec::new()))
+            .collect();
+        if grouped.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        for candidate in self.list(account)? {
+            if let Some(candidates) = grouped.get_mut(&candidate.track_id) {
+                candidates.push(candidate);
+            }
+        }
+        let settings = crate::accounts::settings::read(&self.store, account)?;
+        grouped
+            .into_iter()
+            .map(|(track_id, candidates)| {
+                let outcome = resolve_best(
+                    candidates,
+                    &settings.source_priority,
+                    account,
+                    live_plugin_ids,
+                    local,
+                )?;
+                Ok((track_id, outcome))
+            })
+            .collect()
     }
 
     pub(crate) fn best_local_fidelity(

@@ -606,7 +606,16 @@ describe("albums", () => {
     const database = await openWorkerDatabase({ engine: createMemoryEngine() })
     await database.putAlbum({
       ...album("album-1"),
-      tracks: [{ id: "old-track", title: "Old", artist: "Artist", trackNumber: 1, revision: 1 }],
+      tracks: [
+        {
+          id: "old-track",
+          title: "Old",
+          artist: "Artist",
+          trackNumber: 1,
+          revision: 1,
+          playableFormat: { status: "unavailable" as const },
+        },
+      ],
     })
     await database.putOfflineMedium({
       id: "old-track",
@@ -621,7 +630,16 @@ describe("albums", () => {
 
     await database.putAlbum({
       ...album("album-1", 2),
-      tracks: [{ id: "new-track", title: "New", artist: "Artist", trackNumber: 1, revision: 1 }],
+      tracks: [
+        {
+          id: "new-track",
+          title: "New",
+          artist: "Artist",
+          trackNumber: 1,
+          revision: 1,
+          playableFormat: { status: "unavailable" as const },
+        },
+      ],
     })
 
     expect(await database.offlineMedium("old-track")).toMatchObject({ albumIds: [] })

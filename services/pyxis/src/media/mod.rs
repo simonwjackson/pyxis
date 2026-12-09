@@ -7,7 +7,7 @@ pub mod mime;
 pub mod probe;
 pub mod store;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::db::store::{AccountId, Store};
@@ -190,6 +190,18 @@ impl Media {
         Ok(self
             .candidates
             .resolve(account, track_id, live_plugin_ids, &self.local)?)
+    }
+
+    /// `resolve` for many tracks at once, with one read of the candidates.
+    pub fn resolve_many<'a>(
+        &self,
+        account: &AccountId,
+        track_ids: impl IntoIterator<Item = &'a str>,
+        live_plugin_ids: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, ResolveOutcome>, MediaError> {
+        Ok(self
+            .candidates
+            .resolve_many(account, track_ids, live_plugin_ids, &self.local)?)
     }
 
     pub fn touch_local(

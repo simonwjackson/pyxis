@@ -654,7 +654,16 @@ fn main() -> anyhow::Result<()> {
                 value.insert("kind".into(), PluginValue::String("remote".into()));
                 value.insert("url".into(), PluginValue::String(url));
                 value.insert("headers".into(), PluginValue::Object(BTreeMap::new()));
-                value.insert("format".into(), PluginValue::String("webm/opus".into()));
+                // ytmusic's yt-dlp shape by default; Pandora's fixed mp3 shape sets both knobs.
+                let format =
+                    std::env::var("PYXIS_LAB_STREAM_FORMAT").unwrap_or_else(|_| "webm/opus".into());
+                value.insert("format".into(), PluginValue::String(format));
+                if let Some(bitrate) = std::env::var("PYXIS_LAB_STREAM_BITRATE_KBPS")
+                    .ok()
+                    .and_then(|value| value.parse::<u64>().ok())
+                {
+                    value.insert("bitrateKbps".into(), PluginValue::Unsigned(bitrate));
+                }
                 value.insert("lossless".into(), PluginValue::Bool(false));
             }
         }

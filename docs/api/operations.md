@@ -240,6 +240,28 @@ list the matching album ids without writing.
 Every album carries a monotonic `revision`. Use it to reject stale writes and stale
 realtime frames rather than trusting arrival order.
 
+## Playable format
+
+Every source track (`source.search.run`, `source.album.get`, `source.playlist.tracks`,
+`source.track.related`, `source.track.details`, `source.station.next`) and every library
+track in an album response carries `playableFormat`. It states the format that
+`/stream/:trackId` serves for that track now. Pyxis takes it from the candidate `/stream`
+picks and from the same format record that sets `/stream`'s `Content-Type`.
+
+| `status` | Meaning |
+|---|---|
+| `known` | Pyxis holds the bytes. `value` has `candidateId`, `format` (`flac`, `mp3`, `webm/opus`, ...), `contentType` (what `/stream` sends) and `fidelity`. |
+| `atFetch` | The source plugin states the format only when `/stream` resolves the track. Read `/stream`'s `Content-Type`. `value` has `candidateId`. |
+| `unrecorded` | Pyxis holds the bytes without a format record. `/stream` sends `application/octet-stream`. |
+| `unavailable` | No candidate can play the track now. `/stream` answers `stream.unavailable`. |
+
+Today a YouTube Music or Pandora track is `atFetch`: yt-dlp chooses the format when the
+stream resolves, and Pandora reports its mp3 only at that point. A local file, such as an
+imported file or a fidelity upgrade, is `known`. `/stream` returns the candidate it served
+in `x-pyxis-candidate-id`. Compare it with `candidateId` to see whether a better candidate
+arrived between the listing and the fetch. A fidelity upgrade does not bump the album
+revision, so a stored album can state an older format than `/stream` serves.
+
 ## Outputs
 
 `output.targets.list` invokes one installed output plugin's discovery operation and returns

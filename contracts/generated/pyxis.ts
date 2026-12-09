@@ -449,6 +449,31 @@ export interface RpcAccountSettings {
 	sourcePriority: string[];
 }
 
+/**
+ * The format that `/stream/:trackId` serves for a track, as Pyxis knows it when it answers.
+ *
+ * Pyxis takes it from the candidate that `/stream` picks and from the same format record
+ * that sets `/stream`'s `Content-Type`. A source plugin states a remote format only when
+ * `/stream` resolves the track, so a remote track is `atFetch` and Pyxis does not guess.
+ * The statement is about the candidate it names. `/stream` names the candidate it served in
+ * `x-pyxis-candidate-id`, so a client can see when a better candidate arrived in between.
+ */
+export type RpcPlayableFormat =
+	/** Pyxis holds the bytes and their format. `/stream` sends `contentType`. */
+	| { status: "known", value: RpcKnownFormat }
+	/**
+	 * The source states the format only when `/stream` resolves the track. Read it from
+	 * `/stream`'s `Content-Type`.
+	 */
+	| { status: "atFetch", value: RpcPlayableCandidate }
+	/**
+	 * Pyxis holds the bytes but has no format record for them. `/stream` sends
+	 * `application/octet-stream`.
+	 */
+	| { status: "unrecorded", value: RpcPlayableCandidate }
+	/** No candidate can play the track now, so `/stream` answers `stream.unavailable`. */
+	| { status: "unavailable", value?: undefined };
+
 export interface RpcLibraryTrack {
 	id: string;
 	title: string;
@@ -457,6 +482,11 @@ export interface RpcLibraryTrack {
 	trackNumber?: number;
 	artworkUrl?: string;
 	revision: number;
+	/**
+	 * Read when the album is read. A fidelity upgrade can change it without a new album
+	 * revision, so a stored copy can be older than `/stream`.
+	 */
+	playableFormat: RpcPlayableFormat;
 }
 
 export interface RpcLibraryAlbum {
@@ -523,6 +553,15 @@ export interface RpcFidelity {
 	lossless: boolean;
 	bitrateKbps?: number;
 	sampleRateHz?: number;
+}
+
+export interface RpcKnownFormat {
+	candidateId: string;
+	/** The recorded format, for example `flac`, `mp3` or yt-dlp's `webm/opus`. */
+	format: string;
+	/** The media type `/stream` sends as `Content-Type` for this candidate. */
+	contentType: string;
+	fidelity: RpcFidelity;
 }
 
 export interface RpcListenAppendResult {
@@ -613,6 +652,10 @@ export interface RpcPairingCode {
 	expiresAt: string;
 }
 
+export interface RpcPlayableCandidate {
+	candidateId: string;
+}
+
 export interface RpcPlaylist {
 	id: string;
 	title: string;
@@ -674,6 +717,7 @@ export interface RpcSearchTrack {
 	trackNumber?: number;
 	artworkUrl?: string;
 	sourcePluginId: string;
+	playableFormat: RpcPlayableFormat;
 }
 
 export interface RpcSleepTimer {

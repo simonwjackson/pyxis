@@ -4,7 +4,9 @@
 //! receives a valid request plus its account context and always returns the matching
 //! operation tag. Domain failures become operation outcomes rather than framework errors.
 
+mod formats;
 mod sleep;
+pub(crate) use formats::TrackFormats;
 pub use sleep::SleepLane;
 
 use super::contract::{JournalEvent, ListenEventInput};
@@ -925,33 +927,49 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
                 ));
             }
             let limit = request.limit.unwrap_or(10).clamp(1, 50);
-            match state.sources.search(
-                &auth,
-                query,
-                limit,
-                request.exact_match.unwrap_or(false),
-                request.page.as_ref(),
-            ) {
-                Ok(SearchOutcome::InvalidCursor) => {
+            match state
+                .sources
+                .search(
+                    &auth,
+                    query,
+                    limit,
+                    request.exact_match.unwrap_or(false),
+                    request.page.as_ref(),
+                )
+                .and_then(|outcome| {
+                    let ids = match &outcome {
+                        SearchOutcome::Ready { tracks, .. } => tracks.as_slice(),
+                        _ => &[],
+                    };
+                    let formats = search_track_formats(state, &auth, ids)?;
+                    Ok((outcome, formats))
+                }) {
+                Ok((SearchOutcome::InvalidCursor, _)) => {
                     RpcResponse::SourceSearchRun(SourceSearchOutcome::Invalid(
                         RpcFailure::permanent("source.invalidCursor", "invalid search cursor"),
                     ))
                 }
-                Ok(SearchOutcome::NoSources) => {
+                Ok((SearchOutcome::NoSources, _)) => {
                     RpcResponse::SourceSearchRun(SourceSearchOutcome::NoSources)
                 }
-                Ok(SearchOutcome::Ready {
-                    tracks,
-                    albums,
-                    artists,
-                    playlists,
-                    pages,
-                    failures,
-                }) => RpcResponse::SourceSearchRun(SourceSearchOutcome::Ready(
+                Ok((
+                    SearchOutcome::Ready {
+                        tracks,
+                        albums,
+                        artists,
+                        playlists,
+                        pages,
+                        failures,
+                    },
+                    formats,
+                )) => RpcResponse::SourceSearchRun(SourceSearchOutcome::Ready(
                     RpcSourceSearchResult {
                         playlists,
                         pages: (!pages.is_empty()).then_some(pages),
-                        tracks: tracks.into_iter().map(rpc_search_track).collect(),
+                        tracks: tracks
+                            .into_iter()
+                            .map(|track| rpc_search_track(track, &formats))
+                            .collect(),
                         albums: albums
                             .into_iter()
                             .map(|album| RpcSourceAlbumSummary {
@@ -1020,11 +1038,15 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
                     )
                 }),
             ) {
-                Ok(album) => {
-                    let album = rpc_album(album);
-                    publish_album(state, &auth, &album);
-                    RpcResponse::LibraryAlbumAdd(AlbumAddOutcome::Ready(album))
-                }
+                Ok(album) => match library_album(state, &auth, album) {
+                    Ok(album) => {
+                        publish_album(state, &auth, &album);
+                        RpcResponse::LibraryAlbumAdd(AlbumAddOutcome::Ready(album))
+                    }
+                    Err(failure) => {
+                        RpcResponse::LibraryAlbumAdd(AlbumAddOutcome::Unavailable(failure))
+                    }
+                },
                 Err(LibraryError::InvalidAlbum) => {
                     RpcResponse::LibraryAlbumAdd(AlbumAddOutcome::Invalid(RpcFailure::permanent(
                         "library.invalidAlbum",
@@ -1070,7 +1092,10 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
                     .library
                     .query_albums(&state.album_cursors, &auth.account_id, request)
                 {
-                    Ok(page) => AlbumsQueryOutcome::Ready(rpc_album_page(page)),
+                    Ok(page) => match library_album_page(state, &auth, page) {
+                        Ok(page) => AlbumsQueryOutcome::Ready(page),
+                        Err(failure) => AlbumsQueryOutcome::Unavailable(failure),
+                    },
                     Err(LibraryError::InvalidQuery(message)) => AlbumsQueryOutcome::Invalid(
                         RpcFailure::permanent("library.invalidQuery", message),
                     ),
@@ -1141,7 +1166,10 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
                     .library
                     .shelf_albums(&state.album_cursors, &auth.account_id, request)
                 {
-                    Ok(page) => ShelfAlbumsListOutcome::Ready(rpc_album_page(page)),
+                    Ok(page) => match library_album_page(state, &auth, page) {
+                        Ok(page) => ShelfAlbumsListOutcome::Ready(page),
+                        Err(failure) => ShelfAlbumsListOutcome::Unavailable(failure),
+                    },
                     Err(LibraryError::InvalidQuery(message)) => ShelfAlbumsListOutcome::Invalid(
                         RpcFailure::permanent("library.invalidQuery", message),
                     ),
@@ -1155,9 +1183,12 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
                 return auth_required();
             };
             match state.library.list_albums(&auth.account_id) {
-                Ok(albums) => RpcResponse::LibraryAlbumsList(AlbumListOutcome::Ready(
-                    albums.into_iter().map(rpc_album).collect(),
-                )),
+                Ok(albums) => {
+                    RpcResponse::LibraryAlbumsList(match library_albums(state, &auth, albums) {
+                        Ok(albums) => AlbumListOutcome::Ready(albums),
+                        Err(failure) => AlbumListOutcome::Unavailable(failure),
+                    })
+                }
                 Err(error) => RpcResponse::LibraryAlbumsList(AlbumListOutcome::Unavailable(
                     library_failure(error),
                 )),
@@ -1170,7 +1201,7 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
             match request.command {
                 RpcAlbumCommand::TagsSet(command) => {
                     let outcome = match state.library.set_tags(&auth.account_id, &request.album_id, command.tags, auth.principal_id()) {
-                        Ok(Some(album)) => { let album = rpc_album(album); publish_album(state, &auth, &album); AlbumCommandOutcome::Applied(album) }
+                        Ok(Some(album)) => applied_album(state, &auth, album),
                         Ok(None) => AlbumCommandOutcome::Unknown,
                         Err(LibraryError::InvalidTags) => AlbumCommandOutcome::Unavailable(RpcFailure::permanent("library.invalidTags", "tags must contain at most 64 nonempty labels of at most 64 characters without control characters")),
                         Err(error) => AlbumCommandOutcome::Unavailable(library_failure(error)),
@@ -1232,9 +1263,7 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
                         auth.principal_id(),
                     ) {
                         Ok(Some(album)) => {
-                            let album = rpc_album(album);
-                            publish_album(state, &auth, &album);
-                            RpcResponse::LibraryAlbumCommandRun(AlbumCommandOutcome::Applied(album))
+                            RpcResponse::LibraryAlbumCommandRun(applied_album(state, &auth, album))
                         }
                         Ok(None) => {
                             RpcResponse::LibraryAlbumCommandRun(AlbumCommandOutcome::Unknown)
@@ -1618,8 +1647,11 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
             match state
                 .sources
                 .get_album(&auth, &request.plugin_id, &request.external_id)
-            {
-                Ok(album) => {
+                .and_then(|album| {
+                    let formats = search_track_formats(state, &auth, &album.tracks)?;
+                    Ok((album, formats))
+                }) {
+                Ok((album, formats)) => {
                     RpcResponse::SourceAlbumGet(SourceAlbumGetOutcome::Ready(RpcSourceAlbum {
                         external_id: album.external_id,
                         title: album.title,
@@ -1628,7 +1660,11 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
                         release_type: album.release_type,
                         artwork_url: album.artwork_url,
                         source_plugin_id: album.source_plugin_id,
-                        tracks: album.tracks.into_iter().map(rpc_search_track).collect(),
+                        tracks: album
+                            .tracks
+                            .into_iter()
+                            .map(|track| rpc_search_track(track, &formats))
+                            .collect(),
                     }))
                 }
                 Err(error) => RpcResponse::SourceAlbumGet(SourceAlbumGetOutcome::Unavailable(
@@ -1679,21 +1715,35 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
             let Some(auth) = auth else {
                 return auth_required();
             };
-            match state.stations.next(
-                &auth,
-                &request.plugin_id,
-                &request.station_id,
-                request.cursor.as_deref(),
-                request.limit,
-            ) {
-                Ok(StationNextOutcome::Ready(batch)) => RpcResponse::SourceStationNext(
+            match state
+                .stations
+                .next(
+                    &auth,
+                    &request.plugin_id,
+                    &request.station_id,
+                    request.cursor.as_deref(),
+                    request.limit,
+                )
+                .and_then(|outcome| {
+                    let ids = match &outcome {
+                        StationNextOutcome::Ready(batch) => batch.tracks.as_slice(),
+                        StationNextOutcome::UnknownStation => &[],
+                    };
+                    let formats = search_track_formats(state, &auth, ids)?;
+                    Ok((outcome, formats))
+                }) {
+                Ok((StationNextOutcome::Ready(batch), formats)) => RpcResponse::SourceStationNext(
                     SourceStationNextOutcome::Ready(RpcStationBatch {
-                        tracks: batch.tracks.into_iter().map(rpc_search_track).collect(),
+                        tracks: batch
+                            .tracks
+                            .into_iter()
+                            .map(|track| rpc_search_track(track, &formats))
+                            .collect(),
                         cursor: batch.cursor,
                         exhausted: batch.exhausted,
                     }),
                 ),
-                Ok(StationNextOutcome::UnknownStation) => {
+                Ok((StationNextOutcome::UnknownStation, _)) => {
                     RpcResponse::SourceStationNext(SourceStationNextOutcome::UnknownStation)
                 }
                 Err(error) => RpcResponse::SourceStationNext(
@@ -1724,8 +1774,26 @@ pub(crate) fn rpc_station(station: crate::stations::Station) -> RpcStation {
     }
 }
 
-pub(crate) fn rpc_search_track(track: crate::source_catalog::SearchTrack) -> RpcSearchTrack {
+/// Reads the playable formats of source tracks that a source call just registered.
+fn search_track_formats(
+    state: &AppState,
+    auth: &AuthContext,
+    tracks: &[crate::source_catalog::SearchTrack],
+) -> Result<TrackFormats, crate::source_catalog::SourceCatalogError> {
+    Ok(TrackFormats::read(
+        &state.media,
+        &state.plugins,
+        &auth.account_id,
+        tracks.iter().map(|track| track.id.as_str()),
+    )?)
+}
+
+pub(crate) fn rpc_search_track(
+    track: crate::source_catalog::SearchTrack,
+    formats: &TrackFormats,
+) -> RpcSearchTrack {
     RpcSearchTrack {
+        playable_format: formats.of(&track.id),
         id: track.id,
         external_id: track.external_id,
         title: track.title,
@@ -2566,14 +2634,61 @@ fn match_item(item: RpcMatchItem) -> MatchItem {
     }
 }
 
-fn rpc_album_page(page: crate::library::AlbumPage) -> crate::rpc::contract::RpcAlbumPage {
-    crate::rpc::contract::RpcAlbumPage {
-        albums: page.albums.into_iter().map(rpc_album).collect(),
+/// Builds wire albums with every track's playable format, read in one pass.
+///
+/// A write has already happened when this runs after one. Album add, tag set and artwork
+/// refresh are idempotent, so a retryable failure here is safe for a client to retry.
+fn library_albums(
+    state: &AppState,
+    auth: &AuthContext,
+    albums: Vec<Album>,
+) -> Result<Vec<RpcLibraryAlbum>, RpcFailure> {
+    let formats = TrackFormats::read(
+        &state.media,
+        &state.plugins,
+        &auth.account_id,
+        albums
+            .iter()
+            .flat_map(|album| album.tracks.iter().map(|track| track.id.as_str())),
+    )
+    .map_err(|error| RpcFailure::retryable("media.unavailable", error.to_string()))?;
+    Ok(albums
+        .into_iter()
+        .map(|album| rpc_album(album, &formats))
+        .collect())
+}
+
+fn library_album(
+    state: &AppState,
+    auth: &AuthContext,
+    album: Album,
+) -> Result<RpcLibraryAlbum, RpcFailure> {
+    let mut albums = library_albums(state, auth, vec![album])?;
+    Ok(albums.remove(0))
+}
+
+fn library_album_page(
+    state: &AppState,
+    auth: &AuthContext,
+    page: crate::library::AlbumPage,
+) -> Result<crate::rpc::contract::RpcAlbumPage, RpcFailure> {
+    Ok(crate::rpc::contract::RpcAlbumPage {
+        albums: library_albums(state, auth, page.albums)?,
         cursor: page.cursor,
+    })
+}
+
+fn applied_album(state: &AppState, auth: &AuthContext, album: Album) -> AlbumCommandOutcome {
+    match library_album(state, auth, album) {
+        Ok(album) => {
+            publish_album(state, auth, &album);
+            AlbumCommandOutcome::Applied(album)
+        }
+        Err(failure) => AlbumCommandOutcome::Unavailable(failure),
     }
 }
 
-pub(crate) fn rpc_album(album: Album) -> RpcLibraryAlbum {
+fn rpc_album(album: Album, formats: &TrackFormats) -> RpcLibraryAlbum {
     RpcLibraryAlbum {
         tags: album.tags,
         id: album.id,
@@ -2588,6 +2703,7 @@ pub(crate) fn rpc_album(album: Album) -> RpcLibraryAlbum {
             .tracks
             .into_iter()
             .map(|track| RpcLibraryTrack {
+                playable_format: formats.of(&track.id),
                 id: track.id,
                 title: track.title,
                 artist: track.artist,

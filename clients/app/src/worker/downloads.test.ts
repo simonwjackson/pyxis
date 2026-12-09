@@ -79,6 +79,7 @@ function album(id = "album-1", tracks = ["track-1"]): RpcLibraryAlbum {
       artist: "David Bowie",
       trackNumber: index + 1,
       revision: 1,
+      playableFormat: { status: "unavailable" as const },
     })),
   }
 }

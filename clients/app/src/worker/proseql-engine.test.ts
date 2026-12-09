@@ -99,7 +99,13 @@ function signal() {
   return { promise, resolve }
 }
 
-const sharedTrack = { id: "track-1", title: "Track", artist: "Artist", revision: 1 }
+const sharedTrack = {
+  id: "track-1",
+  title: "Track",
+  artist: "Artist",
+  revision: 1,
+  playableFormat: { status: "unavailable" as const },
+}
 
 function sharedMedium(albumIds: readonly string[]) {
   return {

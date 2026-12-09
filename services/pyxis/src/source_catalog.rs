@@ -569,11 +569,20 @@ impl SourceCatalog {
                 let items = page
                     .items
                     .into_iter()
-                    .map(|t| {
-                        register_source_track(&self.media, auth, plugin, t)
-                            .map(crate::rpc::dispatch::rpc_search_track)
-                    })
-                    .collect::<Result<Vec<_>, _>>();
+                    .map(|t| register_source_track(&self.media, auth, plugin, t))
+                    .collect::<Result<Vec<_>, _>>()
+                    .and_then(|tracks| {
+                        let formats = crate::rpc::dispatch::TrackFormats::read(
+                            &self.media,
+                            &self.plugins,
+                            &auth.account_id,
+                            tracks.iter().map(|track| track.id.as_str()),
+                        )?;
+                        Ok(tracks
+                            .into_iter()
+                            .map(|track| crate::rpc::dispatch::rpc_search_track(track, &formats))
+                            .collect::<Vec<_>>())
+                    });
                 match items {
                     Ok(items) => SourceReadOutcome::Ready(SourcePage {
                         items,

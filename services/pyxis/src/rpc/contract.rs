@@ -553,6 +553,49 @@ pub struct RpcSearchTrack {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub artwork_url: Option<String>,
     pub source_plugin_id: String,
+    pub playable_format: RpcPlayableFormat,
+}
+
+/// The format that `/stream/:trackId` serves for a track, as Pyxis knows it when it answers.
+///
+/// Pyxis takes it from the candidate that `/stream` picks and from the same format record
+/// that sets `/stream`'s `Content-Type`. A source plugin states a remote format only when
+/// `/stream` resolves the track, so a remote track is `atFetch` and Pyxis does not guess.
+/// The statement is about the candidate it names. `/stream` names the candidate it served in
+/// `x-pyxis-candidate-id`, so a client can see when a better candidate arrived in between.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "status", content = "value", rename_all = "camelCase")]
+pub enum RpcPlayableFormat {
+    /// Pyxis holds the bytes and their format. `/stream` sends `contentType`.
+    Known(RpcKnownFormat),
+    /// The source states the format only when `/stream` resolves the track. Read it from
+    /// `/stream`'s `Content-Type`.
+    AtFetch(RpcPlayableCandidate),
+    /// Pyxis holds the bytes but has no format record for them. `/stream` sends
+    /// `application/octet-stream`.
+    Unrecorded(RpcPlayableCandidate),
+    /// No candidate can play the track now, so `/stream` answers `stream.unavailable`.
+    Unavailable,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RpcKnownFormat {
+    pub candidate_id: String,
+    /// The recorded format, for example `flac`, `mp3` or yt-dlp's `webm/opus`.
+    pub format: String,
+    /// The media type `/stream` sends as `Content-Type` for this candidate.
+    pub content_type: String,
+    pub fidelity: RpcFidelity,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RpcPlayableCandidate {
+    pub candidate_id: String,
 }
 
 #[typeshare]
@@ -784,7 +827,7 @@ pub enum SourceStationNextOutcome {
 }
 
 #[typeshare]
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RpcFidelity {
     pub lossless: bool,
@@ -1269,6 +1312,9 @@ pub struct RpcLibraryTrack {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub artwork_url: Option<String>,
     pub revision: u32,
+    /// Read when the album is read. A fidelity upgrade can change it without a new album
+    /// revision, so a stored copy can be older than `/stream`.
+    pub playable_format: RpcPlayableFormat,
 }
 
 #[typeshare]
