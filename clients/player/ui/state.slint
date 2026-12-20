@@ -74,6 +74,10 @@ export global Player {
     // Replace the queue with these tracks of this album and start at index `start`.
     callback play-tracks(Album, [Track], int);
     callback play-album(Album);
+    // Start a station: its first batch, for the mock, is this library album.
+    callback play-album-id(string);
+    // Where the music is playing from, as Now playing names it.
+    in-out property <string> context: "Sunbather";
 
     public function toggle() { self.playing = !self.playing; }
     public pure function is-current(a: Album) -> bool { return self.active && a.id == self.album.id; }

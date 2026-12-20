@@ -103,7 +103,7 @@ export component Sidebar inherits Rectangle {
                 label: s.name;
                 trailing: s.count;
                 selected: Nav.screen == "library" && LibraryView.tab == "albums" && LibraryView.shelf == s.id;
-                clicked => { LibraryView.tab = "albums"; LibraryView.shelf = s.id; LibraryView.tag = ""; Nav.go("library"); }
+                clicked => { LibraryView.tab = "albums"; LibraryView.pick(s.id, ""); Nav.go("library"); }
             }
             Rectangle { height: 14px; }
             Text {

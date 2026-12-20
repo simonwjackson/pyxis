@@ -127,6 +127,20 @@ fn step(pb: &mut Playback, forward: bool) {
     }
 }
 
+/// The fixture shelves as tag queries (RpcShelf.tagExpression), or a single tag.
+fn shelf_match(shelf: &str, tag: &str, a: &Album) -> bool {
+    let has = |t: &str| a.tags.iter().any(|x| x == t);
+    match (shelf, tag) {
+        ("", "") => true,
+        ("", t) => has(t),
+        ("rotation", _) => has("rotation"),
+        ("late", _) => has("late-night") && !has("loud"),
+        ("emo", _) => has("midwest-emo"),
+        ("loud", _) => has("loud") && !has("comfort"),
+        _ => true,
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let app = AppWindow::new()?;
     let pb = Rc::new(RefCell::new(Playback { queue: resolve(&app, fake_queue()), cursor: 2 }));
@@ -227,6 +241,24 @@ fn main() -> Result<(), slint::PlatformError> {
         let app = w2.unwrap();
         let tracks = app.global::<Tracks>().invoke_for_album(album.id.clone());
         st(&app, from_tracks(&album, &tracks), 0);
+    });
+
+    let (w2, st) = (w.clone(), start.clone());
+    player.on_play_album_id(move |id| {
+        let app = w2.unwrap();
+        let Some(album) = find_album(&app, &id) else { return };
+        let tracks = app.global::<Tracks>().invoke_for_album(album.id.clone());
+        st(&app, from_tracks(&album, &tracks), 0);
+    });
+
+    let w2 = w.clone();
+    app.global::<LibraryView>().on_refilter(move || {
+        let app = w2.unwrap();
+        let view = app.global::<LibraryView>();
+        let (shelf, tag) = (view.get_shelf(), view.get_tag());
+        let all = app.global::<Library>().get_albums();
+        let kept: Vec<Album> = all.iter().filter(|a| shelf_match(&shelf, &tag, a)).collect();
+        view.set_albums(ModelRc::new(VecModel::from(kept)));
     });
 
     // The playback clock. A track that ends moves the queue on.

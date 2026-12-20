@@ -223,7 +223,7 @@ export component AlbumCard inherits Rectangle {
                 Icon { name: root.playing && Player.playing ? "pause" : "play"; size: 20px; color: Theme.on-bone; }
                 pb := TouchArea {
                     enabled: parent.show;
-                    clicked => { if (root.playing) { Player.toggle(); } else { Player.play-album(root.album); } }
+                    clicked => { if (root.playing) { Player.toggle(); } else { Player.context = root.album.title; Player.play-album(root.album); } }
                 }
             }
         }

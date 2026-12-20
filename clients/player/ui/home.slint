@@ -116,7 +116,23 @@ export component StationCard inherits Rectangle {
             Text { text: root.station.source; font-size: Theme.t-xs; color: Theme.smoke; overflow: elide; }
         }
     }
-    ta := TouchArea { }
+    ta := TouchArea {
+        clicked => {
+            Player.context = root.station.name;
+            Player.play-album-id(root.station.album-id);
+        }
+    }
+    if ta.has-hover: Rectangle {
+        x: parent.width - self.width - 14px;
+        y: (parent.height - self.height) / 2;
+        width: 40px;
+        height: 40px;
+        border-radius: 20px;
+        background: Theme.bone;
+        drop-shadow-blur: 10px;
+        drop-shadow-color: #00000080;
+        Icon { name: "play"; size: 18px; color: Theme.on-bone; }
+    }
 }
 
 component StationRow inherits Flickable {
@@ -234,13 +250,13 @@ export component HomeScreen inherits Rectangle {
                 kind: "albums"; albums: Library.rotation;
                 title: Library.shelves[0].name; detail: "Shelf: " + Library.shelves[0].query;
                 inline: root.inline; pad: root.pad; size: root.size;
-                open => { LibraryView.tab = "albums"; LibraryView.shelf = "rotation"; Nav.go("library"); }
+                open => { LibraryView.tab = "albums"; LibraryView.pick("rotation", ""); Nav.go("library"); }
             }
             if !root.empty: Section {
                 kind: "albums"; albums: Library.late-night;
                 title: Library.shelves[1].name; detail: "Shelf: " + Library.shelves[1].query;
                 inline: root.inline; pad: root.pad; size: root.size;
-                open => { LibraryView.tab = "albums"; LibraryView.shelf = "late"; Nav.go("library"); }
+                open => { LibraryView.tab = "albums"; LibraryView.pick("late", ""); Nav.go("library"); }
             }
             Section {
                 kind: "stations"; title: "Stations"; detail: "From YouTube Music and Pandora";

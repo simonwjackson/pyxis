@@ -24,7 +24,8 @@ import { Album, Avail } from "types.slint";
 import { QueueItem } from "state.slint";
 import { Tracks } from "tracks.slint";
 import { Track } from "types.slint";
-export { Nav, Player, Mock, Library, Album, Avail, QueueItem, Tracks, Track }
+import { LibraryView } from "library.slint";
+export { Nav, Player, Mock, Library, Album, Avail, QueueItem, Tracks, Track, LibraryView }
 
 export component AppWindow inherits Window {
     title: "Pyxis";
@@ -45,12 +46,29 @@ export component AppWindow inherits Window {
     property <BarMode> bar: Plan.bar(self.width, self.height);
     // Full Now playing replaces the bar rather than repeating it.
     property <bool> np: Nav.screen == "now-playing";
+    // The page under Now playing stays drawn while it rises and falls.
+    property <string> page: root.np ? Nav.back : Nav.screen;
     property <length> bar-h: root.np ? 0 : Plan.bar-h(self.width, self.height);
     property <length> cw: Plan.content-w(self.width, self.height);
     property <length> ch: Plan.content-h(self.width, self.height) + (root.np ? Plan.bar-h(self.width, self.height) : 0);
     property <length> cx: root.nav == NavMode.sidebar ? Plan.sidebar-w : root.nav == NavMode.rail ? Plan.rail-w : 0;
     property <length> cy: root.nav == NavMode.top ? Plan.top-h : 0;
     property <bool> short: self.height < Plan.short-h;
+
+    // Space plays and pauses; arrows step through the queue; Escape closes what is open.
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " ") { Player.toggle(); return accept; }
+            if (e.text == Key.RightArrow && e.modifiers.control) { Player.next(); return accept; }
+            if (e.text == Key.LeftArrow && e.modifiers.control) { Player.prev(); return accept; }
+            if (e.text == Key.Escape) {
+                if (Nav.menu != "") { Nav.menu = ""; return accept; }
+                if (Nav.screen == "now-playing") { Nav.close-now-playing(); return accept; }
+            }
+            reject
+        }
+    }
 
     if root.nav == NavMode.sidebar: Sidebar {
         x: 0;
@@ -77,16 +95,23 @@ export component AppWindow inherits Window {
         width: root.cw;
         height: root.ch;
         clip: true;
-        if Nav.screen == "home": HomeScreen { cw: root.cw; ch: root.ch; }
-        if Nav.screen == "album": AlbumScreen { cw: root.cw; ch: root.ch; }
-        if Nav.screen == "search": SearchScreen { cw: root.cw; ch: root.ch; }
-        if Nav.screen == "library": LibraryScreen { cw: root.cw; ch: root.ch; }
-        if Nav.screen == "now-playing": NowPlayingScreen { cw: root.cw; ch: root.ch; }
-        if Nav.screen == "devices": DevicesScreen { cw: root.cw; ch: root.ch; }
-        if Nav.screen == "stations": StationsScreen { cw: root.cw; ch: root.ch; }
-        if Nav.screen == "artist": ArtistScreen { cw: root.cw; ch: root.ch; }
-        if Nav.screen == "playlist": PlaylistScreen { cw: root.cw; ch: root.ch; }
-        if Nav.screen == "settings": SettingsScreen { cw: root.cw; ch: root.ch; }
+        if root.page == "home": HomeScreen { cw: root.cw; ch: root.ch; }
+        if root.page == "album": AlbumScreen { cw: root.cw; ch: root.ch; }
+        if root.page == "search": SearchScreen { cw: root.cw; ch: root.ch; }
+        if root.page == "library": LibraryScreen { cw: root.cw; ch: root.ch; }
+        if root.page == "devices": DevicesScreen { cw: root.cw; ch: root.ch; }
+        if root.page == "stations": StationsScreen { cw: root.cw; ch: root.ch; }
+        if root.page == "artist": ArtistScreen { cw: root.cw; ch: root.ch; }
+        if root.page == "playlist": PlaylistScreen { cw: root.cw; ch: root.ch; }
+        if root.page == "settings": SettingsScreen { cw: root.cw; ch: root.ch; }
+        // Full Now playing rises over the page it was opened from.
+        NowPlayingScreen {
+            cw: root.cw;
+            ch: root.ch;
+            y: root.np ? 0 : root.ch + 24px;
+            visible: self.y < root.ch;
+            animate y { duration: 280ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
     }
 
     if !root.np: NowPlayingBar {

@@ -287,7 +287,7 @@ component TopRow inherits HorizontalLayout {
         alignment: center;
         horizontal-stretch: 1;
         Text { text: "Playing from"; font-size: Theme.t-xs; color: Theme.ash; horizontal-alignment: center; }
-        Text { text: Player.album.title; font-size: Theme.t-sm; font-weight: 600; color: Theme.bone; horizontal-alignment: center; overflow: elide; }
+        Text { text: Player.context; font-size: Theme.t-sm; font-weight: 600; color: Theme.bone; horizontal-alignment: center; overflow: elide; }
     }
     Rectangle {
         width: dl.preferred-width;

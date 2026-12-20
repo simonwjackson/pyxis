@@ -26,6 +26,7 @@ export component Progress inherits Rectangle {
 export component VolumeSlider inherits Rectangle {
     in property <float> value;
     height: 20px;
+    property <bool> hot: ta.has-hover || ta.pressed;
     Rectangle {
         y: (parent.height - self.height) / 2;
         height: 4px;
@@ -33,9 +34,27 @@ export component VolumeSlider inherits Rectangle {
         background: Theme.raised-hi;
         Rectangle {
             x: 0;
-            width: parent.width * root.value;
+            width: parent.width * Player.volume;
             border-radius: 2px;
-            background: Theme.ash;
+            background: root.hot ? Theme.bone : Theme.ash;
+        }
+    }
+    if root.hot: Rectangle {
+        x: root.width * Player.volume - 6px;
+        y: (root.height - 12px) / 2;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: Theme.bone;
+    }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { Player.volume = clamp(self.mouse-x / root.width, 0, 1); }
+        }
+        moved => { if (self.pressed) { Player.volume = clamp(self.mouse-x / root.width, 0, 1); } }
+        scroll-event(e) => {
+            Player.volume = clamp(Player.volume + (e.delta-y > 0 ? 0.05 : -0.05), 0, 1);
+            accept
         }
     }
 }
