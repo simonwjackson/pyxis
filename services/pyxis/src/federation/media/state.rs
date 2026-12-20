@@ -160,13 +160,17 @@ impl MediaMirror {
     pub(crate) fn note_no_space(&self) {
         self.with(|s| {
             s.no_space += 1;
-            s.full_at = Some(Instant::now());
+            s.full_at = Some(crate::ambient::instant());
         });
     }
 
     /// Whether a write hit a full disk within `back_off`: no transfer starts until then.
     pub(crate) fn out_of_space(&self, back_off: std::time::Duration) -> bool {
-        self.with(|s| s.full_at.is_some_and(|at| at.elapsed() < back_off))
+        self.with(|s| {
+            s.full_at.is_some_and(|at| {
+                crate::ambient::instant().saturating_duration_since(at) < back_off
+            })
+        })
     }
 
     pub(crate) fn note_refused(&self, reason: &'static str) {

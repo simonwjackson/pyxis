@@ -113,7 +113,19 @@ impl Engine {
             .into_iter()
             .filter(|p| members.contains(p))
         {
-            match fetch(&self, peer, account, &offer, &partial, offer.manifest.bytes).await {
+            // Playback streams from a peer over the production network only; the fault
+            // campaign does not route this path through its simulated dialer yet.
+            match fetch(
+                &self,
+                &crate::federation::transport::Iroh,
+                peer,
+                account,
+                &offer,
+                &partial,
+                offer.manifest.bytes,
+            )
+            .await
+            {
                 Ok(Fetched::Complete { .. }) => {}
                 Ok(Fetched::Rejected(reason)) => {
                     mirror.reject(peer, &offer.manifest.version, reason);
@@ -162,7 +174,7 @@ impl Engine {
         // The bytes are already on this filesystem; publishing renames them. The reserve must
         // still hold, and the copy must fit the hard limit.
         let bytes = offer.manifest.bytes;
-        let room = tokio::task::spawn_blocking(move || {
+        let room = crate::ambient::blocking(move || {
             Ok::<_, String>(
                 worker.media_shortfall(&owned, 0)? == 0 && worker.media_within_limit(bytes)?,
             )
@@ -172,7 +184,7 @@ impl Engine {
         if mirror.capabilities.holds_media && room {
             let (worker, owned, published) = (self.clone(), local.clone(), offer.clone());
             let partial_path = partial.clone();
-            tokio::task::spawn_blocking(move || {
+            crate::ambient::blocking(move || {
                 worker.media_publish(&account, &owned, &published, &partial_path, Some(peer))
             })
             .await
@@ -217,7 +229,7 @@ fn served(offer: &Offer, path: PathBuf, wanted: String) -> PeerFile {
 
 /// [`verified_file`] on the blocking pool.
 async fn verified_async(path: PathBuf, digest: String, bytes: u64) -> bool {
-    tokio::task::spawn_blocking(move || verified_file(&path, &digest, bytes))
+    crate::ambient::blocking(move || verified_file(&path, &digest, bytes))
         .await
         .unwrap_or(false)
 }

@@ -173,7 +173,7 @@ where
         } => (account, key, offset),
         Frame::Pull { account, versions } => {
             let worker = engine.clone();
-            let answer = tokio::task::spawn_blocking(move || {
+            let answer = crate::ambient::blocking(move || {
                 worker.media_accept_pull(&peer, &account, &versions)
             })
             .await
@@ -187,7 +187,7 @@ where
             wire::send(&mut send, &frame)
                 .await
                 .map_err(|e| e.to_string())?;
-            let _ = send.finish();
+            let _ = send.finish_stream();
             return Ok(());
         }
         _ => return Err("expected a request".into()),

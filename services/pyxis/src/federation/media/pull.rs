@@ -149,7 +149,7 @@ impl Engine {
         let worker = self.clone();
         let owned = local.clone();
         let chosen =
-            tokio::task::spawn_blocking(move || worker.media_selection(&owned, file.as_deref()))
+            crate::ambient::blocking(move || worker.media_selection(&owned, file.as_deref()))
                 .await
                 .map_err(|e| e.to_string())??;
         let account = self
