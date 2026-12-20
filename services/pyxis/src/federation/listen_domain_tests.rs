@@ -121,3 +121,23 @@ fn only_canonical_events_under_their_own_id_are_valid() {
         .validate("not-a-ulid", &canonical(&event("not-a-ulid", 1)))
         .is_err());
 }
+
+/// An event id that another local account holds is listed, also after a person resolved
+/// the key: projecting the resolution cannot import the chosen payload, so the key stays
+/// a listed conflict instead of reading as settled while no row exists (D102). Found by the
+/// federation fault campaign (seed 272).
+#[test]
+fn a_resolved_id_that_another_account_holds_stays_listed() {
+    let (_dir, domain, log) = domain();
+    let other = AccountId::new("other");
+    log.append_events(&other, vec![event(ID, 1000)], "device")
+        .unwrap();
+    let account = AccountId::new("default");
+    let resolved = serde_json::to_vec(&Resolution {
+        resolved: event(ID, 2000),
+    })
+    .unwrap();
+    let outcome = domain.project(&account, ID, &[head(resolved)]).unwrap();
+    assert!(matches!(outcome, Projection::Conflict(_)), "{outcome:?}");
+    assert!(log.all_events(&account).unwrap().is_empty());
+}

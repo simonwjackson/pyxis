@@ -118,7 +118,8 @@ the merge rule; the deletion rule; how a conflict is read; the recovery path.
   counted twice and neither is dropped.
 - Collision: an imported event id already used by another local account on this core is
   not imported (the store refuses cross-account ids). It is listed as a conflict without
-  naming the other account.
+  naming the other account, also after a person resolved the key elsewhere: no choice
+  can import it here (D102).
 - Evidence (D58): a client payload that `listen.events.append` refuses with
   `listen.eventIdConflict` is first kept in the local `listenConflicts` collection (one row
   per distinct payload), then the refusal is returned unchanged. Export sends each kept

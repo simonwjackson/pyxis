@@ -215,8 +215,11 @@ impl ListenDomain {
             self.log
                 .choose(account, key, &first, PROJECTOR)
                 .map_err(failure)?;
-        } else {
-            self.append_one(account, key, first, false)?;
+        } else if let conflict @ Projection::Conflict(_) =
+            self.append_one(account, key, first, false)?
+        {
+            // An id another local account holds stays listed: no choice can import it (D102).
+            return Ok(Some(conflict));
         }
         Ok(Some(if chosen.len() > 1 {
             Projection::Conflict(format!("event {key} was resolved differently on two cores"))
