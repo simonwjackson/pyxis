@@ -45,7 +45,6 @@ component SideItem inherits Rectangle {
         padding-right: 12px;
         spacing: 14px;
         if root.icon != "": Icon {
-            y: (parent.height - self.height) / 2;
             name: root.icon;
             size: root.icon-size;
             color: root.selected ? Theme.bone : Theme.ash;

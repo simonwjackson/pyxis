@@ -74,7 +74,6 @@ component DeviceButton inherits Rectangle {
         spacing: 8px;
         alignment: center;
         Icon {
-            y: (parent.height - self.height) / 2;
             name: Player.active ? Player.host-icon : "console";
             size: 20px;
             color: Player.active && !Player.host-is-this ? Player.album.tint : Theme.ash;
@@ -216,7 +215,7 @@ export component NowPlayingBar inherits Rectangle {
             IconButton { y: (parent.height - self.height) / 2; icon: "lyrics"; size: 20px; on: Nav.screen == "now-playing" && Nav.panel == "lyrics"; clicked => { Nav.panel = "lyrics"; Nav.go("now-playing"); } }
             IconButton { y: (parent.height - self.height) / 2; icon: "queue"; size: 20px; on: Nav.screen == "now-playing" && Nav.panel == "queue"; clicked => { Nav.panel = "queue"; Nav.go("now-playing"); } }
             DeviceButton { y: (parent.height - self.height) / 2; }
-            Icon { y: (parent.height - self.height) / 2; name: "volume"; size: 20px; color: Theme.ash; }
+            Icon { name: "volume"; size: 20px; color: Theme.ash; }
             VolumeSlider { y: (parent.height - self.height) / 2; width: 96px; value: Player.volume; }
         }
     }
@@ -302,7 +301,7 @@ export component BarMenu inherits Rectangle {
             HorizontalLayout {
                 padding-left: 12px;
                 spacing: 12px;
-                Icon { y: (parent.height - self.height) / 2; name: Player.host-icon; size: 20px; color: Player.album.tint; }
+                Icon { name: Player.host-icon; size: 20px; color: Player.album.tint; }
                 VerticalLayout {
                     alignment: center;
                     Text { text: "Playing on " + Player.host; font-size: Theme.t-md; font-weight: 600; color: Theme.bone; }
@@ -324,7 +323,7 @@ export component BarMenu inherits Rectangle {
                 padding-left: 12px;
                 padding-right: 12px;
                 spacing: 12px;
-                Icon { y: (parent.height - self.height) / 2; name: item.icon; size: 20px; color: Theme.ash; }
+                Icon { name: item.icon; size: 20px; color: Theme.ash; }
                 Text { text: item.label; font-size: Theme.t-md; color: Theme.bone; vertical-alignment: center; horizontal-stretch: 1; }
                 Text { text: item.value; font-size: Theme.t-sm; color: Theme.ash; vertical-alignment: center; }
             }
@@ -342,7 +341,7 @@ export component BarMenu inherits Rectangle {
                 padding-left: 12px;
                 padding-right: 12px;
                 spacing: 12px;
-                Icon { y: (parent.height - self.height) / 2; name: "volume"; size: 20px; color: Theme.ash; }
+                Icon { name: "volume"; size: 20px; color: Theme.ash; }
                 VolumeSlider { y: (parent.height - self.height) / 2; value: Player.volume; horizontal-stretch: 1; }
             }
         }

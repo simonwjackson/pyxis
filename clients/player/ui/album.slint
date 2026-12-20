@@ -14,8 +14,8 @@ export component AvailLabel inherits HorizontalLayout {
     in property <Avail> avail;
     in property <string> where;
     spacing: 6px;
-    if root.avail == Avail.fetch: Icon { y: (parent.height - self.height) / 2; name: "fetch"; size: 14px; color: Theme.smoke; }
-    if root.avail == Avail.device: Icon { y: (parent.height - self.height) / 2; name: "desktop"; size: 14px; color: Theme.smoke; }
+    if root.avail == Avail.fetch: Icon { name: "fetch"; size: 14px; color: Theme.smoke; }
+    if root.avail == Avail.device: Icon { name: "desktop"; size: 14px; color: Theme.smoke; }
     Text {
         text: root.avail == Avail.device ? "From " + root.where : root.where;
         font-size: Theme.t-sm;
@@ -366,7 +366,7 @@ export component AlbumMenu inherits Rectangle {
                 padding-left: 12px;
                 padding-right: 12px;
                 spacing: 12px;
-                Icon { y: (parent.height - self.height) / 2; name: item.icon; size: 20px; color: Theme.ash; }
+                Icon { name: item.icon; size: 20px; color: Theme.ash; }
                 Text { text: item.label; font-size: Theme.t-md; color: Theme.bone; vertical-alignment: center; }
             }
             ta := TouchArea { clicked => { Nav.menu = ""; } }

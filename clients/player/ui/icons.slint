@@ -41,6 +41,7 @@ export global Glyphs {
         if (name == "playing") { return "M5 19 V12 M9.5 19 V6 M14 19 V10 M18.5 19 V14"; }
         if (name == "offline") { return "M12 4 A8 8 0 1 0 12 20 A8 8 0 1 0 12 4 Z M5 5 L19 19"; }
         if (name == "retry") { return "M20 11 A8 8 0 1 0 17.7 16.7 M20 4.5 V11 H13.5"; }
+        if (name == "person") { return "M12 4 A4 4 0 1 0 12 12 A4 4 0 1 0 12 4 Z M4.5 20.5 A7.5 7.5 0 0 1 19.5 20.5"; }
         if (name == "console") { return "M4 6 H14 V18 H4 Z M17 9 A4 4 0 0 1 17 15 M19.5 6.5 A8 8 0 0 1 19.5 17.5"; }
         return "";
     }
@@ -56,9 +57,14 @@ export component Icon {
     in property <color> color: #EEE9E0;
     in property <length> size: 20px;
     in property <length> weight: 1.75px;
+    // Fixed width; the height follows the layout cell and the glyph centres in it, so an
+    // icon lines up with its text in any row without its own y.
     width: self.size;
-    height: self.size;
+    min-height: self.size;
+    preferred-height: self.size;
     Path {
+        x: (root.width - root.size) / 2;
+        y: (root.height - root.size) / 2;
         width: root.size;
         height: root.size;
         viewbox-x: 0;
