@@ -23,7 +23,7 @@ use crate::federation::records::{AccountKey, NodeId};
 use crate::media::{HeldFile, MediaFileStatus, Provenance};
 
 use super::own_offer;
-use super::plan::{plan, Plan, VersionId};
+use super::plan::{Plan, VersionId};
 
 /// How many unavailable tracks a report names; the counts are always complete.
 const NAMED: usize = 100;
@@ -169,14 +169,8 @@ impl Engine {
             .iter()
             .filter_map(|t| t["id"].as_str().map(str::to_owned))
             .collect();
-        let (heads, members) = self.media_heads(account);
-        let assessment = assess(
-            &self.id(),
-            &plan(&heads, &members),
-            &files,
-            &tracks,
-            &streams,
-        );
+        let (plan, _) = self.media_plan(account);
+        let assessment = assess(&self.id(), &plan, &files, &tracks, &streams);
         let mut by_reason: BTreeMap<Reason, usize> = BTreeMap::new();
         for reason in assessment.unavailable.values() {
             *by_reason.entry(*reason).or_default() += 1;

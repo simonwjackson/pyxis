@@ -7,8 +7,6 @@ use crate::db::store::AccountId;
 use crate::federation::engine::{Engine, Fault};
 use crate::media::MediaFileStatus;
 
-use super::plan::plan;
-
 const ACTOR: &str = "operator:federation";
 
 impl Engine {
@@ -24,8 +22,7 @@ impl Engine {
             .media
             .held_files(&AccountId::new(local))
             .map_err(|e| e.to_string())?;
-        let (heads, members) = self.media_heads(&account);
-        let plan = plan(&heads, &members);
+        let (plan, _) = self.media_plan(&account);
         let me = self.id();
         let rows: Vec<Value> = files
             .iter()

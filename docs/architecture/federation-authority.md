@@ -188,10 +188,12 @@ covers the whole captured basis. Lock order: library mutation, then the replica 
   plugin is installed here, through the media module's candidate API (idempotent; the
   ranking is unchanged). Credentials never move: without the plugin, no candidate, and the
   track reports `unavailable`.
-- Aliases: the losing core deletes its old album and link rows, points its track
-  candidates at the canonical tracks and writes a tombstone with the successor for every
-  album and track alias. Every core writes the alias tombstones, so a listen, playlist or
-  queue that names an old id resolves through `get_track`.
+- Aliases: the losing core deletes its old album and link rows, and every core points
+  its track candidates and media files that name an old track id at the canonical track
+  and writes a tombstone with the successor for every album and track alias. So a listen,
+  playlist or queue that names an old id resolves through `get_track`. One function maps
+  an old id to its canonical id, `db::aliases` (D82); the library, the media store and the
+  media mirror all read through it.
 - Conflict: live values that disagree on facts other than ids, added-at and tags, or a
   removal concurrent with an edit. The projected value is the canonical one. `resolve`
   with the removal's alternative removes the album; with a live alternative it keeps that
@@ -394,6 +396,12 @@ never edited, so every export is `Independent`.
 - Offer: a manifest whose only head is by its author, with permission `replicate` and a
   provenance kind an origin may own (`operatorImport`, `providerDownload`, `unknown`).
   Anything else is forbidden and nobody copies it.
+- Aliases (D82): a manifest, withdrawal or held record keeps the track id its author
+  signed. Each core reads that id through its own track aliases, so a file announced for
+  a track that a merge retired is wanted, copied, published and counted by readiness for
+  the canonical track; nobody re-signs anything. An origin that announces a version again
+  under the canonical track adds a duplicate manifest; per (origin, version) the first
+  manifest stays the offer and its proof.
 - Current: per (origin, track), the best non-withdrawn offer by fidelity, then version id.
   Others are stale; a receiver refuses their bytes and replaces a stale copy once the
   current one is published.

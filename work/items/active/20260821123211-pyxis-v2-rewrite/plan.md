@@ -141,15 +141,7 @@ everything provider-shaped lives at the edge behind a plugin protocol.
   track to reach this core's library before a listing shows it, but `/stream` serves it
   at once; provider-ranking versus local copies is Simon's open question (D75).
 - **Stage 2 integration findings (not fixed).** Found while merging library, sessions and
-  media; inferred from code, not reproduced. (1) Media of an aliased track: album alias
-  projection (D55) points `trackCandidates.trackId` at the canonical track but leaves
-  `mediaFiles.trackId` (D70) on the old id, and a manifest names the track it was written
-  for (`m/<version>/<track>`, never edited, D72). After two cores merge one album, a
-  permitted file of a losing track is announced and copied under the old id: the copy's
-  candidate does not attach to the canonical track on a receiver, and readiness lists the
-  canonical track as `notCopied`. Follow-up: resolve a manifest's track through
-  `libraryRetired` successors when a copy is published and in readiness, and rewrite
-  `mediaFiles.trackId` with the candidates. (2) The worker deletes a cached session row
+  media. (1) Media of an aliased track: fixed (D82). (2) The worker deletes a cached session row
   that a successful `session.list` omits (`database.ts` `applyList`, unchanged since
   484fac2): a deletion inferred from absence in client cache. Queued commands survive
   (D66), the session's local projection does not. Follow-up: drop a row only on
@@ -451,6 +443,7 @@ Settled. Do not re-open without the user asking.
 | D79 | Soulseek (provider) downloads are never copied by default, and stage 2 has no switch to change that; only a per-file operator grant (D70) makes one copyable | User goal: Soulseek downloads copy only when policy permits, default no. A per-core switch would copy third-party peer-to-peer files to other cores with no person deciding per file. Cost: a core that holds only Soulseek upgrades leaves them behind when it is retired, and readiness says so |
 | D80 | The pause file (`PYXIS_FEDERATION_PAUSE_FILE`, D60 test setting) pauses the media mirror too: while it exists no media pass starts, as no sync round starts, and incoming byte requests are refused with every other incoming connection | Found when the sessions and media branches were integrated: a paused core kept fetching bytes from its peers, so a partition made with the pause file was not one for media. Cost: none outside tests; a transfer already in its turn finishes that turn |
 | D81 | Membership evidence a core sends (a joiner's bundle, a refused peer's removal proof) is every membership record it holds: its log's and the checked records it learned outside the log (`bootstrap`), through `Binding::membership_records` | A core that paired and lost its inviter before any sync round holds the inviter's records only from pairing; its log-only bundle could not prove the joiner's admission, so the joiner waited for ever (seen as `an_admission_by_a_removed_member_is_never_accepted` timing out, 10 of 32 parallel runs). Turning a core off for good must not stop the others from pairing. Cost: none; every record is signed and checked again by the receiver |
+| D82 | One function maps an old album or track id to its canonical id: `db::aliases` (successors of `libraryRetired` rows), below the library and media. Alias projection points candidates and media files at the canonical track, also on a core that never held the old track. The media mirror reads every manifest, withdrawal and held record through the reading core's track aliases and never rewrites a signed record; a copy is published on the canonical track. Per (origin, version) the first manifest is the offer | After two cores merged one album, a permitted file imported for a losing track was copied under the old id: the copy never attached to the canonical track, the survivor could not play it and readiness called the track `missing` (`a_copy_of_an_aliased_track_plays_on_its_canonical_track_after_its_core_is_gone`). Cost: an origin re-announces such a version under the canonical track, one more manifest record per aliased file |
 
 ---
 

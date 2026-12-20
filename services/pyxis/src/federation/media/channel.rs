@@ -27,7 +27,7 @@ use crate::federation::wire;
 use crate::media::{HeldFile, MediaFileStatus, Provenance};
 
 use super::own_offer;
-use super::plan::{plan, Offer};
+use super::plan::Offer;
 
 pub const MEDIA_ALPN: &[u8] = b"pyxis/federation/media/1";
 pub const CHUNK: usize = 64 * 1024;
@@ -120,8 +120,7 @@ fn decide(
     let local = engine
         .read(|s| s.binding(account).map(|b| b.local.clone()))
         .ok_or("unknownAccount")?;
-    let (heads, members) = engine.media_heads(account);
-    let plan = plan(&heads, &members);
+    let (plan, _) = engine.media_plan(account);
     let offer = plan
         .current
         .values()

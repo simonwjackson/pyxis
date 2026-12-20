@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::federation::identity::NodeKey;
@@ -220,4 +220,41 @@ fn a_holder_counts_only_while_unreleased_current_and_a_member() {
         !only_a.held_elsewhere(&id, &a.id()),
         "the origin never counts for itself"
     );
+}
+
+/// A merge here retired the track a manifest names (D82): the offer, the holders and the
+/// withdrawal read as the canonical track, and a version its origin announces again under
+/// the canonical track stays one offer, with the first manifest as its proof.
+#[test]
+fn an_aliased_track_reads_as_its_canonical_track_and_a_reannounced_version_stays_one_offer() {
+    let (b, a) = (Node::new(), Node::new());
+    let mut book = Book::default();
+    let old = manifest("b-2", "v1", b"bytes", true);
+    let first = book.write(&b, Value::Manifest(old.clone()));
+    book.write(&b, held("f1", &old, None));
+    let again = manifest("a-2", "v1", b"bytes", true);
+    book.write(&b, Value::Manifest(again));
+    book.write(&a, held("c1", &old, Some(&b)));
+    let aliases = BTreeMap::from([("b-2".to_string(), "a-2".to_string())]);
+
+    let plan = plan_with(&book.heads(), &members(&[&a, &b]), &aliases);
+    let id = (b.id(), "v1".to_string());
+    assert_eq!(plan.current.len(), 1);
+    assert!(plan.stale.is_empty(), "a duplicate is never stale");
+    let offer = &plan.current[&id];
+    assert_eq!(offer.manifest.track, "a-2");
+    assert_eq!(offer.proof, first, "the first manifest stays the proof");
+    assert!(plan.holders[&id].iter().all(|(_, h)| h.track == "a-2"));
+    assert!(plan.held_elsewhere(&id, &b.id()));
+
+    book.write(
+        &b,
+        Value::Withdrawal(Withdrawal {
+            track: "b-2".into(),
+            version: "v1".into(),
+        }),
+    );
+    let withdrawn = plan_with(&book.heads(), &members(&[&a, &b]), &aliases);
+    assert!(withdrawn.withdrawn.contains(&id));
+    assert!(withdrawn.current.is_empty());
 }

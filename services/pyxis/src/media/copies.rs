@@ -182,6 +182,10 @@ pub(super) fn publish(
     partial: &Path,
     updated_by: &str,
 ) -> Result<String, MediaError> {
+    // The manifest names the track its origin signed; a merge here may have retired it.
+    let mut input = input;
+    input.track_id = crate::db::aliases::canonical(&local.store, account, &input.track_id)
+        .map_err(MediaStoreError::from)?;
     let target = local.copy_path(
         account,
         &input.origin,

@@ -180,6 +180,19 @@ impl Engine {
         self.media.as_ref()
     }
 
+    /// The mirror plan of one account as this core reads it: its media records, its
+    /// current members, and its own track aliases, so a manifest that names a track a merge
+    /// retired here counts for the canonical track (D82). Every reader of the plan (the
+    /// pass, the byte channel, readiness, the operator view) goes through here.
+    pub(crate) fn media_plan(&self, account: &AccountKey) -> (plan::Plan, BTreeSet<NodeId>) {
+        let (heads, members) = self.media_heads(account);
+        let aliases = self
+            .read(|s| s.binding(account).map(|b| AccountId::new(&b.local)))
+            .and_then(|local| crate::db::aliases::track_aliases(&self.store, &local).ok())
+            .unwrap_or_default();
+        (plan::plan_with(&heads, &members, &aliases), members)
+    }
+
     /// Every media key of one account with its authorized heads, and the current members.
     pub(crate) fn media_heads(
         &self,

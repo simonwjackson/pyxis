@@ -80,6 +80,18 @@ fn rank(manifest: &Manifest) -> (crate::media::Fidelity, String) {
 
 /// `heads`: every media key with its authorized heads. `members`: current members.
 pub fn plan(heads: &[(String, Vec<Record>)], members: &BTreeSet<NodeId>) -> Plan {
+    plan_with(heads, members, &BTreeMap::new())
+}
+
+/// As [`plan`], with this core's track aliases (`db::aliases::track_aliases`): every
+/// track a manifest, withdrawal or held record names is read as its canonical track.
+/// A record keeps the id its author signed; only the reading maps it (D82).
+pub fn plan_with(
+    heads: &[(String, Vec<Record>)],
+    members: &BTreeSet<NodeId>,
+    aliases: &BTreeMap<String, String>,
+) -> Plan {
+    let canonical = |track: String| crate::db::aliases::mapped(aliases, &track).to_string();
     let mut plan = Plan::default();
     let mut offers: Vec<Offer> = Vec::new();
     let mut held: Vec<(NodeId, Held)> = Vec::new();
@@ -93,7 +105,8 @@ pub fn plan(heads: &[(String, Vec<Record>)], members: &BTreeSet<NodeId>) -> Plan
         }
         for record in records {
             match Value::decode(key, &record.value) {
-                Ok(Value::Manifest(manifest)) => {
+                Ok(Value::Manifest(mut manifest)) => {
+                    manifest.track = canonical(manifest.track);
                     if manifest.permission != PERMISSION_REPLICATE
                         || !ORIGINAL_KINDS.contains(&manifest.provenance.as_str())
                     {
@@ -108,9 +121,12 @@ pub fn plan(heads: &[(String, Vec<Record>)], members: &BTreeSet<NodeId>) -> Plan
                     });
                 }
                 Ok(Value::Withdrawal(w)) => {
-                    withdrawals.insert((record.author, w.version, w.track));
+                    withdrawals.insert((record.author, w.version, canonical(w.track)));
                 }
-                Ok(Value::Held(h)) => held.push((record.author, h)),
+                Ok(Value::Held(mut h)) => {
+                    h.track = canonical(h.track);
+                    held.push((record.author, h));
+                }
                 Ok(Value::Released(r)) => {
                     released.insert((record.author, r.file));
                 }
@@ -118,6 +134,13 @@ pub fn plan(heads: &[(String, Vec<Record>)], members: &BTreeSet<NodeId>) -> Plan
             }
         }
     }
+    // One offer per version. An origin may announce a version again under its canonical
+    // track after a merge; its first manifest stays the offer (the proof every holder
+    // stored), whatever key order or alias state a core has.
+    offers.sort_by_key(|o| (o.origin, o.manifest.version.clone(), o.proof.seq));
+    offers.dedup_by(|later, first| {
+        later.origin == first.origin && later.manifest.version == first.manifest.version
+    });
     let mut by_track: BTreeMap<(NodeId, String), Vec<Offer>> = BTreeMap::new();
     for offer in offers {
         let id = (offer.origin, offer.manifest.version.clone());

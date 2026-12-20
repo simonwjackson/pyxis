@@ -28,7 +28,7 @@ use crate::federation::records::{AccountKey, NodeId};
 use crate::media::{CopyInput, MediaFileStatus, Provenance};
 
 use super::fetch::{fetch, Fetched};
-use super::plan::{plan, Offer, VersionId};
+use super::plan::{Offer, VersionId};
 
 /// Offers one pass works on per account.
 const PER_PASS: usize = 4;
@@ -170,8 +170,7 @@ impl Engine {
     ) -> Result<Vec<Want>, Fault> {
         let mirror = self.mirror().ok_or("no media mirror")?;
         let local_id = AccountId::new(local);
-        let (heads, members) = self.media_heads(account);
-        let plan = plan(&heads, &members);
+        let (plan, members) = self.media_plan(account);
         let me = self.id();
         let files = mirror
             .media
@@ -281,8 +280,7 @@ impl Engine {
         }
         // Check again: still a member, and the offer is still current with the same proof.
         let member = self.active().iter().any(|(a, _)| a == account);
-        let (heads, members) = self.media_heads(account);
-        let now = plan(&heads, &members);
+        let (now, _) = self.media_plan(account);
         let current = now
             .current
             .get(&(offer.origin, manifest.version.clone()))

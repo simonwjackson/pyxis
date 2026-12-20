@@ -450,7 +450,9 @@ impl Library {
     }
 
     /// Point local references of each aliased track at its canonical track, keep a
-    /// tombstone that names the successor, and drop the old track row.
+    /// tombstone that names the successor, and drop the old track row. References are
+    /// candidates and media files, also of a track this core never held as a row: a copy
+    /// a peer announced under the old id can arrive before the merge does (D82).
     fn alias_tracks(
         &self,
         account: &AccountId,
@@ -466,29 +468,22 @@ impl Library {
         let aliases: HashMap<&str, &str> = fact
             .track_aliases
             .iter()
-            .filter(|(old, _)| tracks.contains_key(old))
             .map(|(old, new)| (old.as_str(), new.as_str()))
             .collect();
         if aliases.is_empty() {
             return Ok(());
         }
-        for candidate in self
-            .store
-            .list::<serde_json::Value>(schema::TRACK_CANDIDATES, account)?
-        {
-            let (Some(id), Some(track)) = (candidate["id"].as_str(), candidate["trackId"].as_str())
-            else {
-                continue;
-            };
-            if let Some(new) = aliases.get(track) {
-                writes.push(Store::write(
-                    schema::TRACK_CANDIDATES,
-                    id,
-                    &json!({ "trackId": new }),
-                )?);
+        for collection in [schema::TRACK_CANDIDATES, schema::MEDIA_FILES] {
+            for row in self.store.list::<serde_json::Value>(collection, account)? {
+                let (Some(id), Some(track)) = (row["id"].as_str(), row["trackId"].as_str()) else {
+                    continue;
+                };
+                if let Some(new) = aliases.get(track) {
+                    writes.push(Store::write(collection, id, &json!({ "trackId": new }))?);
+                }
             }
         }
-        for old in aliases.keys() {
+        for old in aliases.keys().filter(|old| tracks.contains_key(**old)) {
             deletes.push((schema::TRACKS.into(), old.to_string()));
         }
         Ok(())
@@ -527,26 +522,14 @@ impl Library {
         Ok(rows)
     }
 
-    /// Follow tombstones from a retired id to its live successor, if any.
+    /// Follow tombstones from a retired id to its live successor, if any
+    /// (`db::aliases`, the one mapping every reader shares).
     pub(crate) fn successor(
         &self,
         account: &AccountId,
         id: &str,
     ) -> Result<Option<String>, LibraryError> {
-        let mut current = id.to_string();
-        for _ in 0..8 {
-            let Some(row) =
-                self.store
-                    .get::<RetiredRecord>(schema::LIBRARY_RETIRED, account, &current)?
-            else {
-                return Ok((current != id).then_some(current));
-            };
-            match row.successor {
-                Some(next) => current = next,
-                None => return Ok(None),
-            }
-        }
-        Ok(None)
+        Ok(crate::db::aliases::successor(&self.store, account, id)?)
     }
 
     /// The tombstone a local removal commits with the delete. Call with the replica lock
