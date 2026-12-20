@@ -65,6 +65,51 @@ export component StationsScreen inherits Rectangle {
     }
 }
 
+component ArtistPortrait inherits Rectangle {
+    in property <length> size;
+    width: root.size;
+    height: root.size;
+    Rectangle {
+        border-radius: self.width / 2;
+        background: Nav.artist-album.tint;
+        drop-shadow-blur: 48px;
+        drop-shadow-color: Nav.artist-album.tint.with-alpha(0.35);
+    }
+    Cover { art: Nav.artist-album.art; tint: Nav.artist-album.tint; round: true; }
+}
+
+component ArtistTitle inherits VerticalLayout {
+    in property <bool> big;
+    in property <int> count;
+    spacing: 4px;
+    Text {
+        text: Nav.artist;
+        font-size: root.big ? Theme.t-4xl : Theme.t-3xl;
+        font-weight: 700;
+        color: Theme.bone;
+        wrap: word-wrap;
+        letter-spacing: -0.5px;
+    }
+    Text { text: root.count == 1 ? "Artist, 1 album in your library" : "Artist, " + root.count + " albums in your library"; font-size: Theme.t-sm; color: Theme.ash; }
+}
+
+component ArtistActions inherits HorizontalLayout {
+    in property <bool> roomy;
+    spacing: 12px;
+    alignment: start;
+    padding-top: 8px;
+    PillButton {
+        text: "Play";
+        icon: "play";
+        primary: true;
+        h: 44px;
+        clicked => { Player.context = Nav.artist; Player.play-album(Nav.artist-album); }
+    }
+    PillButton { text: "Shuffle"; icon: "shuffle"; h: 44px; clicked => { Player.shuffle = true; Player.context = Nav.artist; Player.play-album(Nav.artist-album); } }
+    if root.roomy: PillButton { text: "Start station"; icon: "station"; h: 44px; clicked => { Player.context = Nav.artist + " radio"; Player.play-album(Nav.artist-album); } }
+    if !root.roomy: IconButton { y: (parent.height - self.height) / 2; icon: "station"; size: 22px; clicked => { Player.context = Nav.artist + " radio"; Player.play-album(Nav.artist-album); } }
+}
+
 export component ArtistScreen inherits Rectangle {
     in property <length> cw;
     in property <length> ch;
@@ -84,44 +129,27 @@ export component ArtistScreen inherits Rectangle {
             padding-top: Plan.vpad(root.cw, root.ch);
             padding-bottom: 32px;
             spacing: 32px;
-            HorizontalLayout {
+            // Wide: portrait beside the name. Narrow: stacked, portrait centred.
+            if root.cw >= 600px: HorizontalLayout {
                 padding-left: root.pad;
                 padding-right: root.pad;
                 spacing: 24px;
-                Rectangle {
-                    width: root.portrait;
-                    height: root.portrait;
-                    Rectangle {
-                        border-radius: self.width / 2;
-                        background: Nav.artist-album.tint;
-                        drop-shadow-blur: 48px;
-                        drop-shadow-color: Nav.artist-album.tint.with-alpha(0.35);
-                    }
-                    Cover { art: Nav.artist-album.art; tint: Nav.artist-album.tint; round: true; }
-                }
+                ArtistPortrait { size: root.portrait; }
                 VerticalLayout {
                     alignment: center;
                     spacing: 8px;
                     horizontal-stretch: 1;
-                    Text { text: "Artist"; font-size: Theme.t-sm; color: Theme.ash; }
-                    Text {
-                        text: Nav.artist;
-                        font-size: root.cw >= 900px ? Theme.t-4xl : Theme.t-3xl;
-                        font-weight: 700;
-                        color: Theme.bone;
-                        wrap: word-wrap;
-                        letter-spacing: -0.5px;
-                    }
-                    Text { text: root.count == 1 ? "1 album in your library" : root.count + " albums in your library"; font-size: Theme.t-sm; color: Theme.ash; }
-                    HorizontalLayout {
-                        spacing: 12px;
-                        alignment: start;
-                        padding-top: 8px;
-                        PillButton { text: "Play"; icon: "play"; primary: true; h: 44px; }
-                        PillButton { text: "Shuffle"; icon: "shuffle"; h: 44px; }
-                        PillButton { text: "Start station"; icon: "station"; h: 44px; }
-                    }
+                    ArtistTitle { big: root.cw >= 900px; count: root.count; }
+                    ArtistActions { roomy: true; }
                 }
+            }
+            if root.cw < 600px: VerticalLayout {
+                padding-left: root.pad;
+                padding-right: root.pad;
+                spacing: 16px;
+                HorizontalLayout { alignment: center; ArtistPortrait { size: min(root.cw * 0.56, 240px); } }
+                ArtistTitle { big: false; count: root.count; }
+                ArtistActions { roomy: false; }
             }
             VerticalLayout {
                 spacing: 12px;

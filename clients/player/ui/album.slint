@@ -57,7 +57,7 @@ export component TrackRow inherits Rectangle {
     in property <bool> playing;
     in property <color> tint;
     property <bool> off: root.track.avail == Avail.unavailable;
-    height: root.wide ? 52px : 56px;
+    height: root.wide ? 52px : root.track.artist != "" ? 72px : 60px;
     border-radius: Theme.r-card;
     background: (ta.pressed || (Plan.pointer && ta.has-hover)) && !root.off ? Theme.raised : transparent;
     HorizontalLayout {
