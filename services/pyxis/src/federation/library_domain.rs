@@ -102,7 +102,13 @@ impl LibraryDomain {
     ) -> Result<Option<Vec<(String, String)>>, DomainError> {
         let replica = self.library.replica();
         let Some(pending) = replica.pending(account, key).map_err(failure)? else {
-            if local_row && replica.basis(account, key).map_err(failure)?.is_none() {
+            // A row from before federation is held only until its first export exists as
+            // this node's head; from then on its key merges like any other (D92). Held for
+            // good, a peer's edit of it never reached this core.
+            if local_row
+                && replica.basis(account, key).map_err(failure)?.is_none()
+                && !heads.iter().any(|h| h.author == self.me)
+            {
                 return Ok(None);
             }
             return Ok(Some(Vec::new()));
