@@ -48,9 +48,20 @@ fn equal_payloads_from_two_cores_count_once() {
         Projection::Unchanged
     );
     assert_eq!(log.all_events(&account).unwrap().len(), 1);
-    // The projected event is exported with the same bytes, so the engine sees it as a
-    // head value and writes no new record.
-    assert_eq!(domain.export(&account).unwrap()[0].value, value);
+    // A projected event is never exported: the record it came from carries it, and a
+    // record whose author is later removed must not be re-authored here (D101).
+    assert!(domain.export(&account).unwrap().is_empty());
+    // A local principal that sends the same event vouches for it, and then it is exported.
+    log.append_from_client(&account, vec![event(ID, 1000)], "device")
+        .unwrap();
+    let exported = domain.export(&account).unwrap();
+    assert_eq!(exported.len(), 1);
+    assert_eq!(exported[0].value, value);
+    assert_eq!(
+        log.all_events(&account).unwrap().len(),
+        1,
+        "still one listen"
+    );
 }
 
 #[test]

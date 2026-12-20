@@ -779,12 +779,16 @@ Rules for a domain:
 
 - Export is how a local write enters federation. The engine writes a new record only when
   the log does not already carry the exported value. An `Independent` value (an append) is
-  carried by any record of its key, so a value that a resolution superseded is never
-  written again. A `Supersedes` value is carried by a current authorized head. A value in
-  a stored post-removal record is always carried. So a value the projector wrote is never
-  exported again as a local write, and a removed peer's write cannot be laundered by
-  re-authoring it. After an export the engine projects every key it wrote, so a local
-  write that is concurrent with a held head is merged or listed at once.
+  carried by any authorized record of its key, so a value that a resolution superseded is
+  never written again. A `Supersedes` value is carried by a current authorized head. A
+  post-removal record carries nothing (D101): a local principal's write that a removed
+  core also recorded past its removal is still this core's to export. A domain never
+  exports what its projector wrote, so a removed peer's write is never re-authored: the
+  listen domain exports only rows its own principals wrote, and a principal that sends a
+  listen this core already holds from the projector vouches for it (a `vouched` row in
+  `listenConflicts`, exported like evidence). After an export the engine projects every
+  key it wrote, so a local write that is concurrent with a held head is merged or listed
+  at once.
 - Conflicts are what projection says. `conflicts` lists a key with different heads only
   while its latest projection returned `Projection::Conflict`. The listing reads current
   state: before it answers, the engine projects every listed key again, so a local write

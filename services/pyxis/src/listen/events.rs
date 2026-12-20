@@ -142,7 +142,23 @@ impl ListenLog {
         })
     }
 
-    /// Every journal event of one account, in id order. Federation export reads this.
+    /// The journal events of one account that `actor` did not write, in id order. Federation
+    /// export reads this with its projector as `actor`: only listens this core accepted
+    /// from its own principals become its records (D101).
+    pub fn events_not_written_by(
+        &self,
+        account: &AccountId,
+        actor: &str,
+    ) -> Result<Vec<JournalEvent>, ListenError> {
+        let mut rows = self
+            .store
+            .list::<JournalRecord>(schema::LISTEN_EVENTS, account)?;
+        rows.retain(|row| row.updated_by != actor);
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(rows.iter().filter_map(event_of).collect())
+    }
+
+    /// Every journal event of one account, in id order.
     pub fn all_events(&self, account: &AccountId) -> Result<Vec<JournalEvent>, ListenError> {
         let mut rows = self
             .store

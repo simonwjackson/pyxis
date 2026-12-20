@@ -810,20 +810,17 @@ impl Engine {
 /// carried by any record of its key, so a value that a resolution superseded is never
 /// written again. A successor value is carried only by a current authorized head with the
 /// same value that also covers every version of its basis: a peer that wrote the same
-/// value on another basis does not supersede what this edit supersedes. A value held only
-/// in a stored post-removal record is carried too, so a removed peer's write cannot be
-/// laundered by re-authoring it.
+/// value on another basis does not supersede what this edit supersedes. Only authorized
+/// records carry a value (D101): a local principal's write that a removed peer also
+/// recorded after its removal is still this core's to export. A removed peer's write is
+/// never re-authored because no domain exports what its projector wrote.
 /// An `OwnLatest` value is carried only by what this core (`author`) wrote last.
 pub(crate) fn carried(binding: &Binding, author: &NodeId, domain: &str, export: &Export) -> bool {
     let records = binding.log.by_key(domain, &export.key);
-    if records
-        .iter()
-        .any(|r| r.value == export.value && !binding.roster.authorized(&r.author, r.seq))
-    {
-        return true;
-    }
     match export.basis {
-        Basis::Independent => records.iter().any(|r| r.value == export.value),
+        Basis::Independent => records
+            .iter()
+            .any(|r| r.value == export.value && binding.roster.authorized(&r.author, r.seq)),
         Basis::Supersedes(ref parents) => authorized_heads(binding, &records).iter().any(|r| {
             r.value == export.value
                 && parents

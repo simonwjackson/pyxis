@@ -19,6 +19,8 @@ use crate::rpc::contract::JournalEvent;
 use super::domain::{Basis, Domain, DomainError, Export, Head, Projection};
 
 pub const DOMAIN: &str = "listen";
+/// The `updatedBy` of every journal row the projector writes.
+const PROJECTOR: &str = "federation";
 
 /// A person's choice among the payloads of one event id (D58): a successor of every head.
 /// It never adds a journal row, so the count for the id stays one.
@@ -60,9 +62,12 @@ impl Domain for ListenDomain {
     }
 
     fn export(&self, account: &AccountId) -> Result<Vec<Export>, DomainError> {
+        // Only what a principal of this core wrote: a projected row is already carried by
+        // the record it came from, and a row projected from a record whose author was later
+        // removed must not be re-authored here (D101).
         let mut out: Vec<Export> = self
             .log
-            .all_events(account)
+            .events_not_written_by(account, PROJECTOR)
             .map_err(failure)?
             .iter()
             .map(|event| Export {
@@ -154,7 +159,7 @@ impl Domain for ListenDomain {
         }
         let batch: Vec<JournalEvent> = fresh.iter().map(|(_, e)| e.clone()).collect();
         let applied =
-            !batch.is_empty() && self.log.append_events(account, batch, "federation").is_ok();
+            !batch.is_empty() && self.log.append_events(account, batch, PROJECTOR).is_ok();
         items
             .iter()
             .enumerate()
@@ -208,7 +213,7 @@ impl ListenDomain {
         };
         if self.log.event(account, key).map_err(failure)?.is_some() {
             self.log
-                .choose(account, key, &first, "federation")
+                .choose(account, key, &first, PROJECTOR)
                 .map_err(failure)?;
         } else {
             self.append_one(account, key, first, false)?;
@@ -230,7 +235,7 @@ impl ListenDomain {
         conflict: bool,
     ) -> Result<Projection, DomainError> {
         let conflicted = || Projection::Conflict(format!("event {key} has different payloads"));
-        match self.log.append_events(account, vec![event], "federation") {
+        match self.log.append_events(account, vec![event], PROJECTOR) {
             Ok(_) if conflict => Ok(conflicted()),
             Ok(_) => Ok(Projection::Applied),
             Err(ListenError::EventIdConflict(_)) => Ok(conflicted()),

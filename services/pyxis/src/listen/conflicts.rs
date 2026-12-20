@@ -22,6 +22,8 @@ use crate::rpc::contract::JournalEvent;
 const EVIDENCE: &str = "evidence";
 const SETTLED: &str = "settled";
 const CHOSEN: &str = "chosen";
+/// A payload equal to the held row that a local principal sent again (D101).
+const VOUCHED: &str = "vouched";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,8 +84,54 @@ impl ListenLog {
                 self.keep_evidence(account, &events, updated_by)?;
                 Err(ListenError::EventIdConflict(first))
             }
+            Ok(result) => {
+                self.vouch(account, &events, updated_by)?;
+                Ok(result)
+            }
             other => other,
         }
+    }
+
+    /// A principal that sends an event this core already holds, written by another actor,
+    /// with equal content, vouches for it (D101): a `vouched` row keeps the payload, and
+    /// export sends it like evidence. A row the projector wrote from a record whose author
+    /// was then removed is otherwise never exported, so a client's resend to a current
+    /// member would be acknowledged and reach no peer. The journal is append-only, so the
+    /// vouch lives beside it.
+    fn vouch(
+        &self,
+        account: &AccountId,
+        events: &[JournalEvent],
+        by: &str,
+    ) -> Result<(), ListenError> {
+        let mut writes = Vec::new();
+        for event in events {
+            let id = super::events::id_of(event);
+            let Some(row) =
+                self.store()
+                    .get::<JournalRecord>(schema::LISTEN_EVENTS, account, id)?
+            else {
+                continue;
+            };
+            if row.updated_by == by || event_of(&row).as_ref() != Some(event) {
+                continue;
+            }
+            let payload = bytes(event);
+            let key = row_id(account, VOUCHED, id, &payload);
+            if self
+                .store()
+                .get::<ConflictRecord>(schema::LISTEN_CONFLICTS, account, &key)?
+                .is_some()
+            {
+                continue;
+            }
+            writes.push(Store::write(
+                schema::LISTEN_CONFLICTS,
+                key.clone(),
+                &record(key, id, VOUCHED, &payload, by),
+            )?);
+        }
+        Ok(self.store().put_mixed_batch(account, &writes)?)
     }
 
     fn keep_evidence(
