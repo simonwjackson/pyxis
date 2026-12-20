@@ -14,7 +14,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::membership::Roster;
+use super::membership::{Roster, DOMAIN as MEMBERSHIP};
 use super::records::{hex, unhex, AccountKey, Log, NodeId, Record};
 
 pub const EVIDENCE_LIMIT: usize = 64;
@@ -121,6 +121,35 @@ impl Binding {
 
     pub fn refresh(&mut self) {
         self.roster = Roster::evaluate_with(&self.founder, &self.log, &self.bootstrap);
+    }
+
+    /// Every membership record this binding holds: the log's, then the checked records it
+    /// learned outside the log (`bootstrap`) that the log does not carry yet. Evidence this
+    /// core sends a peer (a joiner's bundle, a refused peer's removal proof) comes from
+    /// here: a core whose inviter went away before any sync round holds the inviter's
+    /// records only in `bootstrap`, and its peers must still be able to check them.
+    pub fn membership_records(&self) -> Vec<Record> {
+        let mut out: Vec<Record> = self
+            .log
+            .iter()
+            .filter(|r| r.domain == MEMBERSHIP)
+            .cloned()
+            .collect();
+        for record in &self.bootstrap {
+            if record.domain == MEMBERSHIP && !out.contains(record) {
+                out.push(record.clone());
+            }
+        }
+        out
+    }
+
+    /// The membership records about one member, from the log and from `bootstrap`.
+    pub fn membership_of(&self, member: &NodeId) -> Vec<Record> {
+        let key = member.to_string();
+        self.membership_records()
+            .into_iter()
+            .filter(|r| r.key == key)
+            .collect()
     }
 
     /// Keep checked membership records that the log cannot take yet.
@@ -277,6 +306,46 @@ mod tests {
         let binding = back.binding(&account).unwrap();
         assert_eq!(binding.log.by_key("listen", "e").len(), 1);
         assert!(binding.roster.is_member(&key.id()));
+    }
+
+    /// A core that learned its inviter's records at pairing, and never synced, still sends
+    /// them: the joiner it admits can check every admission back to the founder.
+    #[test]
+    fn membership_evidence_includes_records_learned_outside_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let founder = NodeKey::load_or_create(&dir.path().join("a")).unwrap();
+        let member = NodeKey::load_or_create(&dir.path().join("s")).unwrap();
+        let nonce = Bytes::<32>::random();
+        let account = AccountKey::derive(&founder.id(), &nonce.0);
+        let mut founder_log = Log::default();
+        for (subject, label) in [(founder.id(), "a"), (member.id(), "s")] {
+            let value = crate::federation::membership::admission(label, 1, vec![], &founder_log);
+            founder_log.write(
+                &founder,
+                account,
+                MEMBERSHIP,
+                &subject.to_string(),
+                value.encode(),
+                &Basis::Independent,
+            );
+        }
+        let bundle: Vec<Record> = founder_log.iter().cloned().collect();
+        let mut binding = Binding::new("default", account, nonce, founder.id());
+        binding.learn(bundle.clone());
+        // The member's own write is the only membership record in its log.
+        let value = crate::federation::membership::admission("n", 1, vec![], &binding.log);
+        binding.log.write(
+            &member,
+            account,
+            MEMBERSHIP,
+            "n",
+            value.encode(),
+            &Basis::Independent,
+        );
+        let evidence = binding.membership_records();
+        assert_eq!(evidence.len(), 3);
+        assert!(bundle.iter().all(|r| evidence.contains(r)));
+        assert_eq!(binding.membership_of(&member.id()), vec![bundle[1].clone()]);
     }
 
     #[test]

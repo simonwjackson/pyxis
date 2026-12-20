@@ -602,8 +602,10 @@ Membership is itself a domain. Key: member node id. Values:
    prints it.
 3. Inviter: `pyxis federation admit --account <id> --code <six digits>`. A person compares
    the code shown on the joiner. Only then is the admission record written.
-4. The joiner polls the inviter, receives the signed membership records, checks that its
-   admission is among them, and binds its account. Normal sync starts with every member.
+4. The joiner polls the inviter, receives the signed membership records (every one the
+   inviter holds, also those it learned at its own pairing and has not synced yet, D81),
+   checks that its admission is among them, and binds its account. Normal sync starts with
+   every member.
 
 A local account that was bound to another federated account can only rejoin that one.
 One join attempt runs at a time per core, and every dial is bounded (5 s), so a core that

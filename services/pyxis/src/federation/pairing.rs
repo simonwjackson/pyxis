@@ -609,12 +609,9 @@ impl Engine {
         self.read(|s| {
             let binding = s.binding(&account).ok_or("binding vanished")?;
             if binding.roster.is_member(&joiner) {
-                let membership = binding
-                    .log
-                    .iter()
-                    .filter(|r| r.domain == MEMBERSHIP)
-                    .cloned()
-                    .collect();
+                // The log may not hold the inviter's own records yet (learned at
+                // pairing, before any round): the bundle carries them too.
+                let membership = binding.membership_records();
                 return Ok(PairAnswer::Accepted {
                     account,
                     nonce: binding.nonce,

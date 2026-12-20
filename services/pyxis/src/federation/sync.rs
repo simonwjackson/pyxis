@@ -281,19 +281,13 @@ async fn respond(
             else {
                 return Vec::new();
             };
-            let own: Vec<Record> = binding
-                .log
-                .by_key(MEMBERSHIP, &peer.to_string())
-                .into_iter()
-                .cloned()
-                .collect();
+            let own: Vec<Record> = binding.membership_of(&peer);
             let authors: std::collections::BTreeSet<NodeId> =
                 own.iter().map(|r| r.author).collect();
             let chain = authors
                 .iter()
                 .filter(|author| **author != peer)
-                .flat_map(|author| binding.log.by_key(MEMBERSHIP, &author.to_string()))
-                .cloned();
+                .flat_map(|author| binding.membership_of(author));
             own.iter().cloned().chain(chain).take(64).collect()
         });
         wire::send(&mut send, &Frame::Denied { evidence })

@@ -263,3 +263,34 @@ fn the_harness_takes_ports_only_through_ports_hold() {
         );
     }
 }
+
+/// The inviter is switched off for good before any sync round reached the core it paired:
+/// that core knows the inviter's records only from pairing. It still pairs a new core,
+/// because its bundle carries every membership record it holds, not only its log's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_core_pairs_a_newcomer_after_its_inviter_left_before_any_round() {
+    let (mut a, mut s, mut n) = (Core::new("a"), Core::new("s"), Core::new("n"));
+    // Paused, a pairs (pairing has its own channel) but serves and starts no round.
+    a.pausable();
+    for core in [&mut a, &mut s, &mut n] {
+        core.start().await;
+        core.claim().await;
+    }
+    a.pause();
+    pair(&a, ACCOUNT, &s, ACCOUNT).await;
+    a.destroy();
+    pair(&s, ACCOUNT, &n, ACCOUNT).await;
+    for core in [&s, &n] {
+        eventually("both survivors list three members", || async {
+            core.members(ACCOUNT).await.len() == 3
+        })
+        .await;
+    }
+    let write = listen("after-the-inviter");
+    let id = event_id(&write);
+    n.append(ACCOUNT, vec![write]).await;
+    eventually("s receives the newcomer's listen", || async {
+        s.journal(ACCOUNT).await.contains(&id)
+    })
+    .await;
+}

@@ -105,9 +105,8 @@ everything provider-shaped lives at the edge behind a plugin protocol.
 - **Stage 2 library limits (M18).** After `rebindCore` the service worker streams from the
   surviving core's origin, which must allow the page's origin (D24 allowlist). Device facts live under the `library`
   domain name (`device/<id>`). `database.ts` is about 700 lines since the stage 2
-  integration moved session command queuing into `session-commands.ts`. Observed once, not
-  root-caused: `an_admission_by_a_removed_member_is_never_accepted` timed out in one of two
-  full `cargo test -p pyxis` runs on aka; it passed 5 of 5 runs alone.
+  integration moved session command queuing into `session-commands.ts`. `an_admission_by_a_removed_member_is_never_accepted` timed out in some runs: root-caused
+  and fixed in the stage 2 integration (D81).
 - **Federation stage 3 limits (M19).** Console commands are not forwarded across cores: a
   command against a peer view answers `unreachable`, and a console uses the core that
   hosts the session. Why: forwarding needs a new authenticated request channel beside
@@ -437,6 +436,7 @@ Settled. Do not re-open without the user asking.
 | D78 | Rows written before D70 are classified once, on open, from evidence already in the store, and the evidence is written beside each row: a local candidate (or an untouched row) by `media import-local` (`operator:zao-import-20261124`) is `operatorImport`; a local candidate by a Soulseek upgrade is `providerDownload`, with the track's completed `fidelityUpgradeJobs` row named when there is one; anything else stays `unknown` with evidence `none`. Candidates restate it in the same commit. Operators grant or withdraw by provenance kind in bulk, with a dry run, and readiness shows files and bytes per kind and permission | An existing library must copy without per-file grants, or retiring its core loses it (main-agent review). The store already names who wrote each candidate. Cost: a file imported by hand some other way stays unknown until granted; an import whose candidate was rewritten later loses its evidence |
 | D79 | Soulseek (provider) downloads are never copied by default, and stage 2 has no switch to change that; only a per-file operator grant (D70) makes one copyable | User goal: Soulseek downloads copy only when policy permits, default no. A per-core switch would copy third-party peer-to-peer files to other cores with no person deciding per file. Cost: a core that holds only Soulseek upgrades leaves them behind when it is retired, and readiness says so |
 | D80 | The pause file (`PYXIS_FEDERATION_PAUSE_FILE`, D60 test setting) pauses the media mirror too: while it exists no media pass starts, as no sync round starts, and incoming byte requests are refused with every other incoming connection | Found when the sessions and media branches were integrated: a paused core kept fetching bytes from its peers, so a partition made with the pause file was not one for media. Cost: none outside tests; a transfer already in its turn finishes that turn |
+| D81 | Membership evidence a core sends (a joiner's bundle, a refused peer's removal proof) is every membership record it holds: its log's and the checked records it learned outside the log (`bootstrap`), through `Binding::membership_records` | A core that paired and lost its inviter before any sync round holds the inviter's records only from pairing; its log-only bundle could not prove the joiner's admission, so the joiner waited for ever (seen as `an_admission_by_a_removed_member_is_never_accepted` timing out, 10 of 32 parallel runs). Turning a core off for good must not stop the others from pairing. Cost: none; every record is signed and checked again by the receiver |
 
 ---
 
