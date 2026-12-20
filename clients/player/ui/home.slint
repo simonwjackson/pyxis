@@ -23,7 +23,7 @@ component AlbumRow inherits Flickable {
             album: a;
             size: root.size;
             playing: Player.active && a.id == Player.album.id;
-            clicked => { Nav.open-album(a.id); }
+            clicked => { Nav.open-album(a); }
         }
     }
 }
@@ -76,7 +76,7 @@ component RecentStrip inherits Flickable {
                 size: root.size;
                 note: root.compact || (Player.active && l.album.id == Player.album.id) ? "" : l.note;
                 playing: Player.active && l.album.id == Player.album.id;
-                clicked => { Nav.open-album(l.album.id); }
+                clicked => { Nav.open-album(l.album); }
             }
         }
     }

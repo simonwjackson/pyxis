@@ -27,6 +27,8 @@ export struct Track {
     artist: string,
     duration: string,
     secs: int,
+    // Seconds of the album before this track, for proportional drawing.
+    start: int,
     avail: Avail,
     where: string,
     bookmarked: bool,

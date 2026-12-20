@@ -1,0 +1,375 @@
+// Album detail: the album is the unit of art, so its cover leads and every track shows
+// how it plays, including the ones that cannot play now.
+import { Theme } from "tokens.slint";
+import { Icon } from "icons.slint";
+import { Plan } from "plan.slint";
+import { Cover, IconButton, PillButton, Chip } from "components.slint";
+import { Album, Track, Avail } from "types.slint";
+import { Library, Mock } from "fixtures.slint";
+import { Tracks } from "tracks.slint";
+import { Nav, Player } from "state.slint";
+
+// How a track plays, as a word with a mark where the word alone is not enough.
+export component AvailLabel inherits HorizontalLayout {
+    in property <Avail> avail;
+    in property <string> where;
+    spacing: 6px;
+    if root.avail == Avail.fetch: Icon { y: (parent.height - self.height) / 2; name: "fetch"; size: 14px; color: Theme.smoke; }
+    if root.avail == Avail.device: Icon { y: (parent.height - self.height) / 2; name: "desktop"; size: 14px; color: Theme.smoke; }
+    Text {
+        text: root.avail == Avail.device ? "From " + root.where : root.where;
+        font-size: Theme.t-sm;
+        color: root.avail == Avail.unavailable ? Theme.ash : Theme.smoke;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// Each track as a segment, width proportional to its length. A gap marks a track that
+// cannot play; the sounding track takes the album's tint.
+component AvailStrip inherits Rectangle {
+    in property <[Track]> tracks;
+    in property <int> total;
+    in property <int> playing-n;
+    in property <color> tint;
+    height: 6px;
+    property <length> gap: 2px;
+    property <length> usable: self.width - (self.tracks.length - 1) * self.gap;
+    for t[i] in root.tracks: Rectangle {
+        x: root.offset(i);
+        width: root.usable * t.secs / root.total;
+        height: root.height;
+        border-radius: 1px;
+        background: t.avail == Avail.unavailable ? transparent : t.n == root.playing-n ? root.tint : Theme.ash.with-alpha(0.55);
+        border-width: t.avail == Avail.unavailable ? 1px : 0;
+        border-color: Theme.smoke;
+    }
+    // Sum of the widths before segment i.
+    pure function offset(i: int) -> length {
+        return root.usable * root.tracks[i].start / root.total + i * root.gap;
+    }
+}
+
+export component TrackRow inherits Rectangle {
+    in property <Track> track;
+    in property <bool> wide;
+    in property <bool> playing;
+    in property <color> tint;
+    property <bool> off: root.track.avail == Avail.unavailable;
+    height: root.wide ? 52px : 56px;
+    border-radius: Theme.r-card;
+    background: ta.has-hover && !root.off ? Theme.raised : transparent;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: root.wide ? 16px : 12px;
+        Rectangle {
+            width: 28px;
+            if root.playing: Icon { name: "playing"; size: 18px; weight: 2.25px; color: root.tint; }
+            if !root.playing && ta.has-hover && !root.off: Icon { name: "play"; size: 16px; color: Theme.bone; }
+            if !root.playing && !(ta.has-hover && !root.off): Text {
+                text: root.track.n;
+                font-size: Theme.t-md;
+                color: root.off ? Theme.smoke : Theme.ash;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                width: 100%;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.track.title;
+                font-size: Theme.t-md;
+                font-weight: 500;
+                color: root.off ? Theme.smoke : root.playing ? root.tint : Theme.bone;
+                overflow: elide;
+            }
+            if root.track.artist != "": Text {
+                text: root.track.artist;
+                font-size: Theme.t-sm;
+                color: Theme.ash;
+                overflow: elide;
+            }
+            if !root.wide: AvailLabel { avail: root.track.avail; where: root.track.where; }
+        }
+        if root.wide: AvailLabel { width: 170px; avail: root.track.avail; where: root.track.where; }
+        Rectangle {
+            width: 28px;
+            if root.track.bookmarked || ta.has-hover: Icon {
+                name: "bookmark";
+                size: 18px;
+                color: root.track.bookmarked ? Theme.bone : Theme.smoke;
+            }
+        }
+        Text {
+            text: root.track.duration;
+            font-size: Theme.t-sm;
+            color: root.off ? Theme.smoke : Theme.ash;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            min-width: 40px;
+        }
+        IconButton { y: (parent.height - self.height) / 2; icon: "more"; size: 18px; }
+    }
+    ta := TouchArea { }
+}
+
+component Actions inherits HorizontalLayout {
+    in property <bool> roomy;
+    spacing: 10px;
+    alignment: start;
+    PillButton { text: "Play"; icon: "play"; primary: true; h: 44px; }
+    if root.roomy: PillButton { text: "Shuffle"; icon: "shuffle"; h: 44px; }
+    if root.roomy: PillButton { text: "Start station"; icon: "station"; h: 44px; }
+    if !root.roomy: IconButton { y: (parent.height - self.height) / 2; icon: "shuffle"; size: 22px; }
+    IconButton {
+        y: (parent.height - self.height) / 2;
+        icon: "more";
+        size: 22px;
+        on: Nav.menu == "album";
+        clicked => { Nav.menu = Nav.menu == "album" ? "" : "album"; }
+    }
+}
+
+component Meta inherits VerticalLayout {
+    in property <Album> album;
+    in property <length> title-size;
+    in property <bool> center;
+    in property <[Track]> tracks;
+    in property <int> missing;
+    // Known column width, so wrapped text measures its real height.
+    in property <length> w;
+    in property <int> lines: 3;
+    spacing: 6px;
+    Text {
+        width: root.w;
+        text: root.album.title;
+        font-size: root.title-size;
+        font-weight: 700;
+        color: Theme.bone;
+        wrap: root.lines > 1 ? word-wrap : no-wrap;
+        overflow: elide;
+        max-height: root.title-size * 1.2 * root.lines;
+        letter-spacing: root.title-size > 30px ? -0.5px : 0;
+    }
+    Text {
+        width: root.w;
+        text: root.album.artist;
+        font-size: Theme.t-lg;
+        font-weight: 600;
+        color: Theme.bone;
+        wrap: root.lines > 1 ? word-wrap : no-wrap;
+        overflow: elide;
+        max-height: (root.lines > 1 ? 2 : 1) * 24px;
+    }
+    Text {
+        text: (root.album.year > 0 ? root.album.year + ", " : "") + root.album.track-count + " tracks, " + root.album.length;
+        font-size: Theme.t-sm;
+        color: Theme.ash;
+    }
+}
+
+// One row of chips; when they outrun the width the row scrolls and the cut chip shows it.
+component Tags inherits Flickable {
+    in property <[string]> tags;
+    height: 32px;
+    content-width: row.preferred-width;
+    row := HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        for t in root.tags: Chip { text: t; }
+        Chip { text: root.tags.length == 0 ? "Add tags" : "Edit tags"; icon: "tag"; }
+    }
+}
+
+component Availability inherits HorizontalLayout {
+    in property <Album> album;
+    in property <[Track]> tracks;
+    spacing: 12px;
+    property <int> missing: Tracks.unavailable(root.album.id);
+    AvailStrip {
+        y: (parent.height - self.height) / 2;
+        horizontal-stretch: 1;
+        min-width: 120px;
+        preferred-width: 320px;
+        max-width: 360px;
+        tracks: root.tracks;
+        total: Tracks.total(root.album.id);
+        playing-n: Player.active && root.album.id == Player.album.id ? Player.track-n : -1;
+        tint: root.album.tint;
+    }
+    Text {
+        text: root.missing == 0 ? "Every track plays" : root.missing == 1 ? "1 track can't play now" : root.missing + " tracks can't play now";
+        font-size: Theme.t-sm;
+        color: root.missing == 0 ? Theme.smoke : Theme.ash;
+        vertical-alignment: center;
+        horizontal-stretch: 0;
+    }
+}
+
+export component AlbumScreen inherits Rectangle {
+    in property <length> cw;
+    in property <length> ch;
+    property <Album> album: Mock.scenario == "album-40" ? Library.long[0] : Mock.scenario == "long-titles" ? Library.long[2] : Nav.album;
+    property <[Track]> tracks: Tracks.for-album(root.album.id);
+    property <length> pad: Plan.pad(root.cw);
+    property <bool> side: root.cw >= 720px || root.short;
+    // A short page keeps Play beside the cover so it never sits below the fold.
+    property <bool> short: root.ch < 420px && root.cw >= 600px;
+    property <bool> wide-rows: root.cw >= 640px;
+    property <length> cover: root.short ? clamp(root.ch - 56px, 96px, 200px) : root.side ? clamp(root.cw * 0.24, 180px, 260px) : min(root.cw - 2 * root.pad, 300px);
+    property <length> title-size: root.short ? Theme.t-2xl : root.cw >= 1000px ? Theme.t-4xl : root.cw >= 600px ? Theme.t-3xl : Theme.t-2xl;
+    property <length> header-h: head.preferred-height;
+
+    // The album's own light, behind its header.
+    Rectangle {
+        y: flick.content-y;
+        height: min(root.header-h + 120px, 520px);
+        background: @linear-gradient(180deg, root.album.tint.with-alpha(0.30) 0%, root.album.tint.with-alpha(0.10) 55%, root.album.tint.with-alpha(0) 100%);
+    }
+
+    flick := Flickable {
+        content-y: -Nav.scroll;
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding-left: root.pad;
+            padding-right: root.pad;
+            padding-top: root.short ? 12px : root.pad;
+            padding-bottom: 40px;
+            spacing: 0;
+            head := VerticalLayout {
+                spacing: 20px;
+                padding-bottom: 24px;
+                if root.side: HorizontalLayout {
+                    spacing: 28px;
+                    alignment: start;
+                    Rectangle {
+                        width: root.cover;
+                        height: root.cover;
+                        Cover {
+                            art: root.album.art;
+                            has-art: root.album.has-art;
+                            tint: root.album.tint;
+                            drop-shadow-blur: 32px;
+                            drop-shadow-offset-y: 12px;
+                            drop-shadow-color: #00000070;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: end;
+                        spacing: 16px;
+                        horizontal-stretch: 1;
+                        Meta { album: root.album; title-size: root.title-size; tracks: root.tracks; w: root.cw - 2 * root.pad - root.cover - 28px; lines: root.short ? 1 : 3; }
+                        if !root.short: Availability { album: root.album; tracks: root.tracks; }
+                        if root.short: Actions { roomy: root.cw >= 560px; }
+                    }
+                }
+                if !root.side: VerticalLayout {
+                    spacing: 18px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: root.cover;
+                            height: root.cover;
+                            Cover {
+                                art: root.album.art;
+                                has-art: root.album.has-art;
+                                tint: root.album.tint;
+                                drop-shadow-blur: 32px;
+                                drop-shadow-offset-y: 12px;
+                                drop-shadow-color: #00000070;
+                            }
+                        }
+                    }
+                    Meta { album: root.album; title-size: root.title-size; tracks: root.tracks; w: root.cw - 2 * root.pad; }
+                    Availability { album: root.album; tracks: root.tracks; }
+                }
+                if !root.short: Actions { roomy: root.cw >= 560px; }
+                if root.short: Availability { album: root.album; tracks: root.tracks; }
+                Tags { tags: root.album.tags; }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            Rectangle { height: 8px; }
+            for t in root.tracks: TrackRow {
+                track: t;
+                wide: root.wide-rows;
+                tint: root.album.tint;
+                playing: Player.active && root.album.id == Player.album.id && t.n == Player.track-n;
+            }
+            Text {
+                text: "Added to your library " + root.album.added;
+                font-size: Theme.t-sm;
+                color: Theme.smoke;
+                height: 48px;
+                vertical-alignment: bottom;
+            }
+        }
+    }
+
+    // Once the header scrolls away, its title and Play stay on the surface.
+    if -flick.content-y > root.header-h - 40px: Rectangle {
+        y: 0;
+        height: 60px;
+        background: root.album.tint.mix(Theme.canvas, 0.18);
+        HorizontalLayout {
+            padding-left: root.pad;
+            padding-right: root.pad;
+            spacing: 14px;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                y: (parent.height - self.height) / 2;
+                Cover { art: root.album.art; has-art: root.album.has-art; tint: root.album.tint; radius: 4px; }
+            }
+            Text {
+                text: root.album.title;
+                font-size: Theme.t-lg;
+                font-weight: 700;
+                color: Theme.bone;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            PillButton { y: (parent.height - self.height) / 2; text: "Play"; icon: "play"; primary: true; h: 36px; }
+        }
+    }
+}
+
+// Album overflow, drawn at window level.
+export component AlbumMenu inherits Rectangle {
+    width: 260px;
+    height: col.preferred-height;
+    border-radius: 12px;
+    background: Theme.raised;
+    border-width: 1px;
+    border-color: Theme.line;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #00000090;
+    col := VerticalLayout {
+        padding: 8px;
+        for item in [
+            { icon: "station", label: "Start station" },
+            { icon: "shuffle", label: "Shuffle" },
+            { icon: "pin", label: "Keep on this device" },
+            { icon: "plus", label: "Add to playlist" },
+            { icon: "tag", label: "Edit tags" },
+            { icon: "retry", label: "Refresh artwork" },
+            { icon: "close", label: "Remove from library" },
+        ]: Rectangle {
+            height: 44px;
+            border-radius: 8px;
+            background: ta.has-hover ? Theme.raised-hi : transparent;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 12px;
+                Icon { y: (parent.height - self.height) / 2; name: item.icon; size: 20px; color: Theme.ash; }
+                Text { text: item.label; font-size: Theme.t-md; color: Theme.bone; vertical-alignment: center; }
+            }
+            ta := TouchArea { clicked => { Nav.menu = ""; } }
+        }
+    }
+}

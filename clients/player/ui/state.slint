@@ -6,12 +6,13 @@ import { Library, Mock } from "fixtures.slint";
 export global Nav {
     // home, search, library, stations, album, now-playing, devices
     in-out property <string> screen: "home";
-    in-out property <string> album-id: "sunbather";
+    in-out property <Album> album: Library.all[0];
+    in-out property <length> scroll: 0;
     in-out property <string> panel: "queue";
     in-out property <string> menu: "";
 
     public function go(s: string) { self.screen = s; self.menu = ""; }
-    public function open-album(id: string) { self.album-id = id; self.screen = "album"; self.menu = ""; }
+    public function open-album(a: Album) { self.album = a; self.scroll = 0; self.screen = "album"; self.menu = ""; }
 }
 
 export global Player {

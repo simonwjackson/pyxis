@@ -12,6 +12,7 @@ import { Mock } from "fixtures.slint";
 import { Sidebar, Rail, BottomNav, TopTabs } from "nav.slint";
 import { NowPlayingBar, BarMenu } from "bar.slint";
 import { HomeScreen } from "home.slint";
+import { AlbumScreen, AlbumMenu } from "album.slint";
 
 export { Nav, Player, Mock }
 
@@ -27,7 +28,7 @@ export component AppWindow inherits Window {
     // Set from `slint-viewer --load-data` to render a screen or a stress case.
     in-out property <string> screen <=> Nav.screen;
     in-out property <string> scenario <=> Mock.scenario;
-    in-out property <string> album <=> Nav.album-id;
+    in-out property <length> scroll <=> Nav.scroll;
     in-out property <string> menu <=> Nav.menu;
 
     property <NavMode> nav: Plan.nav(self.width, self.height);
@@ -65,7 +66,8 @@ export component AppWindow inherits Window {
         height: root.ch;
         clip: true;
         if Nav.screen == "home": HomeScreen { cw: root.cw; ch: root.ch; }
-        if Nav.screen != "home": Text {
+        if Nav.screen == "album": AlbumScreen { cw: root.cw; ch: root.ch; }
+        if Nav.screen != "home" && Nav.screen != "album": Text {
             text: "This screen is next in the round.";
             font-size: Theme.t-lg;
             color: Theme.ash;
@@ -92,6 +94,10 @@ export component AppWindow inherits Window {
     // Transient surfaces open at window level, above everything, never clipped.
     if Nav.menu != "": TouchArea {
         clicked => { Nav.menu = ""; }
+    }
+    if Nav.menu == "album": AlbumMenu {
+        x: root.nav == NavMode.bottom ? (root.width - self.width) / 2 : root.cx + min(root.cw - self.width - 16px, 420px);
+        y: root.nav == NavMode.bottom ? root.height - Plan.bottom-h - root.bar-h - self.height - 8px : min(root.cy + 350px, root.height - root.bar-h - self.height - 8px);
     }
     if Nav.menu == "bar": BarMenu {
         mode: root.bar;

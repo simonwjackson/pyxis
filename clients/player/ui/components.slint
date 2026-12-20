@@ -59,6 +59,8 @@ export component PillButton inherits Rectangle {
     callback clicked;
     height: self.h;
     min-width: lay.preferred-width;
+    max-width: lay.preferred-width;
+    horizontal-stretch: 0;
     border-radius: self.h / 2;
     background: !root.enabled ? transparent : root.primary ? (touch.has-hover ? #FFFFFF : Theme.bone) : (touch.has-hover ? Theme.raised-hi : Theme.raised);
     border-width: root.enabled ? 0 : 1px;

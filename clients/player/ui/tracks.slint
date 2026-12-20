@@ -1,0 +1,135 @@
+// Fixture track lists (RpcLibraryTrack), read when an album opens. Data file.
+import { Track, Avail } from "types.slint";
+
+export global Tracks {
+    out property <[Track]> sunbather: [
+        { n: 1, title: "Dream House", duration: "9:14", secs: 554, start: 0, avail: Avail.local, where: "FLAC 24/96" },
+        { n: 2, title: "Irresistible", duration: "3:14", secs: 194, start: 554, avail: Avail.local, where: "FLAC 24/96" },
+        { n: 3, title: "Sunbather", duration: "10:16", secs: 616, start: 748, avail: Avail.local, where: "FLAC 24/96", bookmarked: true },
+        { n: 4, title: "Please Remember", duration: "6:15", secs: 375, start: 1364, avail: Avail.unavailable, where: "Unavailable" },
+        { n: 5, title: "Vertigo", duration: "14:27", secs: 867, start: 1739, avail: Avail.device, where: "unzen" },
+        { n: 6, title: "Windows", duration: "3:49", secs: 229, start: 2606, avail: Avail.fetch, where: "YouTube Music" },
+        { n: 7, title: "The Pecan Tree", duration: "11:33", secs: 693, start: 2835, avail: Avail.local, where: "FLAC 24/96" },
+    ];
+
+    out property <[Track]> transatlanticism: [
+        { n: 1, title: "The New Year", duration: "4:06", secs: 246, start: 0, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 2, title: "Lightness", duration: "3:30", secs: 210, start: 246, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 3, title: "Title and Registration", duration: "3:39", secs: 219, start: 456, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 4, title: "Expo '86", duration: "4:11", secs: 251, start: 675, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 5, title: "The Sound of Settling", duration: "2:12", secs: 132, start: 926, avail: Avail.local, where: "FLAC 16/44.1", bookmarked: true },
+        { n: 6, title: "Tiny Vessels", duration: "4:22", secs: 262, start: 1058, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 7, title: "Transatlanticism", duration: "7:55", secs: 475, start: 1320, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 8, title: "Passenger Seat", duration: "3:41", secs: 221, start: 1795, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 9, title: "Death of an Interior Decorator", duration: "2:57", secs: 177, start: 2016, avail: Avail.fetch, where: "YouTube Music" },
+        { n: 10, title: "We Looked Like Giants", duration: "5:30", secs: 330, start: 2193, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 11, title: "A Lack of Color", duration: "3:35", secs: 215, start: 2523, avail: Avail.local, where: "FLAC 16/44.1" },
+    ];
+
+    out property <[Track]> give-up: [
+        { n: 1, title: "The District Sleeps Alone Tonight", duration: "4:44", secs: 284, start: 0, avail: Avail.local, where: "MP3 320" },
+        { n: 2, title: "Such Great Heights", duration: "4:26", secs: 266, start: 284, avail: Avail.local, where: "MP3 320", bookmarked: true },
+        { n: 3, title: "Sleeping In", duration: "4:21", secs: 261, start: 550, avail: Avail.local, where: "MP3 320" },
+        { n: 4, title: "Nothing Better", duration: "3:46", secs: 226, start: 811, avail: Avail.local, where: "MP3 320" },
+        { n: 5, title: "Recycled Air", duration: "4:29", secs: 269, start: 1037, avail: Avail.local, where: "MP3 320" },
+        { n: 6, title: "Clark Gable", duration: "4:54", secs: 294, start: 1306, avail: Avail.local, where: "MP3 320" },
+        { n: 7, title: "We Will Become Silhouettes", duration: "5:00", secs: 300, start: 1600, avail: Avail.local, where: "MP3 320" },
+        { n: 8, title: "This Place Is a Prison", duration: "3:54", secs: 234, start: 1900, avail: Avail.local, where: "MP3 320" },
+        { n: 9, title: "Brand New Colony", duration: "4:12", secs: 252, start: 2134, avail: Avail.local, where: "MP3 320" },
+        { n: 10, title: "Natural Anthem", duration: "5:07", secs: 307, start: 2386, avail: Avail.local, where: "MP3 320" },
+    ];
+
+    out property <[Track]> american-football: [
+        { n: 1, title: "Never Meant", duration: "4:28", secs: 268, start: 0, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 2, title: "The Summer Ends", duration: "5:07", secs: 307, start: 268, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 3, title: "Honestly?", duration: "5:45", secs: 345, start: 575, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 4, title: "For Sure", duration: "4:44", secs: 284, start: 920, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 5, title: "You Know I Should Be Leaving Soon", duration: "2:23", secs: 143, start: 1204, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 6, title: "But the Regrets Are Killing Me", duration: "4:42", secs: 282, start: 1347, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 7, title: "I'll See You When We're Both Not So Emotional", duration: "4:46", secs: 286, start: 1629, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 8, title: "Stay Home", duration: "8:44", secs: 524, start: 1915, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 9, title: "The One with the Wurlitzer", duration: "1:52", secs: 112, start: 2439, avail: Avail.local, where: "FLAC 24/48" },
+    ];
+
+    // 28 album tracks plus 12 from the deluxe edition: the 40-track stress case.
+    out property <[Track]> mellon-collie: [
+        { n: 1, title: "Mellon Collie and the Infinite Sadness", duration: "2:52", secs: 172, start: 0, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 2, title: "Tonight, Tonight", duration: "4:14", secs: 254, start: 172, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 3, title: "Jellybelly", duration: "3:01", secs: 181, start: 426, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 4, title: "Zero", duration: "2:41", secs: 161, start: 607, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 5, title: "Here Is No Why", duration: "3:45", secs: 225, start: 768, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 6, title: "Bullet with Butterfly Wings", duration: "4:18", secs: 258, start: 993, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 7, title: "To Forgive", duration: "4:17", secs: 257, start: 1251, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 8, title: "An Ode to No One", duration: "4:50", secs: 290, start: 1508, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 9, title: "Love", duration: "4:21", secs: 261, start: 1798, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 10, title: "Cupid de Locke", duration: "2:50", secs: 170, start: 2059, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 11, title: "Galapogos", duration: "4:47", secs: 287, start: 2229, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 12, title: "Muzzle", duration: "3:44", secs: 224, start: 2516, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 13, title: "Porcelina of the Vast Oceans", duration: "9:21", secs: 561, start: 2740, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 14, title: "Take Me Down", duration: "2:52", secs: 172, start: 3301, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 15, title: "Where Boys Fear to Tread", duration: "4:22", secs: 262, start: 3473, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 16, title: "Bodies", duration: "4:12", secs: 252, start: 3735, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 17, title: "Thirty-Three", duration: "4:10", secs: 250, start: 3987, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 18, title: "In the Arms of Sleep", duration: "4:12", secs: 252, start: 4237, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 19, title: "1979", duration: "4:25", secs: 265, start: 4489, avail: Avail.local, where: "FLAC 16/44.1", bookmarked: true },
+        { n: 20, title: "Tales of a Scorched Earth", duration: "3:46", secs: 226, start: 4754, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 21, title: "Thru the Eyes of Ruby", duration: "7:38", secs: 458, start: 4980, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 22, title: "Stumbleine", duration: "2:54", secs: 174, start: 5438, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 23, title: "X.Y.U.", duration: "7:07", secs: 427, start: 5612, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 24, title: "We Only Come Out at Night", duration: "4:05", secs: 245, start: 6039, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 25, title: "Beautiful", duration: "4:18", secs: 258, start: 6284, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 26, title: "Lily (My One and Only)", duration: "3:31", secs: 211, start: 6542, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 27, title: "By Starlight", duration: "4:48", secs: 288, start: 6753, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 28, title: "Farewell and Goodnight", duration: "4:22", secs: 262, start: 7041, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 29, title: "Set the Ray to Jerry", duration: "4:10", secs: 250, start: 7303, avail: Avail.fetch, where: "YouTube Music" },
+        { n: 30, title: "Pennies", duration: "2:30", secs: 150, start: 7553, avail: Avail.fetch, where: "YouTube Music" },
+        { n: 31, title: "Marquis in Spades", duration: "3:12", secs: 192, start: 7703, avail: Avail.fetch, where: "YouTube Music" },
+        { n: 32, title: "Here's to the Atom Bomb", duration: "4:27", secs: 267, start: 7895, avail: Avail.device, where: "unzen" },
+        { n: 33, title: "Medellia of the Gray Skies", duration: "3:12", secs: 192, start: 8162, avail: Avail.unavailable, where: "Unavailable" },
+        { n: 34, title: "Mouths of Babes", duration: "3:47", secs: 227, start: 8354, avail: Avail.fetch, where: "YouTube Music" },
+        { n: 35, title: "Tribute to Johnny", duration: "2:59", secs: 179, start: 8581, avail: Avail.fetch, where: "YouTube Music" },
+        { n: 36, title: "Ugly", duration: "2:52", secs: 172, start: 8760, avail: Avail.fetch, where: "YouTube Music" },
+        { n: 37, title: "The Boy", duration: "3:05", secs: 185, start: 8932, avail: Avail.fetch, where: "YouTube Music" },
+        { n: 38, title: "The Last Song", duration: "3:52", secs: 232, start: 9117, avail: Avail.unavailable, where: "Unavailable" },
+        { n: 39, title: "Tonite Reprise", duration: "2:41", secs: 161, start: 9349, avail: Avail.fetch, where: "YouTube Music" },
+        { n: 40, title: "Infinite Sadness", duration: "4:32", secs: 272, start: 9510, avail: Avail.fetch, where: "YouTube Music" },
+    ];
+
+    // Albums without a fixture list get numbered tracks with no names: the shape a
+    // client sees when tags were never read.
+    out property <[Track]> unnamed: [
+        { n: 1, title: "Track 1", duration: "3:58", secs: 238, start: 0, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 2, title: "Track 2", duration: "4:21", secs: 261, start: 238, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 3, title: "Track 3", duration: "3:12", secs: 192, start: 499, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 4, title: "Track 4", duration: "5:40", secs: 340, start: 691, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 5, title: "Track 5", duration: "2:49", secs: 169, start: 1031, avail: Avail.fetch, where: "YouTube Music" },
+        { n: 6, title: "Track 6", duration: "4:05", secs: 245, start: 1200, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 7, title: "Track 7", duration: "3:33", secs: 213, start: 1445, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 8, title: "Track 8", duration: "6:02", secs: 362, start: 1658, avail: Avail.local, where: "FLAC 16/44.1" },
+    ];
+
+    public pure function for-album(id: string) -> [Track] {
+        if (id == "sunbather") { return self.sunbather; }
+        if (id == "transatlanticism") { return self.transatlanticism; }
+        if (id == "give-up") { return self.give-up; }
+        if (id == "american-football") { return self.american-football; }
+        if (id == "mellon-collie") { return self.mellon-collie; }
+        return self.unnamed;
+    }
+
+    // Total seconds per list, for the availability strip's proportions.
+    public pure function total(id: string) -> int {
+        if (id == "sunbather") { return 3528; }
+        if (id == "transatlanticism") { return 2738; }
+        if (id == "give-up") { return 2693; }
+        if (id == "american-football") { return 2551; }
+        if (id == "mellon-collie") { return 9782; }
+        return 2020;
+    }
+
+    public pure function unavailable(id: string) -> int {
+        if (id == "sunbather") { return 1; }
+        if (id == "mellon-collie") { return 2; }
+        return 0;
+    }
+}
