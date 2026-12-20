@@ -94,6 +94,23 @@ everything provider-shaped lives at the edge behind a plugin protocol.
 
 ### Deferred to Follow-Up Work
 
+- **Open defects from the fault campaign (M21, generator `pyxis-fedsim-gen-2`).** The
+  campaign still fails on these; each replays with `just fedsim-replay <seed>`, which
+  prints the shrunk plan and every core's state. Not fixed in M21:
+  - Account settings diverge (seeds 248, 577). Shrunk to four steps: settings on c0,
+    settings on c2, one gossip, settings on c0. Afterwards one core shows c0's last
+    value; the other three show no settings row at all, c2 included, whose own write was
+    acknowledged. Suspect: the settings register projection (`library_rows.rs`).
+  - An acknowledged album tag disappears after an alias merge and a later edit (seeds
+    537, 677): a later removal's pre-read on the same core no longer shows the tag.
+  - A permitted copy never reaches one member after crashes and corrupted transfers
+    (seeds 168, 531, 736, 891), with the origin and other holders alive.
+  - A retired core's readiness said ready while permitted bytes were held only by it
+    (seed 170).
+  - A listen conflict whose only authorized head differs from the local payload is
+    listed with no alternatives, so `account.conflict.resolve` cannot settle it.
+  - Output sessions (limit E) are not simulated: they need an output plugin process.
+
 - **Federation stage 1 limits (M17).** (The refused-listen evidence and the listen
   resolve are built in U71, D58.) The federation state file is rewritten whole per commit and logs are never
   compacted. Pairing and membership need shell access (D44); the public conflict RPC
