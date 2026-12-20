@@ -307,6 +307,10 @@ pub enum PermitError {
     Copy(String),
     #[error("'{0}' is not a kind of original file (operatorImport, providerDownload, unknown)")]
     Kind(String),
+    /// Its origin signed a withdrawal, which is never taken back (D72, D99): copying it
+    /// again needs a new version, a fresh import of the file.
+    #[error("'{0}' was withdrawn; import the file again to offer it as a new version")]
+    Withdrawn(String),
     #[error(transparent)]
     Media(#[from] MediaError),
 }
@@ -325,6 +329,9 @@ pub(super) fn set_permission(
         .ok_or_else(|| PermitError::Unknown(id.into()))?;
     if matches!(record.provenance(), Provenance::Mirror { .. }) {
         return Err(PermitError::Copy(id.into()));
+    }
+    if permit && withdrawn(&record) {
+        return Err(PermitError::Withdrawn(id.into()));
     }
     let was = record.replication();
     let now_replication = if permit {
@@ -347,6 +354,11 @@ pub(super) fn set_permission(
         .set_replication(account, id, now_replication, updated_by)
         .map_err(MediaError::from)?;
     Ok(now_replication)
+}
+
+/// A permitted original whose origin signed a withdrawal: never offered again (D99).
+fn withdrawn(record: &MediaFileRecord) -> bool {
+    record.withdrawn == Some(true)
 }
 
 /// One file a bulk grant or withdrawal changes (or, in a dry run, would change).
@@ -385,6 +397,8 @@ pub(super) fn set_permission_by_kind(
         .into_iter()
         .filter(|r| r.provenance().kind().unwrap_or("unknown") == kind)
         .filter(|r| r.replication() != to)
+        // A withdrawn original stays withdrawn: a grant skips it (D99).
+        .filter(|r| !(permit && withdrawn(r)))
         .map(|r| PermitChange {
             file: r.id.clone(),
             track: r.track_id.clone(),

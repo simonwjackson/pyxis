@@ -560,3 +560,39 @@ fn a_bulk_grant_by_provenance_lists_its_changes_first_and_withdraws_explicitly()
         Err(PermitError::Kind(_))
     ));
 }
+
+/// A withdrawal is signed and never taken back (D72), so a grant of a withdrawn original
+/// would report it permitted while no peer ever copies it again. Both grant paths refuse
+/// it instead (D99): the single grant says so, the bulk grant leaves it out. Found by the
+/// federation fault campaign (seed 92: publish, withdraw, grant, and no copy anywhere).
+#[test]
+fn a_withdrawn_original_is_never_granted_again() {
+    let (dir, _store, media, account) = setup();
+    let id = import(
+        &dir,
+        &media,
+        &account,
+        "t1",
+        b"mine",
+        Provenance::OperatorImport,
+    );
+    assert_eq!(
+        held(&media, &account, &id).replication,
+        Replication::Replicate
+    );
+    media
+        .set_permission(&account, &id, false, "operator")
+        .unwrap();
+    assert!(held(&media, &account, &id).withdrawn);
+    assert!(matches!(
+        media.set_permission(&account, &id, true, "operator"),
+        Err(PermitError::Withdrawn(_))
+    ));
+    let changes = media
+        .set_permission_by_kind(&account, "operatorImport", true, false, "operator")
+        .unwrap();
+    assert!(changes.is_empty(), "{changes:?}");
+    let after = held(&media, &account, &id);
+    assert_eq!(after.replication, Replication::LocalOnly);
+    assert!(after.withdrawn);
+}

@@ -363,7 +363,10 @@ is one arm of it. Readiness counts a Soulseek file as permitted bytes to copy be
 core is ready. An operator grants or takes back (`--forbid`) permission per original file
 (`pyxis federation media-permit --file`) or for every original of one kind
 (`--provenance operatorImport|providerDownload|unknown`, with `--dry-run` listing the
-files and bytes first); taking back a grant marks the file `withdrawn`.
+files and bytes first); taking back a grant marks the file `withdrawn`. A withdrawal is
+signed and never taken back, so a withdrawn original is never granted again: the single
+grant answers `withdrawn` and the bulk grant leaves it out (D99). To offer the bytes
+again, import the file again; it becomes a new version.
 
 **Existing rows (U78a, D78).** On open, each row from before D70 is classified once from
 evidence already in the store, written beside it as `provenanceEvidence`: a local
