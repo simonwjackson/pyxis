@@ -139,6 +139,7 @@ async fn main() -> anyhow::Result<()> {
             config,
             store.clone(),
             state.listen.clone(),
+            state.library.clone(),
         )),
         Ok(None) => None,
         Err(error) => {

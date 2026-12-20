@@ -5,7 +5,9 @@
 
 pub mod albums;
 mod artwork;
+pub mod fact;
 mod query;
+pub mod replicated;
 mod shelves;
 mod tracks;
 
@@ -18,6 +20,9 @@ use ulid::Ulid;
 
 use crate::db::schema;
 use crate::db::store::{AccountId, Store, StoreError};
+use crate::replica::Replica;
+
+use fact::{AlbumFact, AlbumValue, SourceFact, TagSet, TrackFact};
 
 pub(crate) use query::AlbumPage;
 
@@ -125,6 +130,9 @@ pub struct Library {
     store: Store,
     artwork: AlbumArtworkStore,
     mutation: Arc<Mutex<()>>,
+    /// Basis capture for every replicated library write (D54). Lock order: `mutation`,
+    /// then the replica lock.
+    replica: Replica,
 }
 
 fn append_capture(
@@ -143,11 +151,22 @@ fn append_capture(
 
 impl Library {
     pub fn open(store: Store) -> Self {
+        Self::open_with_replica(Replica::new(store.clone()), store)
+    }
+
+    /// Share one replica (and its lock) with the other writers of registers.
+    pub fn open_with_replica(replica: Replica, store: Store) -> Self {
         Library {
             artwork: AlbumArtworkStore::open(store.state_dir()),
             store,
             mutation: Arc::new(Mutex::new(())),
+            replica,
         }
+    }
+
+    /// The library mutation lock. Projection takes it before the replica lock.
+    pub(crate) fn mutation(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.mutation.lock().expect("library mutation poisoned")
     }
 
     pub fn add_album(
@@ -189,6 +208,7 @@ impl Library {
         let id = Ulid::new().to_string();
         let timestamp = now();
         let artwork_url = input.artwork_url.clone();
+        let mut track_facts = Vec::with_capacity(input.tracks.len());
         let album = AlbumRecord {
             tags: Vec::new(),
             id: id.clone(),
@@ -229,7 +249,21 @@ impl Library {
                     track.updated_at = timestamp.clone();
                     writes.push(Store::write(schema::TRACKS, track_id.clone(), &track)?);
                 }
+                track_facts.push(TrackFact {
+                    id: track_id.clone(),
+                    title: track.title.clone(),
+                    artist: track.artist.clone(),
+                    duration_ms: track.duration_ms,
+                    track_number: input.track_number,
+                });
             } else {
+                track_facts.push(TrackFact {
+                    id: track_id.clone(),
+                    title: input.title.clone(),
+                    artist: input.artist.clone(),
+                    duration_ms: input.duration_ms,
+                    track_number: input.track_number,
+                });
                 let track = TrackRecord {
                     id: track_id.clone(),
                     account_id: String::new(),
@@ -263,6 +297,23 @@ impl Library {
             )?);
         }
 
+        let source = input.source_reference.as_ref().map(|r| SourceFact {
+            plugin_id: r.plugin_id.clone(),
+            external_id: r.external_id.clone(),
+        });
+        let new_fact = AlbumFact {
+            id: id.clone(),
+            title: album.title.clone(),
+            artist: album.artist.clone(),
+            year: album.year,
+            added_at: album.added_at.clone(),
+            artwork_url: artwork_url.clone(),
+            source,
+            tracks: track_facts,
+            tags: TagSet::default(),
+            aliases: Vec::new(),
+            track_aliases: Vec::new(),
+        };
         if let Some(reference) = input.source_reference {
             let reference_id =
                 source_reference_id(account, &reference.plugin_id, &reference.external_id);
@@ -283,7 +334,15 @@ impl Library {
             )?);
         }
         append_capture(&mut writes, &id, entry_context, updated_by)?;
+        let _replica = self.replica.lock();
+        writes.extend(self.capture_album(
+            account,
+            &new_fact.key(),
+            &AlbumValue::Live(new_fact),
+            updated_by,
+        )?);
         self.store.put_mixed_batch(account, &writes)?;
+        drop(_replica);
         if let Some(artwork_url) = artwork_url {
             self.artwork.put(
                 account,
@@ -338,6 +397,7 @@ impl Library {
         let mut writes = Vec::new();
         let mut aggregate_changed = false;
         let mut artwork_write = None;
+        let mut updated_tracks: HashMap<String, TrackRecord> = HashMap::new();
 
         if let Some(next_artwork) = input.artwork_url {
             let current = self.artwork.get(account, album_id);
@@ -385,20 +445,43 @@ impl Library {
                 track.revision += 1;
                 track.updated_by = updated_by.into();
                 track.updated_at = timestamp.clone();
-                writes.push(Store::write(schema::TRACKS, track_id, &track)?);
+                writes.push(Store::write(schema::TRACKS, track_id.clone(), &track)?);
+                updated_tracks.insert(track_id, track);
                 aggregate_changed = true;
             }
         }
         append_capture(&mut writes, album_id, entry_context, updated_by)?;
+        let origin = self.replica.origin(account)?;
+        let _replica = self.replica.lock();
         if aggregate_changed {
             album.revision += 1;
             album.updated_by = updated_by.into();
             album.updated_at = timestamp;
             writes.push(Store::write(schema::ALBUMS, album_id, &album)?);
+            let key = self.album_key_of(account, &album)?;
+            let base = self.album_base(account, &key)?;
+            let mut fact = self.fact_from_rows(account, &album, base.as_ref(), &origin)?;
+            for track in &mut fact.tracks {
+                if let Some(updated) = updated_tracks.get(&track.id) {
+                    track.title = updated.title.clone();
+                    track.artist = updated.artist.clone();
+                    track.duration_ms = updated.duration_ms;
+                }
+            }
+            if let Some(artwork) = &artwork_write {
+                fact.artwork_url = Some(artwork.url.clone());
+            }
+            writes.extend(self.capture_album(
+                account,
+                &key,
+                &AlbumValue::Live(fact),
+                updated_by,
+            )?);
         }
         if !writes.is_empty() {
             self.store.put_mixed_batch(account, &writes)?;
         }
+        drop(_replica);
         if let Some(artwork) = artwork_write {
             self.artwork.put(account, album_id, artwork)?;
         }
@@ -421,23 +504,31 @@ impl Library {
             }))
     }
 
+    /// A track by id. An id that a merge retired resolves to its successor (D55).
     pub fn get_track(
         &self,
         account: &AccountId,
         track_id: &str,
     ) -> Result<Option<Track>, LibraryError> {
-        Ok(self
+        let mut record = self
             .store
-            .get::<TrackRecord>(schema::TRACKS, account, track_id)?
-            .map(|record| Track {
-                id: record.id,
-                title: record.title,
-                artist: record.artist,
-                duration_ms: record.duration_ms,
-                track_number: record.track_number,
-                artwork_url: record.artwork_url,
-                revision: record.revision,
-            }))
+            .get::<TrackRecord>(schema::TRACKS, account, track_id)?;
+        if record.is_none() {
+            if let Some(successor) = self.successor(account, track_id)? {
+                record = self
+                    .store
+                    .get::<TrackRecord>(schema::TRACKS, account, &successor)?;
+            }
+        }
+        Ok(record.map(|record| Track {
+            id: record.id,
+            title: record.title,
+            artist: record.artist,
+            duration_ms: record.duration_ms,
+            track_number: record.track_number,
+            artwork_url: record.artwork_url,
+            revision: record.revision,
+        }))
     }
 
     pub fn get_album(
@@ -518,24 +609,42 @@ impl Library {
             return Ok(None);
         };
         if record.tags != tags {
+            let origin = self.replica.origin(account)?;
+            let _replica = self.replica.lock();
+            let key = self.album_key_of(account, &record)?;
+            let base = self.album_base(account, &key)?;
             record.tags = tags;
             record.revision += 1;
             record.updated_by = updated_by.into();
             record.updated_at = now();
-            self.store.put(schema::ALBUMS, account, album_id, &record)?;
+            let value =
+                AlbumValue::Live(self.fact_from_rows(account, &record, base.as_ref(), &origin)?);
+            let mut writes = vec![Store::write(schema::ALBUMS, album_id, &record)?];
+            writes.extend(self.capture_album(account, &key, &value, updated_by)?);
+            self.store.put_mixed_batch(account, &writes)?;
         }
         Ok(Some(self.album(account, record)?))
     }
 
+    /// Delete the album's rows and commit, in the same commit, its tombstone and the
+    /// removal value that federation exports (D51, D55).
     pub fn remove_album(&self, account: &AccountId, album_id: &str) -> Result<bool, LibraryError> {
+        self.remove_album_by(account, album_id, "library")
+    }
+
+    pub fn remove_album_by(
+        &self,
+        account: &AccountId,
+        album_id: &str,
+        updated_by: &str,
+    ) -> Result<bool, LibraryError> {
         let _guard = self.mutation.lock().expect("library mutation poisoned");
-        if self
+        let Some(album) = self
             .store
             .get::<AlbumRecord>(schema::ALBUMS, account, album_id)?
-            .is_none()
-        {
+        else {
             return Ok(false);
-        }
+        };
         let mut records: Vec<(String, String)> = self
             .store
             .list::<SourceReferenceRecord>(schema::ALBUM_SOURCE_REFS, account)?
@@ -551,7 +660,10 @@ impl Library {
                 .map(|relationship| (schema::ALBUM_TRACKS.into(), relationship.id)),
         );
         records.push((schema::ALBUMS.into(), album_id.into()));
-        self.store.delete_batch(account, &records)?;
+        let _replica = self.replica.lock();
+        let writes = self.removal_writes(account, &album, updated_by)?;
+        self.store.apply(account, &writes, &records)?;
+        drop(_replica);
         if let Err(error) = self.artwork.remove(account, album_id) {
             tracing::warn!(%album_id, %error, "removed album left a harmless artwork cache entry");
         }

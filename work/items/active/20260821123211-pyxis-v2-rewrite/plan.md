@@ -375,6 +375,9 @@ Settled. Do not re-open without the user asking.
 | D51 | Deletion is never inferred from absence. A peer snapshot, a missing record or an unreachable peer deletes nothing; a domain deletes through an explicit tombstone record | `applyRemoteAlbums` and the session `Removed` verdict show how a stale snapshot destroys rows. Cost: every deleting domain must define a tombstone |
 | D52 | Network: iroh 1.4.1. Default preset N0 (relay and DNS discovery); `PYXIS_FEDERATION_RELAY=disabled` uses direct addresses only (LAN and tests). Both peers run bounded sync rounds every `PYXIS_FEDERATION_INTERVAL_MS` | Same stack as Comics. Cost: the N0 preset depends on n0 relays for NAT traversal; LAN-only cores need reachable direct addresses |
 | D53 | Conflicts are settled only by an explicit resolve. `Domain::resolve` (default: refuse) turns a chosen alternative (`alternative_id`, BLAKE3 of the value) into a value the engine writes as a successor of every current head, refused when the heads changed since they were read. `conflicts` lists a key only while its projection reports a conflict, so a deterministic merge is not a conflict. An independent export is carried by any record of its key, so a superseded append is never re-exported; the engine projects every key it exports | Stage 2 needs one generic resolve path for library, listen, sessions and media. A resolution is an ordinary signed record, so it replicates and survives the core that wrote it. Cost: a trait method all three stage-2 workers share, and a person must choose; nothing resolves itself |
+| D54 | A replicated register edit captures its basis in the same commit as the edit. Every register write commits a local-only `replicaPending` row (new value, the opaque versions of the basis it was made on, and the hashes of earlier values of the same unexported run); projection commits a `replicaBasis` row (projected value and the versions of every head it merged) with its rows. Export sends a pending value exactly as `Supersedes(captured basis)`. Projection never touches rows while a pending row exists; an own head with the pending value settles it, and an own head (author is this node) whose value is in the chain is folded into its basis. A `Supersedes` export is carried only by a head with the same value that covers its whole basis | A peer's head can arrive between a local commit and the export; resolving heads at export time would claim to supersede it and erase it. A peer that writes an identical value on another basis is still a peer head. Cost: two local-only collections, rows written even with federation off, and a spurious self-conflict after more than 64 unexported edits of one key |
+| D55 | Album identity: the federated key of an album is derived from its upstream source reference (plugin id, external id), else from its normalized title, artist and year, the rule `find_existing` already applies on one core. Concurrent live values of one key merge into the smallest album id; every other album id is an alias, and each aliased track maps by position to the canonical track. Every core writes a `libraryRetired` row per removed or aliased id (with its successor); `get_track` follows it. A removal is a `Removed` value plus tombstone rows committed with the delete, never an absence | Two cores that add the same upstream album, offline or before pairing, must end with one album, and listens or playlists that name the other ids must still resolve. Cost: the losing core rewrites its album, link and candidate rows; an album without a source reference whose title is corrected becomes a new identity |
+| D56 | Album tags are an add-wins observed-remove set with a compact causal context (dots are a per-core random origin and a counter), merged without a conflict. Other album facts merge from the canonical value and are a listed conflict when concurrent values disagree. A removal concurrent with an edit loses: the album stays on every core, the conflict is listed, and `resolve` can choose the removal | Concurrent tag edits must keep both; deleting what a peer edited unseen would lose that edit. Every core shows the same value. Cost: a remove can be undone by a concurrent edit until a person resolves it, and a concurrent artwork refresh and track fix on one album is a conflict even when the fields differ |
 
 ---
 
@@ -539,6 +542,7 @@ milestone below answers a question the user can only answer by using the thing.
 | M14 | **My agents drive Pyxis over MCP** | U46, U47, U48, U49 | Can my own agents play, queue, search, tag and run the speakers through a stateless `2026-07-28` MCP server? |
 | M16 | **YouTube Music reaches further** (after M14, before M10) | U63, U57, U58, U59, U60, U61, U62, U64 | Do albums stay single, does the plugin back off politely, and can radio start from an album, a playlist or an artist? |
 | M17 | **Peers keep the account when a core is switched off** (stage 1: listen journal) | U65, U66, U67, U68 | Can I pair three cores, stop the first for good, and still have every listen counted once on the others? |
+| M18 | **The library follows the account to every core** (stage 2: library and client sync) | U69, U70, U71, U72 | Can I add, tag, remove and arrange albums and playlists on any core, see one library everywhere, read and settle every conflict, and switch my client to a surviving core without losing a listen or a pin? |
 
 Notes on sequencing:
 
@@ -2432,11 +2436,33 @@ revocation (delayed removal against stale membership, forwarded writes, pending 
 live stream); two isolated accounts with overlapping names and ids never leak; the
 destroyed-disk limit with a readiness report.
 
+### Federation stage 2: library and client sync (M18, D53–D59)
+
+### U69. Album registers, identity, tombstones and the resolve hook
+
+**Goal:** `Domain::resolve` and `Engine::resolve` (D53, its own commit first); the
+`replica` basis capture (D54); the `library` domain with one register per album identity
+(D55), add-wins tags and edit-wins removal (D56); `libraryRetired` tombstones and aliases.
+
+**Test scenarios:** a peer edit that arrives between the local commit and the export
+survives beside it; a peer's identical value stays a peer head; an own earlier edit is
+folded; two cores add the same album offline and end with one album under the smaller id,
+with aliased tracks still resolving; tags edited on both cores while apart converge with
+no conflict; a removal concurrent with an edit keeps the album, lists the conflict, and a
+resolve on either core removes it everywhere; a stale peer replaying everything cannot
+undo a removal; an id held by another local account is refused, listed and never leaks.
+
+**Verification:** `cargo test -p pyxis --lib` and `--test federation_library` on aka.
+
+### U70. Playlists, bookmarks, shelves, settings and match overrides
+
+### U71. Public conflict read and resolve, listen conflict evidence
+
+### U72. Client worker: explicit tombstones and core retirement
+
 ### Later federation stages (not scheduled)
 
-- **Library domain (stage 2).** Albums, tracks, tags, shelves, playlists, bookmarks,
-  feedback, stations, match overrides, account settings. Tombstones for `remove_album`;
-  tag registers instead of the scalar revision; a generic resolve operation for conflicts.
+- **Library domain (stage 2).** Built in M18 (U69–U72).
 - **Sessions domain (stage 3).** Read-only summaries and durable release/acquire handoff
   across cores (partition limit A).
 - **Media mirror (stage 4).** Permitted bytes only, on a separate channel, with honest

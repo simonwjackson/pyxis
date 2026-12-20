@@ -293,9 +293,21 @@ impl Store {
 
     /// Write records across several collections as one durable ProseQL commit.
     pub fn put_mixed_batch(&self, account: &AccountId, writes: &[StoreWrite]) -> Result<()> {
-        if writes.is_empty() {
+        self.apply(account, writes, &[])
+    }
+
+    /// Write records and delete `(collection, id)` pairs as one durable ProseQL commit.
+    /// Deletes run first. A delete of an absent id, or of another account's id, is skipped.
+    pub fn apply(
+        &self,
+        account: &AccountId,
+        writes: &[StoreWrite],
+        deletes: &[(String, String)],
+    ) -> Result<()> {
+        if writes.is_empty() && deletes.is_empty() {
             return Ok(());
         }
+        let deletes = deletes.to_vec();
         let account_id = account.as_str().to_string();
         let mut writes = writes.to_vec();
         for write in &mut writes {
@@ -307,6 +319,14 @@ impl Store {
         }
         self.runtime
             .mutate(move |database| {
+                for (collection, id) in &deletes {
+                    if database
+                        .find_by_id(collection, id)?
+                        .is_some_and(|row| belongs_to_id(&row, &account_id))
+                    {
+                        database.delete(collection, id)?;
+                    }
+                }
                 for write in writes {
                     let existing = database.find_by_id(&write.collection, &write.id)?;
                     if let Some(existing) = &existing {

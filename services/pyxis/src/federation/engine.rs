@@ -18,10 +18,12 @@ use crate::listen::ListenLog;
 use super::config::FederationConfig;
 use super::domain::{alternative_id, Domain, Export, Head, Projection};
 use super::identity::NodeKey;
+use super::library_domain::LibraryDomain;
 use super::listen_domain::ListenDomain;
 use super::membership::{self, DOMAIN as MEMBERSHIP};
 use super::records::{heads, AccountKey, Appended, Basis, NodeId, Record, Version};
 use super::state::{Binding, State};
+use crate::library::Library;
 
 pub type Fault = String;
 /// Cancellation tokens of live rounds per (peer, account), each with a registration id.
@@ -43,12 +45,24 @@ impl Federation {
     /// Start in the background and return at once. Local startup never waits for key
     /// loading, the endpoint, a dial or a peer. A failure is logged and leaves the core
     /// serving without federation.
-    pub fn start(config: FederationConfig, store: Store, listen: ListenLog) -> Federation {
+    pub fn start(
+        config: FederationConfig,
+        store: Store,
+        listen: ListenLog,
+        library: Library,
+    ) -> Federation {
         let stop = CancellationToken::new();
         let slot: Arc<OnceLock<Arc<Engine>>> = Arc::default();
         let (task_stop, task_slot) = (stop.clone(), slot.clone());
         tokio::spawn(async move {
-            let domains: Vec<Arc<dyn Domain>> = vec![Arc::new(ListenDomain::new(listen))];
+            // A domain that names this core (the library's own-ancestor fold) needs the
+            // node id, which exists once the key is loaded.
+            let domains = move |me: NodeId| -> Vec<Arc<dyn Domain>> {
+                vec![
+                    Arc::new(ListenDomain::new(listen)),
+                    Arc::new(LibraryDomain::new(library, me)),
+                ]
+            };
             let opened =
                 tokio::task::spawn_blocking(move || Engine::open(config, store, domains)).await;
             let engine = match opened {
@@ -66,6 +80,11 @@ impl Federation {
     /// The engine once it has opened; `None` while starting or after a start failure.
     pub fn engine(&self) -> Option<Arc<Engine>> {
         self.engine.get().cloned()
+    }
+
+    /// The slot the engine appears in once it opens, for readers such as the RPC layer.
+    pub fn slot(&self) -> Arc<OnceLock<Arc<Engine>>> {
+        self.engine.clone()
     }
 }
 
@@ -103,11 +122,12 @@ impl Engine {
     fn open(
         config: FederationConfig,
         store: Store,
-        domains: Vec<Arc<dyn Domain>>,
+        domains: impl FnOnce(NodeId) -> Vec<Arc<dyn Domain>>,
     ) -> Result<Engine, Fault> {
         let state_dir = store.state_dir().to_path_buf();
         let dir = state_dir.join("federation");
         let node = NodeKey::load_or_create(&dir).map_err(|e| format!("node key: {e}"))?;
+        let domains = domains(node.id());
         let state = State::load(&dir).map_err(|e| format!("federation state: {e}"))?;
         let engine = Engine {
             config,
@@ -619,9 +639,11 @@ impl Engine {
 
 /// Whether the log already carries an exported value. An independent value (an append) is
 /// carried by any record of its key, so a value that a resolution superseded is never
-/// written again. A successor value is carried only by a current authorized head. A value
-/// held only in a stored post-removal record is carried too, so a removed peer's write
-/// cannot be laundered by re-authoring it.
+/// written again. A successor value is carried only by a current authorized head with the
+/// same value that also covers every version of its basis: a peer that wrote the same
+/// value on another basis does not supersede what this edit supersedes. A value held only
+/// in a stored post-removal record is carried too, so a removed peer's write cannot be
+/// laundered by re-authoring it.
 pub(crate) fn carried(binding: &Binding, domain: &str, export: &Export) -> bool {
     let records = binding.log.by_key(domain, &export.key);
     if records
@@ -632,9 +654,12 @@ pub(crate) fn carried(binding: &Binding, domain: &str, export: &Export) -> bool 
     }
     match export.basis {
         Basis::Independent => records.iter().any(|r| r.value == export.value),
-        Basis::Supersedes(_) => authorized_heads(binding, &records)
-            .iter()
-            .any(|r| r.value == export.value),
+        Basis::Supersedes(ref parents) => authorized_heads(binding, &records).iter().any(|r| {
+            r.value == export.value
+                && parents
+                    .iter()
+                    .all(|p| super::records::covers(&r.version, p))
+        }),
     }
 }
 

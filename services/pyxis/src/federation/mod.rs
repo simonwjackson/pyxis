@@ -27,6 +27,7 @@ pub mod domain;
 pub mod engine;
 pub mod guard;
 pub mod identity;
+pub mod library_domain;
 pub mod listen_domain;
 pub mod membership;
 mod network;

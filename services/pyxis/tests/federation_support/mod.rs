@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+mod library;
+
 pub const ACCOUNT: &str = "default";
 pub const WAIT: Duration = Duration::from_secs(45);
 

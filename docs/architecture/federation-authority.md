@@ -1,10 +1,11 @@
 # Federation authority
 
-Status: stage 1 (M17). The listen journal replicates. Every other domain is local-only
-until its own unit lands. This document is the authority specification for every stage:
+Status: stage 1 (M17) replicates the listen journal. Stage 2 (M18) adds the library
+domain, albums first (U69). Every other domain is local-only until its own unit lands.
+This document is the authority specification for every stage:
 a later domain must fit the rules here or change this document in the same commit.
 
-Decisions: D41–D52 in `work/items/active/20260821123211-pyxis-v2-rewrite/plan.md`.
+Decisions: D41–D59 in `work/items/active/20260821123211-pyxis-v2-rewrite/plan.md`.
 
 ## What federation is, and what it is not
 
@@ -130,29 +131,56 @@ the merge rule; the deletion rule; how a conflict is read; the recovery path.
 | `fidelityUpgradeJobs` | fidelity upgrader | local account | Local |
 | `sessionCommandReceipts` | sessions | local account | Local |
 | `playlistCommandReceipts` | library playlists | local account | Local |
+| `replicaPending`, `replicaBasis` | register edits and projection (D54) | local account | Local; the captured basis of an edit and the last projected value per key |
+| `libraryRetired` | album removal, projection of removals and aliases | local account | Local rows that every core derives from replicated values |
 
-### Stage 2: library (not built; rules the library worker must meet)
+### Stage 2: library (M18, D53–D59)
 
-**`albums`, `albumTracks`, `albumSourceRefs`, `tracks`**
-- Writer: a principal through `library.album.add` and `library.album.command.run`;
-  the projector for imports.
-- Account key: binding plus album id (ULID, kept identical on every peer so listens that
-  name it resolve everywhere).
-- Replicated fields: album title, artist, year, added-at, tags; album-track order;
-  source refs (plugin id plus external id, no credential); track title, artist, duration,
-  number, artwork URL.
-- Merge: a per-album register with version vectors. Tags today are a scalar revision and
-  a whole-list replace under a local lock (library/mod.rs:495 `set_tags`). That revision
-  is local and must not order peers. The library domain stores tags as one register per
-  album and keeps concurrent heads.
-- Deletion: `remove_album` physically deletes rows (library/mod.rs:530). Under
-  federation it must first commit a tombstone record that names the heads it removes,
-  then delete locally. A concurrent edit that the tombstone did not see survives as a
-  conflict. A peer that lacks the album proves nothing.
-- Conflict: concurrent tag heads, or a tombstone concurrent with an edit, listed by
-  `conflicts`. Projection keeps the local value until a person writes a successor of
-  both heads.
-- Recovery: re-adding a tombstoned album is a new write that descends from the tombstone.
+**Register edits (D54).** Every replicated library row is a register: one key whose value
+a local edit replaces. A register edit commits, in the same ProseQL commit as its rows, a
+local-only `replicaPending` row with the new value and the versions of the basis it was
+made on. Projection commits a local-only `replicaBasis` row (the merged value and the
+versions of every head it merged) with the rows it writes. Export sends each pending value
+exactly as `Supersedes(captured basis)`; it never reads the current heads, because a peer's
+head can arrive between the commit and the export. While a key has a pending row its
+projection writes nothing. A head authored by this node with the pending value settles
+the row; a head authored by this node whose value is an earlier value of the same
+unexported run is folded into the basis. A peer's head is never folded, even with an
+identical value, and an identical peer value does not carry this core's export unless it
+covers the whole captured basis. Lock order: library mutation, then the replica lock.
+
+**`albums`, `albumTracks`, `albumSourceRefs`, `tracks`** (domain `library`, keys `album/…`)
+- Writer: a principal through `library.album.add` and `library.album.command.run`
+  (tags, artwork refresh, remove); the projector for imports.
+- Account key: binding plus the album identity (D55): BLAKE3 of the upstream source
+  reference (plugin id, external id), else of the normalized title, artist and year. Two
+  cores that add the same upstream album write the same key whatever local ids they chose.
+- Replicated fields (`library::fact::AlbumValue`): `Live` with album id, title, artist, year,
+  added-at, artwork URL, source reference (no credential), ordered tracks (id, title,
+  artist, duration, track number), tags as an add-wins set, album aliases and track
+  aliases; or `Removed` with every album id it removes. Not replicated: revisions,
+  `updatedBy`, `updatedAt`, `accountId`, candidates, media files.
+- Merge: concurrent live values keep the smallest album id; every other id is an alias and
+  each aliased track maps by position to the canonical track; added-at is the earliest;
+  tags merge as an observed-remove set (dots: a per-core random origin and a counter), so
+  concurrent tag edits never conflict and an unseen add survives a removal. Other facts
+  come from the canonical value. The merge is deterministic: every core shows the same.
+- Deletion: `remove_album` commits, with its deletes, a `libraryRetired` tombstone per id
+  and the `Removed` value. A removal concurrent with a live value loses (D56): the album
+  stays everywhere and the key is a listed conflict. A peer that lacks the album proves
+  nothing; a stale peer that replays an old live record cannot undo a removal
+  (`a_stale_peer_replaying_an_old_album_cannot_undo_its_removal`).
+- Aliases: the losing core deletes its old album and link rows, points its track
+  candidates at the canonical tracks and writes a tombstone with the successor for every
+  album and track alias. Every core writes the alias tombstones, so a listen, playlist or
+  queue that names an old id resolves through `get_track`.
+- Conflict: live values that disagree on facts other than ids, added-at and tags, or a
+  removal concurrent with an edit. The projected value is the canonical one. `resolve`
+  with the removal's alternative removes the album; with a live alternative it keeps that
+  value's facts and the merged tags and aliases.
+- Collision: a value whose album or track id belongs to another local account on this
+  core is not projected; the key is listed as a conflict without naming that account.
+- Recovery: re-adding a removed album is a new edit whose captured basis is the removal.
 
 **`shelves`, `playlists`, `bookmarks`, `feedback`, `stations`, `matchOverrides`,
 `settings` (account scope)** follow the same register rule. A station or source ref is
