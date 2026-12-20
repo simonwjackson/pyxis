@@ -105,6 +105,14 @@ impl Federation {
                 Err(error) => return tracing::error!(%error, "federation did not start"),
             };
             let _ = task_slot.set(engine.clone());
+            // D113: members' verified copies become remote candidates for playback.
+            if let Some(mirror) = engine.mirror() {
+                mirror
+                    .media
+                    .set_peer_source(Arc::new(super::media::peer::EnginePeers(Arc::downgrade(
+                        &engine,
+                    ))));
+            }
             tracing::info!(node = %engine.node.id(), "federation started");
             super::network::run(engine, task_stop).await;
         });

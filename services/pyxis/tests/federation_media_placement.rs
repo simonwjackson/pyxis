@@ -207,3 +207,109 @@ async fn library_album(core: &Core, title: &str) -> String {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
+
+async fn served_bytes(core: &Core) -> u64 {
+    transfers(&media(core, ACCOUNT).await)["servedBytes"]
+        .as_u64()
+        .unwrap_or(0)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_track_with_no_copy_here_plays_from_a_member_and_never_when_one_is_here() {
+    let (mut a, mut c) = (Core::new("a"), Core::new("c"));
+    // b keeps no copies: every play of a's file comes from a member.
+    let mut b = Core::with_env("b", &[("PYXIS_FEDERATION_MEDIA_HOLDS", "off")]);
+    let file = audio(300_000, 50);
+    let ids = seed(&a, ACCOUNT, &["own"], &[Seed::own("own", &file)]);
+    for core in [&mut a, &mut b, &mut c] {
+        core.start().await;
+        core.claim().await;
+    }
+    let origin = a.node().await;
+    pair(&a, ACCOUNT, &b, ACCOUNT).await;
+    pair(&a, ACCOUNT, &c, ACCOUNT).await;
+    let peer_id = format!("peer:{origin}:{}", ids[0]);
+    eventually("b lists the track as playable from a member", || async {
+        formats(&b, ACCOUNT).await.get("own").is_some_and(|f| {
+            f["status"] == "atFetch" && f["value"]["candidateId"] == peer_id.as_str()
+        })
+    })
+    .await;
+    let played = play(&b, ACCOUNT, "own", None).await;
+    assert_eq!(played.status, 200);
+    assert_eq!(played.body, file, "verified bytes from the member");
+    assert_eq!(played.candidate.as_deref(), Some(peer_id.as_str()));
+    let ranged = play(&b, ACCOUNT, "own", Some("bytes=10-19")).await;
+    assert_eq!(ranged.body, file[10..20]);
+    assert!(
+        copies(&b, ACCOUNT).await.is_empty(),
+        "b still holds no copy"
+    );
+    // c holds a copy: playing it never asks a member.
+    eventually("c holds a copy", || async {
+        has_copy(&c, ACCOUNT, "own").await
+    })
+    .await;
+    let before = served_bytes(&a).await;
+    let local = play(&c, ACCOUNT, "own", None).await;
+    assert_eq!(local.body, file);
+    assert!(
+        !local
+            .candidate
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("peer:"),
+        "a local copy is served as itself"
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(served_bytes(&a).await, before, "no member was asked");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_corrupt_peer_stream_is_detected_and_never_served() {
+    let (mut a, mut b) = (Core::new("a"), Core::new("b"));
+    let mut c = Core::with_env("c", &[("PYXIS_FEDERATION_MEDIA_HOLDS", "off")]);
+    let file = audio(200_000, 51);
+    seed(&a, ACCOUNT, &["own"], &[Seed::own("own", &file)]);
+    for core in [&mut a, &mut b, &mut c] {
+        core.start().await;
+        core.claim().await;
+    }
+    pair(&a, ACCOUNT, &b, ACCOUNT).await;
+    eventually("b holds a copy", || async {
+        has_copy(&b, ACCOUNT, "own").await
+    })
+    .await;
+    // b's disk rots; its row still says ready. a, the only clean holder, goes away.
+    corrupt(&copy_file(&b));
+    a.kill();
+    pair(&b, ACCOUNT, &c, ACCOUNT).await;
+    eventually("c sees the track as playable from a member", || async {
+        formats(&c, ACCOUNT)
+            .await
+            .get("own")
+            .is_some_and(|f| f["status"] == "atFetch")
+    })
+    .await;
+    let played = play(&c, ACCOUNT, "own", None).await;
+    assert_eq!(
+        played.status,
+        502,
+        "{}",
+        String::from_utf8_lossy(&played.body)
+    );
+    assert_ne!(played.body.len(), file.len(), "no corrupt byte is served");
+    let status = media(&c, ACCOUNT).await;
+    assert!(
+        transfers(&status)["peerCorrupt"].as_u64().unwrap() >= 1,
+        "{status}"
+    );
+    assert!(
+        transfers(&status)["rejected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["reason"] == "digest"),
+        "{status}"
+    );
+}

@@ -6,6 +6,7 @@ pub mod fidelity;
 pub mod import_local;
 pub mod legacy;
 pub mod mime;
+pub mod peers;
 pub mod probe;
 pub mod provenance;
 pub mod store;
@@ -22,6 +23,7 @@ pub use candidates::{
 pub use copies::{CopyInput, HeldFile, PermitChange, PermitError};
 pub use fidelity::Fidelity;
 pub use mime::media_mime_type;
+pub use peers::{is_peer_candidate, PeerFile, PeerOffer, PeerSource};
 pub use provenance::{Provenance, Replication};
 pub use store::MediaFileStatus;
 
@@ -69,6 +71,8 @@ pub struct ImportedLocalCandidate {
 pub struct Media {
     candidates: CandidateRepository,
     local: LocalMediaStore,
+    /// Members' verified copies, once federation registers them (D113).
+    peers: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<dyn PeerSource>>>,
 }
 
 impl Media {
@@ -80,6 +84,7 @@ impl Media {
         Ok(Media {
             candidates: CandidateRepository::new(store),
             local,
+            peers: Default::default(),
         })
     }
 
@@ -87,6 +92,7 @@ impl Media {
         Media {
             candidates: CandidateRepository::new(store.clone()),
             local: LocalMediaStore::inspect(store),
+            peers: Default::default(),
         }
     }
 
@@ -247,6 +253,41 @@ impl Media {
             .candidates
             .resolve_local(account, track_id, &self.local)?
             .ready())
+    }
+
+    /// Register the source of members' copies (D113). Once; later calls change nothing.
+    pub fn set_peer_source(&self, source: std::sync::Arc<dyn PeerSource>) {
+        let _ = self.peers.set(source);
+    }
+
+    /// The best version a member can stream for each track, read from local state only.
+    /// Callers ask only for tracks without a verified local copy (D113).
+    pub fn peer_offers(
+        &self,
+        account: &AccountId,
+        track_ids: &[String],
+    ) -> BTreeMap<String, PeerOffer> {
+        self.peers
+            .get()
+            .map(|source| source.offers(account, track_ids))
+            .unwrap_or_default()
+    }
+
+    /// Fetch and verify one peer candidate; `None` with federation off.
+    pub fn peer_fetch(&self, account: &AccountId, offer_id: &str) -> Option<peers::PeerFetch> {
+        self.peers
+            .get()
+            .map(|source| source.fetch(account.clone(), offer_id.to_string()))
+    }
+
+    /// The local candidate that names a media file, if any.
+    pub fn candidate_of_file(&self, account: &AccountId, media_file_id: &str) -> Option<String> {
+        self.candidates
+            .locals(account)
+            .ok()?
+            .into_iter()
+            .find(|c| matches!(&c.location, CandidateLocation::Local { media_file_id: id } if id == media_file_id))
+            .map(|c| c.id)
     }
 
     /// `resolve` for many tracks at once, with one read of the candidates.

@@ -110,6 +110,9 @@ async fn pass(engine: &Arc<Engine>, account: AccountKey, local: &str) -> Result<
             mirror.note_short(&version, short);
             continue;
         }
+        // One writer per partial: a peer stream may be filling the same one (D113).
+        let lock = mirror.partial_lock(&want.offer.manifest.digest);
+        let _held = lock.lock().await;
         let target = mirror.media.copy_path(
             &AccountId::new(local),
             &want.offer.origin.to_string(),

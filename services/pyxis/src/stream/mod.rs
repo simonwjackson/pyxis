@@ -2,6 +2,7 @@
 
 pub mod cache;
 mod output_tokens;
+mod peer;
 pub mod proxy;
 pub(crate) use output_tokens::OutputStreamGrant;
 pub use output_tokens::OutputStreamTokens;
@@ -30,6 +31,7 @@ use crate::plugins::host::PluginHost;
 use crate::rpc::contract::RpcFailure;
 
 use cache::StreamCache;
+use peer::PeerOutcome;
 use proxy::{fetch_to_cache, FetchError, ProxyError, RemoteStreamDescriptor, MAX_STREAM_BYTES};
 
 #[derive(Clone)]
@@ -72,45 +74,18 @@ pub async fn stream(
             Err(response) => return response,
         };
 
-    let media = state.media.clone();
-    let plugins = state.plugins.clone();
-    let live = plugins.live_ids();
-    let resolution_account_id = account_id.clone();
-    let track_for_resolution = track_id.clone();
-    let candidate_for_resolution = expected_candidate_id.clone();
-    let resolved = tokio::task::spawn_blocking(move || match candidate_for_resolution {
-        Some(candidate_id) => media.resolve_id(
-            &resolution_account_id,
-            &track_for_resolution,
-            &candidate_id,
-            &live,
-        ),
-        None => media.resolve(&resolution_account_id, &track_for_resolution, &live),
-    })
-    .await;
-    let candidate = match resolved {
-        Ok(Ok(ResolveOutcome::Ready(candidate))) => candidate,
-        Ok(Ok(ResolveOutcome::Unavailable)) => {
-            return failure(
-                StatusCode::NOT_FOUND,
-                RpcFailure::permanent(
-                    "stream.unavailable",
-                    format!("track '{track_id}' has no available media candidate"),
-                ),
-            );
-        }
-        Ok(Err(error)) => {
-            return failure(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                RpcFailure::retryable("media.unavailable", error.to_string()),
-            );
-        }
-        Err(error) => {
-            return failure(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                RpcFailure::retryable("media.unavailable", error.to_string()),
-            );
-        }
+    let candidate = match resolve_or_respond(
+        &state,
+        &account_id,
+        &track_id,
+        expected_candidate_id.as_deref(),
+        selected_format.as_deref(),
+        headers.get(header::RANGE),
+    )
+    .await
+    {
+        Ok(candidate) => candidate,
+        Err(response) => return response,
     };
 
     let mut candidate_id = candidate.id.clone();
@@ -137,6 +112,19 @@ pub async fn stream(
             plugin_id,
             external_id,
         } => {
+            // D113: with no local copy, a better peer version goes before the provider.
+            let better = peer::better_than(&state, &account_id, &track_id, &chosen).await;
+            if let PeerOutcome::Served(response) = peer::serve(
+                &state,
+                &account_id,
+                better,
+                selected_format.as_deref(),
+                headers.get(header::RANGE),
+            )
+            .await
+            {
+                return response;
+            }
             let tried = provider_file(
                 &state,
                 ProviderRequest {
@@ -167,7 +155,22 @@ pub async fn stream(
                         candidate_id = id;
                         (path, format)
                     }
-                    None => return failed.response,
+                    // No local copy either: a member's copy, the end of the chain (D113).
+                    None => {
+                        let offered = peer::offer(&state, &account_id, &track_id, None).await;
+                        return match peer::serve(
+                            &state,
+                            &account_id,
+                            offered,
+                            selected_format.as_deref(),
+                            headers.get(header::RANGE),
+                        )
+                        .await
+                        {
+                            PeerOutcome::Served(response) => response,
+                            _ => failed.response,
+                        };
+                    }
                 },
             }
         }
@@ -328,6 +331,55 @@ async fn local_after_failure(
     };
     tracing::info!(%track_id, candidate = %local.id, "provider stream failed; serving the local copy");
     Some((local.id, absolute_path, local.format))
+}
+
+/// The candidate `/stream` plays: the expected one of an output ticket, or the best one.
+/// When nothing here plays the track, a member's verified copy may (D113); its response,
+/// or the unavailable one, is returned as the error.
+async fn resolve_or_respond(
+    state: &AppState,
+    account_id: &AccountId,
+    track_id: &str,
+    expected: Option<&str>,
+    selected_format: Option<&str>,
+    range: Option<&HeaderValue>,
+) -> Result<crate::media::ResolvedCandidate, Response> {
+    let media = state.media.clone();
+    let live = state.plugins.live_ids();
+    let (account, track, wanted) = (
+        account_id.clone(),
+        track_id.to_string(),
+        expected.map(str::to_owned),
+    );
+    let resolved = tokio::task::spawn_blocking(move || match wanted {
+        Some(candidate_id) => media.resolve_id(&account, &track, &candidate_id, &live),
+        None => media.resolve(&account, &track, &live),
+    })
+    .await;
+    match resolved {
+        Ok(Ok(ResolveOutcome::Ready(candidate))) => Ok(candidate),
+        Ok(Ok(ResolveOutcome::Unavailable)) => {
+            let offered = peer::offer(state, account_id, track_id, expected).await;
+            match peer::serve(state, account_id, offered, selected_format, range).await {
+                PeerOutcome::Served(response) | PeerOutcome::Failed(response) => Err(response),
+                PeerOutcome::NoOffer => Err(failure(
+                    StatusCode::NOT_FOUND,
+                    RpcFailure::permanent(
+                        "stream.unavailable",
+                        format!("track '{track_id}' has no available media candidate"),
+                    ),
+                )),
+            }
+        }
+        Ok(Err(error)) => Err(failure(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            RpcFailure::retryable("media.unavailable", error.to_string()),
+        )),
+        Err(error) => Err(failure(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            RpcFailure::retryable("media.unavailable", error.to_string()),
+        )),
+    }
 }
 
 /// Who may read this stream, and for which candidate and formats: an output ticket, or a

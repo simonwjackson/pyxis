@@ -480,7 +480,18 @@ recently played first; never this core's own original and never a version no oth
 holds. A copy is released in two steps: its row says released and this core signs the
 release, then its bytes go. `media` lists each pin with whether it fits.
 
-**Playback (D75).** A peer is never a playback candidate. A copy is a local candidate only
+**Streaming from a peer (D113).** When this core has no verified local copy of a track, a
+member's verified copy is a remote candidate (`peer:<origin>:<version>`). It ranks below
+any local copy, so held music never waits on a peer; against a provider candidate it ranks
+by quality and joins the D88 chain (a better peer version before the provider, a worse one
+after the provider and the local fallback). `/stream`, the output path and listings
+(`atFetch`) use it. The bytes come from an authenticated current member into the version's
+partial file and are served only after their length and blake3 match the signed manifest:
+then they become a copy when this core holds media and has room, or stay a verified stream
+file. A mismatch discards them, skips that holder and tries the next. Blake3 verified
+streaming (bao) is not built: the first byte waits for the whole file.
+
+**Playback (D75, amended by D113).** A peer is a playback candidate only as the paragraph above says. A copy is a local candidate only
 after step 3, so candidate resolution, listings, the output path and `/stream` see the same
 set, a manifest or a partial is never listed as playable, and a peer that never answers
 delays nothing. A track with no playable candidate here is `unavailable`. The

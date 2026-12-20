@@ -31,6 +31,9 @@ pub(crate) struct MirrorState {
     full_at: Option<Instant>,
     no_space: u64,
     evicted: u64,
+    peer_corrupt: u64,
+    /// One writer per partial file: the pass and a peer stream share it by digest.
+    partial_locks: BTreeMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>,
 }
 
 impl MediaMirror {
@@ -124,6 +127,20 @@ impl MediaMirror {
         self.with(|s| s.short.insert(version.to_string(), bytes));
     }
 
+    pub(crate) fn note_peer_corrupt(&self) {
+        self.with(|s| s.peer_corrupt += 1);
+    }
+
+    /// The lock of one partial file, by digest.
+    pub(crate) fn partial_lock(&self, digest: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+        self.with(|s| {
+            s.partial_locks
+                .entry(digest.to_string())
+                .or_default()
+                .clone()
+        })
+    }
+
     pub(crate) fn note_evicted(&self) {
         self.with(|s| s.evicted += 1);
     }
@@ -174,6 +191,7 @@ impl MediaMirror {
                 "refused": s.refused,
                 "noSpace": s.no_space,
                 "evicted": s.evicted,
+                "peerCorrupt": s.peer_corrupt,
                 "short": s.short,
                 "rejected": s.rejected.iter().take(REJECTIONS_SHOWN).map(|((peer, version), (_, reason))| {
                     json!({ "holder": peer.to_string(), "version": version, "reason": reason })

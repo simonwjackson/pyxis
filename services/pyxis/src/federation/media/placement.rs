@@ -218,3 +218,13 @@ impl Engine {
         Ok(true)
     }
 }
+
+impl Engine {
+    /// Whether `bytes` more of copies stay inside the optional hard limit (D111).
+    pub(crate) fn media_within_limit(&self, bytes: u64) -> Result<bool, Fault> {
+        Ok(match self.config.media.limit_bytes {
+            None => true,
+            Some(limit) => self.media_copy_bytes()? + bytes <= limit,
+        })
+    }
+}

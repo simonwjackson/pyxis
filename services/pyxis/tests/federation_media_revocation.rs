@@ -59,18 +59,19 @@ async fn a_removed_peer_gets_no_bytes_on_a_live_or_a_fresh_connection() {
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(served(&a).await, cut, "no byte on a fresh connection");
     assert!(!has_copy(&b, ACCOUNT, "own").await);
-    assert_eq!(
-        play(&b, ACCOUNT, "own", None).await.status,
-        404,
-        "a partial is never playable"
-    );
+    // A partial is never playable; streaming it from a, which removed b, is refused (D113).
+    let played = play(&b, ACCOUNT, "own", None).await;
+    assert_ne!(played.status, 200, "a partial is never playable");
+    assert_ne!(played.body, file);
+    assert_eq!(served(&a).await, cut, "no byte through a peer stream either");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_origin_is_not_ready_while_its_only_other_copy_is_released_or_partial() {
     // 16 chunks at 200 ms: a copy takes about 3 s, long enough to read readiness between.
     let mut a = Core::with_env("a", &[("PYXIS_FEDERATION_MEDIA_SEND_DELAY_MS", "200")]);
-    let mut b = Core::new("b");
+    // b must not refill its copy by streaming it from a when the rotten one is played.
+    let mut b = Core::with_env("b", &[("PYXIS_FEDERATION_MEDIA_STREAMS_FROM_PEERS", "off")]);
     let file = audio(1024 * 1024, 9);
     seed(&a, ACCOUNT, &["own"], &[Seed::own("own", &file)]);
     for core in [&mut a, &mut b] {

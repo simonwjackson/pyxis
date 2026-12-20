@@ -24,6 +24,7 @@ pub mod channel;
 pub mod config;
 mod fetch;
 mod operator;
+pub(crate) mod peer;
 mod pins;
 pub(crate) mod placement;
 pub mod plan;
