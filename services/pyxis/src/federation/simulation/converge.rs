@@ -158,31 +158,14 @@ impl World {
     }
 
     /// Every write is excused: lost with its disk (C), or made by a core removed while it
-    /// ran (B). A write lost on a core retired after readiness said ready is a violation.
+    /// ran (B). Whether readiness was right to let a core retire is judged when it said
+    /// ready (`check_ready`), on the state of that moment: a copy that a later fault
+    /// destroys elsewhere is limit C, not a readiness error.
     fn lost_with_disk(&mut self, a: usize, writes: &[(usize, usize)]) -> bool {
-        if writes.is_empty() {
-            return false;
-        }
-        let excused = writes
-            .iter()
-            .all(|&(c, s)| self.lost(c, s) || self.removed_alive(a, c));
-        let lost_ones: Vec<(usize, usize)> = writes
-            .iter()
-            .copied()
-            .filter(|&(c, _)| !self.removed_alive(a, c))
-            .collect();
-        let lost = excused;
-        let cores: BTreeSet<usize> = lost_ones.iter().map(|w| w.0).collect();
-        let vouched = cores.iter().any(|c| self.oracle.retired_ready.contains(c));
-        if lost && vouched {
-            let step = self.step;
-            self.oracle.violate(
-                step,
-                "readyMeansNothingOnlyHere",
-                format!("a write only on retired {cores:?} was lost although readiness said ready"),
-            );
-        }
-        lost && !vouched
+        !writes.is_empty()
+            && writes
+                .iter()
+                .all(|&(c, s)| self.lost(c, s) || self.removed_alive(a, c))
     }
 
     fn converge_albums(&mut self, a: usize) {

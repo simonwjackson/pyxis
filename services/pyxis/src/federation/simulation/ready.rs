@@ -149,11 +149,24 @@ impl World {
             .iter()
             .flat_map(|&m| disk_digests(&self.cores[m].dir))
             .collect();
+        let successors = self.successors(a);
         let permitted: Vec<String> = self
             .oracle
             .originals
             .iter()
             .filter(|o| o.account == a && o.granted && held_here.contains(&o.digest))
+            // D94: a version that a better one of the same origin and track supersedes is
+            // never copied, so it never blocks. Equal fidelity here: the larger id wins (D72).
+            .filter(|o| {
+                let track = super::media_check::canonical(&successors, &o.track);
+                !self.oracle.originals.iter().any(|p| {
+                    p.account == a
+                        && p.granted
+                        && p.core == o.core
+                        && p.file > o.file
+                        && super::media_check::canonical(&successors, &p.track) == track
+                })
+            })
             .map(|o| o.digest.clone())
             .collect();
         let held_gone: BTreeSet<String> = self.accounts[a]
@@ -185,7 +198,8 @@ impl World {
             })
             .unwrap_or_default();
         for row in rows {
-            if row["queue"].as_array().is_some_and(|q| !q.is_empty()) {
+            // D90: a session playing here blocks; a paused queue is a consequence.
+            if row["transport"] == "playing" {
                 self.oracle.violate(
                     step,
                     "readyMeansNothingOnlyHere",

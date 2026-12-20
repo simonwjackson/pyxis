@@ -137,19 +137,9 @@ impl World {
         self.converge_playback(a, &members).await;
     }
 
+    /// Lost with the origin's disk (C). Readiness is judged when it said ready.
     fn lost_with_disk_media(&mut self, origin: usize, at: usize) -> bool {
-        let lost = self.lost(origin, at);
-        if lost && self.oracle.retired_ready.contains(&origin) {
-            let step = self.step;
-            self.oracle.violate(
-                step,
-                "readyMeansNothingOnlyHere",
-                format!(
-                    "permitted bytes of retired c{origin} were lost although readiness said ready"
-                ),
-            );
-        }
-        lost && !self.oracle.retired_ready.contains(&origin)
+        self.lost(origin, at)
     }
 
     /// `/stream` agrees with the listing: a track listed as playable serves the exact

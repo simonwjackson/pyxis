@@ -107,7 +107,10 @@ impl SimCore {
         let opened = crate::ambient::with(self.ambient.clone(), || -> Result<Up, String> {
             let store = Store::open(&dir).map_err(|e| e.to_string())?;
             let state = AppState::open(store.clone()).map_err(|e| e.to_string())?;
-            let events = Arc::new(RealtimeSessionEvents(state.clone()));
+            let events = crate::federation::engine::Events {
+                sessions: Arc::new(RealtimeSessionEvents(state.clone())),
+                library: Arc::new(crate::rpc::dispatch::RealtimeLibraryEvents(state.clone())),
+            };
             let engine = Engine::open_core(
                 config(),
                 store,
