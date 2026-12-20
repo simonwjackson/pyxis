@@ -2,12 +2,13 @@
 
 Status: stage 1 (M17) replicates the listen journal. Stage 2 (M18) adds the library
 domain, albums first (U69). Stage 3 (M19) adds playback sessions: host summaries, read-only
-views and handoff across cores (U73–U75). Every other domain is local-only until its own
-unit lands.
+views and handoff across cores (U73–U75). The media mirror (M20, U76–U78) copies permitted
+media bytes. Every other domain is local-only until its own unit lands.
 This document is the authority specification for every stage:
 a later domain must fit the rules here or change this document in the same commit.
 
-Decisions: D41–D59 and D60–D69 (sessions) in `work/items/active/20260821123211-pyxis-v2-rewrite/plan.md`.
+Decisions: D41–D59, D60–D69 (sessions) and D70–D79 (media) in
+`work/items/active/20260821123211-pyxis-v2-rewrite/plan.md`.
 
 ## What federation is, and what it is not
 
@@ -71,8 +72,8 @@ Never replicated, never sent to a peer, never copied when a core is retired.
 | Session command receipts | `sessionCommandReceipts` | Idempotency of commands this core applied |
 | Playlist command receipts | `playlistCommandReceipts` | Idempotency of commands this core applied |
 | Fidelity upgrade jobs | `fidelityUpgradeJobs` | Work queue of this core's provider plugins |
-| Media file rows and bytes | `mediaFiles`, `media/` | Bytes replicate only through a permitted mirror (stage 4) |
-| Track candidates | `trackCandidates` | Derived from this core's plugins; another core resolves its own |
+| Media file rows and bytes | `mediaFiles`, `media/` | Rows stay local. Bytes of a file whose provenance and permission allow it travel only through the media mirror (M20, below) |
+| Track candidates | `trackCandidates` | Derived from this core's plugins and files; another core resolves its own. A mirror copy gets its own local candidate on the receiving core |
 | Byte cache | `cache/streams/` | Cache, not truth |
 | Artwork cache | `cache/album-artwork.json` | Cache, not truth |
 | Plugin state and binaries | `plugins/`, plugin state dirs | Per-core installation |
@@ -90,7 +91,7 @@ Never replicated, never sent to a peer, never copied when a core is retired.
 | `settings` with `scope = account` | `settings` | 2 |
 | `stations` | `library` | 2 |
 | `sessions` (summaries, tombstones and handoff records; views on peers) | `sessions` | 3, built |
-| permitted media bytes | `media` mirror | 4 |
+| permitted media bytes | `media` mirror | M20, built |
 
 ## Authority per collection
 
@@ -136,8 +137,8 @@ the merge rule; the deletion rule; how a conflict is read; the recovery path.
 | `devices` | `auth.device.claim`, `auth.device.pair`, `auth.device.continue`, `account.create` | local account | Token hashes local; the device fact replicates as `device/<id>` (D59). Auto-claim guard (below) |
 | `apiTokens` | `auth.token.create/revoke` | local account | Local |
 | `pluginCredentials` | `plugin.config.set/remove` | local account | Local, sealed by `credentials.key` |
-| `mediaFiles` | media store, fidelity upgrades, `media import-local` | local account | Local rows; bytes only by permitted mirror |
-| `trackCandidates` | source reads, library projection (U72a), fidelity upgrades | local account | Local, derived from local plugins; projection derives them from replicated track references |
+| `mediaFiles` | media store, fidelity upgrades, `media import-local`, the media mirror | local account | Local rows with provenance and permission (D70); bytes only by the media mirror |
+| `trackCandidates` | source reads, library projection (U72a), fidelity upgrades, the media mirror | local account | Local, with provenance, derived from local plugins; projection derives them from replicated track references; a plugin candidate is a provider stream and never copies |
 | `fidelityUpgradeJobs` | fidelity upgrader | local account | Local |
 | `sessionCommandReceipts` | sessions | local account | Local |
 | `playlistCommandReceipts` | library playlists | local account | Local |
@@ -145,7 +146,7 @@ the merge rule; the deletion rule; how a conflict is read; the recovery path.
 | `libraryRetired` | album removal, projection of removals and aliases | local account | Local rows that every core derives from replicated values |
 | `listenConflicts` | `listen.events.append` refusals, resolutions (D58) | local account | Local evidence and chosen payloads; the evidence payloads are exported as listen records |
 
-### Stage 2: library (M18, D53–D59)
+### Stage 2: library (M18, D53âD59)
 
 **Register edits (D54).** Every replicated library row is a register: one key whose value
 a local edit replaces. A register edit commits, in the same ProseQL commit as its rows, a
@@ -160,7 +161,7 @@ unexported run is folded into the basis. A peer's head is never folded, even wit
 identical value, and an identical peer value does not carry this core's export unless it
 covers the whole captured basis. Lock order: library mutation, then the replica lock.
 
-**`albums`, `albumTracks`, `albumSourceRefs`, `tracks`** (domain `library`, keys `album/…`)
+**`albums`, `albumTracks`, `albumSourceRefs`, `tracks`** (domain `library`, keys `album/â¦`)
 - Writer: a principal through `library.album.add` and `library.album.command.run`
   (tags, artwork refresh, remove); the projector for imports.
 - Account key: binding plus the album identity (D55): BLAKE3 of the upstream source
@@ -337,13 +338,109 @@ created before federation has no replicated receipts for its older commands.
   remove the core (`pyxis federation remove`) so every peer settles its views and queued
   commands explicitly. `readiness` counts what a switch-off would lose.
 
-### Stage 4: media (not built)
+### Media (M20, D70âD79)
 
-Bytes replicate only through a mirror that checks, per file, that the account permits
-replication of that file (local imports and fidelity-upgrade files the user owns, not
-provider streams). Provider stream URLs and headers are never copied. A track whose
-bytes are not on a core and cannot be resolved by its plugins is reported as unavailable.
-Bytes travel on their own federation channel, never through plugin stdio (D8).
+Bytes replicate only through the media mirror, which checks per file that its provenance
+and permission allow a copy. Bytes travel on their own federation channel, never through
+plugin stdio (D8) and never inside a record value.
+
+**Provenance and permission (U76, D70, D79).** Every `mediaFiles` row and every candidate
+states where its bytes came from and whether a peer may receive a copy:
+
+| Provenance | Written by | Default permission |
+|---|---|---|
+| `unknown` | rows from before D70 without evidence (see below) | local only; never copied by default |
+| `operatorImport` | `media import-local` (the operator's own files) | replicate |
+| `providerDownload` | fidelity upgrades (Soulseek) | local only (D79); no switch |
+| `providerStream` | every plugin candidate | never: no bytes of ours exist |
+| `mirror` | the media mirror | relay only, under the origin's signed manifest |
+
+The policy is one function, `media::provenance::default_replication`; `providerDownload`
+is one arm of it. An operator grants or takes back permission per original file
+(`pyxis federation media-permit --file`) or for every original of one kind
+(`--provenance operatorImport|providerDownload|unknown`, with `--dry-run` listing the
+files and bytes first); taking back a grant marks the file `withdrawn`.
+
+**Existing rows (U78a, D78).** On open, each row from before D70 is classified once from
+evidence already in the store, written beside it as `provenanceEvidence`: a local
+candidate (or an untouched row) written by `media import-local`
+(`operator:zao-import-20261124`) makes it `operatorImport`; a local candidate written by a
+Soulseek upgrade (`provider:soulseek`) makes it `providerDownload`, naming the track's
+completed `fidelityUpgradeJobs` row when there is one; anything else stays `unknown` with
+evidence `none`. The candidates restate it in the same commit, and a classified row is
+never classified again. Readiness lists ready files and bytes per provenance kind and
+permission (`unreplicatedPermittedBytes.byProvenance`). Never copied, whatever a permission says: provider
+stream URLs and headers, the byte cache (`cache/streams/`), credentials, file paths,
+sealed tokens and cursors, and artwork (no artwork is a media file). A file that may have
+been announced (permission `replicate`, or withdrawn) keeps a `released` row when its
+bytes go (eviction, replacement, withdrawal), so the mirror can sign that the copy is gone.
+Mirror copies are pinned and outside the fidelity-upgrade budget.
+
+**Records (U77, D71, D72).** Domain `media`. Every key is written once per author and
+never edited, so every export is `Independent`.
+
+| Key | Value | Author | Says |
+|---|---|---|---|
+| `m/<version>/<track>` | manifest: track, version, bytes, blake3 digest, format, fidelity, provenance kind, permission | the origin | "I offer this version" |
+| `w/<version>/<track>` | withdrawal: track, version | the origin | "I no longer permit copies" |
+| `h/<file>` | held: file, track, version, origin (absent for the origin's own), digest, bytes | each holder | "I published a verified copy" |
+| `x/<file>` | released: file | each holder | "that copy is gone from me" |
+
+- Writer: the media domain export, from `mediaFiles` rows (see `federation/media/mod.rs`).
+- Account key: binding plus the key above. The version is the origin's media file id.
+- Proof: the manifest record itself. Its signature binds account, key, author (the
+  origin) and value. A holder stores the record JSON with its copy and serves it unchanged.
+  A relay cannot re-sign it as the origin.
+- Offer: a manifest whose only head is by its author, with permission `replicate` and a
+  provenance kind an origin may own (`operatorImport`, `providerDownload`, `unknown`).
+  Anything else is forbidden and nobody copies it.
+- Current: per (origin, track), the best non-withdrawn offer by fidelity, then version id.
+  Others are stale; a receiver refuses their bytes and replaces a stale copy once the
+  current one is published.
+- Holder: a current member with an unreleased held record whose digest matches the offer.
+- Deletion: none inferred. A withdrawal by the origin makes holders drop their copies; an
+  evicted, quarantined or replaced copy is released explicitly.
+- Conflict: two values on one manifest key (two signed manifests for one version).
+  Projection reports it, nothing copies it, and `resolve` refuses: a resolving core would
+  author a manifest for bytes it never made. Removing the offending member ends it.
+- Operator: `pyxis federation media --account` lists rows with provenance, permission and
+  status, and what the mirror wants; `media-permit --account (--file | --provenance)
+  [--forbid] [--dry-run]` grants or takes back permission for one original or one kind.
+
+**Byte channel (U78, D73).** ALPN `pyxis/federation/media/1`, beside sync. One stream per
+`Request { account, key, offset }`; the holder answers `Offer { proof, offset, length }`
+and the raw bytes, or `Refused { reason }` and no byte. Per request the holder checks that
+the authenticated peer is a current member of that account in its own view
+(`notMember`), that the key is a current offer (`notCurrent`) and that it holds a ready
+file of the signed digest (`notHeld`). The proof is the origin's record as the holder
+stored it. A transfer in flight is a registered live round: a removal cancels it
+(`revokedMidTransfer`). So a removed peer gets no byte on a live transfer, an existing
+connection or a fresh one (`a_removed_peer_gets_no_bytes_on_a_live_or_a_fresh_connection`).
+
+**Transfers (U78, D74, D77).** A pass runs every interval on its own task, per bound
+account where this core is a member:
+
+1. Settle: release copies of withdrawn versions and stale copies whose successor is
+   published here; drop partials of versions nobody wants; list current offers this core
+   lacks with their holders (origin first, then holders by held record).
+2. Fetch, at most 4 offers and `PYXIS_FEDERATION_MEDIA_TURN_BYTES` per pass. The partial
+   is `media/<account>/.mirror-partials/<digest>.partial`, never longer than the manifest,
+   inside `PYXIS_FEDERATION_MEDIA_PARTIAL_BYTES`. It resumes from its length from any
+   holder. The offer frame must carry exactly the origin's record, a verifying signature,
+   the manifest length and the asked offset. A refusal or an unreachable holder moves on.
+3. Publish: length and blake3 must match the manifest; this core must still be a member
+   and the offer still current with the same proof. Then rename, row, candidate (U76). A
+   wrong digest or an overlong stream discards the partial and skips that holder for that
+   version for 10 minutes. The copy a new version replaces is released only now.
+
+A crash at any step is finished by the next pass. Peer choice and back-off are in-memory
+hints and never order a fact.
+
+**Playback (D75).** A peer is never a playback candidate. A copy is a local candidate only
+after step 3, so candidate resolution, listings, the output path and `/stream` see the same
+set, a manifest or a partial is never listed as playable, and a peer that never answers
+delays nothing. A track with no playable candidate here is `unavailable`. The
+quality-first rule that ranks provider candidates is unchanged (`resolve_best`).
 
 ## Client outboxes and snapshots
 
@@ -512,6 +609,13 @@ A local account that was bound to another federated account can only rejoin that
 One join attempt runs at a time per core, and every dial is bounded (5 s), so a core that
 was down cannot hold a join or a round open.
 
+Every dial (records, pairing, media) goes through `network::connect`. A dial that times
+out closes every connection this core holds to that peer, in both directions
+(`federation/links.rs`). Reason: iroh 1.4.1 sends a new connection's handshake only to the
+one path it last selected for that node id, and keeps that path while any connection to
+the node id lives; a restarted peer has a new IPv6 port, so without the close every dial
+to it went to the dead port for as long as the peer kept a connection open to this core.
+
 A matching id, name, address or earlier device claim never grants anything. A second use
 of a ticket, an expired ticket, a wrong code or a refused request writes no membership.
 
@@ -625,11 +729,16 @@ the worked example.
 | `PYXIS_FEDERATION_INVITE_SECONDS` | 600 | Ticket and pending-join lifetime, at most 600 |
 | `PYXIS_FEDERATION_SEND_DELAY_MS`, `PYXIS_FEDERATION_REPLAY_ALL` | 0, off | Test settings: slow a round, resend everything |
 | `PYXIS_FEDERATION_PAUSE_FILE` | unset | While this file exists the core starts no round and refuses incoming rounds: federation pauses without stopping the core. Tests use it to cut two running cores apart (limit A) |
+| `PYXIS_FEDERATION_MEDIA_TURN_BYTES` | 268435456 | Bytes one media pass fetches per account before it pauses (at least 4096) |
+| `PYXIS_FEDERATION_MEDIA_PARTIAL_BYTES` | 8589934592 | Bytes all unfinished media transfers of one account may hold |
+| `PYXIS_FEDERATION_MEDIA_SEND_DELAY_MS` | 0 | Test setting: pause before each 64 KiB chunk this core serves |
 
 `pyxis federation --state-dir <dir> <command>` talks to the running core:
 `status`, `invite --account`, `join --account --ticket [--label]`, `join-status --account`,
 `admit --account --code`, `refuse --account --code`, `remove --account --node`,
-`conflicts --account`, `readiness --account`. `--account` is always the local account id
+`conflicts --account`, `readiness --account`, `media --account`,
+`media-permit --account (--file <id> | --provenance <kind>) [--forbid] [--dry-run]`.
+`--account` is always the local account id
 on that core.
 
 ## Partition limits
@@ -677,6 +786,21 @@ B is stopped. A records listen L. A's state directory is deleted. B never receiv
 Before the deletion, `pyxis federation readiness` on A reported one unsent write. No
 protocol can replicate a write to a peer that is not reachable before the disk is gone.
 
+**B for bytes. A holder that has not heard a removal still serves the removed peer.**
+Counterexample, reproduced by
+`a_holder_that_has_not_heard_a_removal_still_serves_the_removed_peer`
+(`tests/federation_media_revocation.rs`): A, B and C share an account and B holds a copy.
+B and C stop; A removes C and stops. B and C start without A. B still sees C as a member
+and serves it the copy; C plays it. When A returns, B learns the removal and refuses C from
+then on, but the delivered copy cannot be taken back. Nothing waits; the remover cuts its
+own transfers at once (`a_removed_peer_gets_no_bytes_on_a_live_or_a_fresh_connection`).
+
+**C for bytes. Permitted bytes held only on a destroyed or retired core are lost.**
+Readiness says so first: `an_origin_is_not_ready_while_its_only_other_copy_is_released_or_partial`
+and `only_permitted_files_are_announced_and_readiness_counts_what_no_peer_holds` show the
+origin reporting its bytes as unreplicated while its only other copy is a partial file, a
+manifest or a released copy. Playback of every copy elsewhere never waits.
+
 **F. A device continued on two partitioned cores has two tokens.** Counterexample: cores
 A, B and C; A is switched off for good; B and C cannot reach each other. A person
 continues device X on B, and another person continues X on C. Neither core can know of the
@@ -709,8 +833,8 @@ person retires one. Without a partition the second core is refused
 | Check | Stage 1 meaning |
 |---|---|
 | Unsent writes | Every record this core holds is covered by the last durable summary of at least one other current member, and every local listen is exported |
-| Unreplicated permitted bytes | Media is not federated yet: reported as `notFederated`, which is not ready |
-| Excluded or unavailable tracks | Library is not federated yet: `notFederated` |
+| Unreplicated permitted bytes | Judged as if this core were gone (D76): bytes and versions of every permitted version on this core (its offered originals, its copies of current offers) that no other current member holds by an unreleased held record for the signed digest. This core never counts, as holder or origin; a manifest on a peer or a partial file proves nothing |
+| Excluded or unavailable tracks | Each library track that no other member holds a copy of, by reason: `notCopied`, `excludedByPermission`, `providerOnly`, `missing`; counts and the first 100 track ids |
 | Unresolved sessions | Sessions hosted here that still hold a queue, releases no target accepted yet, and this core's requests still `pending` or released into a busy target. Any is not ready: a switch-off would lose that playback (limit A) |
 | Conflicts | Count of open conflicts and post-removal records; any is not ready |
 

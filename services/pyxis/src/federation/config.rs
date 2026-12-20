@@ -39,6 +39,8 @@ pub struct FederationConfig {
     /// federation pauses without stopping the core. Default unset. Tests use it to cut two
     /// running cores apart (partition limit A); it is a real setting, not a test double.
     pub pause_file: Option<std::path::PathBuf>,
+    /// Media mirror settings (M20).
+    pub media: super::media::config::MediaConfig,
 }
 
 pub const MAX_INVITE_LIFETIME: Duration = Duration::from_secs(600);
@@ -109,6 +111,7 @@ impl FederationConfig {
             send_delay,
             replay_all,
             pause_file,
+            media: super::media::config::MediaConfig::from_env(env)?,
         }))
     }
 }

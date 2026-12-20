@@ -14,8 +14,10 @@
 //! - [`domain`]: the [`domain::Domain`] trait a replicated domain implements.
 //! - [`listen_domain`]: the first domain, the listen journal.
 //! - [`session_domain`]: playback sessions: host summaries and handoff across cores.
+//! - [`media`]: the media mirror: signed manifests and the byte channel (M20).
 //! - [`engine`]: the background loop: export, rounds, joins, projection.
-//! - [`pairing`], [`sync`], [`network`], [`wire`]: the peer protocol over iroh.
+//! - [`pairing`], [`sync`], [`network`], [`wire`]: the peer protocol over iroh; `links`:
+//!   every live connection per peer, closed when a dial to that peer times out.
 //! - [`control`]: the operator socket and the `pyxis federation` CLI.
 //! - [`guard`]: the auto-claim marker that `accounts` reads; it imports nothing above it.
 //!
@@ -30,7 +32,9 @@ pub mod guard;
 pub mod identity;
 pub mod library_domain;
 mod library_rows;
+mod links;
 pub mod listen_domain;
+pub mod media;
 pub mod membership;
 mod network;
 mod pairing;

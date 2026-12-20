@@ -1,0 +1,223 @@
+use std::collections::BTreeSet;
+
+use super::*;
+use crate::federation::identity::NodeKey;
+use crate::federation::media::values::{Held, Manifest, Released, Value, Withdrawal};
+use crate::federation::media::DOMAIN;
+use crate::federation::records::{AccountKey, Basis, Log};
+
+pub(crate) struct Node {
+    pub key: NodeKey,
+    _dir: tempfile::TempDir,
+}
+
+impl Node {
+    pub fn new() -> Node {
+        let dir = tempfile::tempdir().unwrap();
+        Node {
+            key: NodeKey::load_or_create(dir.path()).unwrap(),
+            _dir: dir,
+        }
+    }
+    pub fn id(&self) -> NodeId {
+        self.key.id()
+    }
+}
+
+pub(crate) const ACCOUNT: AccountKey = AccountKey([7; 32]);
+
+pub(crate) fn manifest(track: &str, version: &str, bytes: &[u8], lossless: bool) -> Manifest {
+    Manifest {
+        track: track.into(),
+        version: version.into(),
+        bytes: bytes.len() as u64,
+        digest: blake3::hash(bytes).to_hex().to_string(),
+        format: Some(if lossless { "flac" } else { "mp3" }.into()),
+        lossless,
+        bitrate_kbps: None,
+        sample_rate_hz: None,
+        provenance: "operatorImport".into(),
+        permission: "replicate".into(),
+    }
+}
+
+pub(crate) fn held(file: &str, m: &Manifest, origin: Option<&Node>) -> Value {
+    Value::Held(Held {
+        file: file.into(),
+        track: m.track.clone(),
+        version: m.version.clone(),
+        origin: origin.map(|o| o.id().to_string()),
+        digest: m.digest.clone(),
+        bytes: m.bytes,
+    })
+}
+
+/// Records written into one log, grouped per key as authorized heads (no removals here).
+#[derive(Default)]
+pub(crate) struct Book {
+    log: Log,
+}
+
+impl Book {
+    pub fn write(&mut self, by: &Node, value: Value) -> Record {
+        self.log.write(
+            &by.key,
+            ACCOUNT,
+            DOMAIN,
+            &value.key(),
+            value.encode(),
+            &Basis::Independent,
+        )
+    }
+
+    pub fn heads(&self) -> Vec<(String, Vec<Record>)> {
+        self.log
+            .keys(DOMAIN)
+            .into_iter()
+            .map(|key| {
+                let records = self.log.by_key(DOMAIN, &key);
+                let heads = crate::federation::records::heads(&records)
+                    .into_iter()
+                    .cloned()
+                    .collect();
+                (key, heads)
+            })
+            .collect()
+    }
+}
+
+fn members(nodes: &[&Node]) -> BTreeSet<NodeId> {
+    nodes.iter().map(|n| n.id()).collect()
+}
+
+#[test]
+fn a_permitted_manifest_is_a_current_offer_wanted_by_every_other_core() {
+    let (a, b) = (Node::new(), Node::new());
+    let mut book = Book::default();
+    let m = manifest("t1", "v1", b"bytes", true);
+    let proof = book.write(&a, Value::Manifest(m.clone()));
+    let plan = plan(&book.heads(), &members(&[&a, &b]));
+    let offer = &plan.current[&(a.id(), "v1".to_string())];
+    assert_eq!(offer.manifest, m);
+    assert_eq!(
+        offer.proof, proof,
+        "the proof is the origin's record, unchanged"
+    );
+    assert_eq!(plan.wanted(&b.id()).count(), 1);
+    assert_eq!(
+        plan.wanted(&a.id()).count(),
+        0,
+        "an origin never fetches its own"
+    );
+}
+
+#[test]
+fn a_forbidden_permission_or_provenance_is_never_offered() {
+    let a = Node::new();
+    let mut book = Book::default();
+    let mut local_only = manifest("t1", "v1", b"x", true);
+    local_only.permission = "localOnly".into();
+    let mut stream = manifest("t2", "v2", b"y", true);
+    stream.provenance = "providerStream".into();
+    let mut relayed = manifest("t3", "v3", b"z", true);
+    relayed.provenance = "mirror".into();
+    for m in [local_only, stream, relayed] {
+        book.write(&a, Value::Manifest(m));
+    }
+    let plan = plan(&book.heads(), &members(&[&a]));
+    assert!(plan.current.is_empty());
+    assert_eq!(plan.forbidden.len(), 3);
+}
+
+#[test]
+fn a_better_version_makes_the_older_one_stale_and_a_withdrawal_ends_an_offer() {
+    let (a, b) = (Node::new(), Node::new());
+    let mut book = Book::default();
+    let mp3 = manifest("t1", "v1", b"lossy", false);
+    let flac = manifest("t1", "v2", b"lossless", true);
+    book.write(&a, Value::Manifest(mp3));
+    book.write(&a, Value::Manifest(flac.clone()));
+    let first = plan(&book.heads(), &members(&[&a, &b]));
+    assert_eq!(
+        first.current.keys().collect::<Vec<_>>(),
+        vec![&(a.id(), "v2".to_string())]
+    );
+    assert!(first.stale.contains_key(&(a.id(), "v1".to_string())));
+    book.write(
+        &a,
+        Value::Withdrawal(Withdrawal {
+            track: "t1".into(),
+            version: "v2".into(),
+        }),
+    );
+    let second = plan(&book.heads(), &members(&[&a, &b]));
+    assert!(second.withdrawn.contains(&(a.id(), "v2".to_string())));
+    assert_eq!(
+        second.current.keys().collect::<Vec<_>>(),
+        vec![&(a.id(), "v1".to_string())],
+        "the remaining version is current again"
+    );
+}
+
+#[test]
+fn a_withdrawal_by_anyone_but_the_origin_changes_nothing() {
+    let (a, b) = (Node::new(), Node::new());
+    let mut book = Book::default();
+    book.write(&a, Value::Manifest(manifest("t1", "v1", b"x", true)));
+    book.write(
+        &b,
+        Value::Withdrawal(Withdrawal {
+            track: "t1".into(),
+            version: "v1".into(),
+        }),
+    );
+    let plan = plan(&book.heads(), &members(&[&a, &b]));
+    assert!(plan.withdrawn.is_empty());
+    assert_eq!(plan.current.len(), 1);
+}
+
+#[test]
+fn two_manifests_for_one_version_are_a_conflict_that_nobody_copies() {
+    let (a, b) = (Node::new(), Node::new());
+    let mut book = Book::default();
+    book.write(&a, Value::Manifest(manifest("t1", "v1", b"one", true)));
+    book.write(&b, Value::Manifest(manifest("t1", "v1", b"two", true)));
+    let plan = plan(&book.heads(), &members(&[&a, &b]));
+    assert!(plan.current.is_empty());
+    assert_eq!(plan.conflicts.len(), 1);
+}
+
+#[test]
+fn a_holder_counts_only_while_unreleased_current_and_a_member() {
+    let (a, b, c, d) = (Node::new(), Node::new(), Node::new(), Node::new());
+    let mut book = Book::default();
+    let m = manifest("t1", "v1", b"bytes", true);
+    book.write(&a, Value::Manifest(m.clone()));
+    book.write(&a, held("v1", &m, None));
+    book.write(&b, held("fb", &m, Some(&a)));
+    book.write(&c, held("fc", &m, Some(&a)));
+    book.write(&c, Value::Released(Released { file: "fc".into() }));
+    // d is not a member (removed or never admitted).
+    book.write(&d, held("fd", &m, Some(&a)));
+    let mut wrong = m.clone();
+    wrong.digest = blake3::hash(b"other").to_hex().to_string();
+    book.write(&b, held("fb2", &wrong, Some(&a)));
+    let plan = plan(&book.heads(), &members(&[&a, &b, &c]));
+    let holders: BTreeSet<NodeId> = plan.holders[&(a.id(), "v1".to_string())]
+        .iter()
+        .map(|(n, _)| *n)
+        .collect();
+    assert_eq!(holders, members(&[&a, &b]));
+    let id = (a.id(), "v1".to_string());
+    assert!(plan.held_elsewhere(&id, &a.id()));
+    // From b's view only a holds it.
+    assert!(plan.held_elsewhere(&id, &b.id()));
+    let only_a = super::plan(
+        &book.heads(),
+        &members(&[&a, &c]), // b gone from membership
+    );
+    assert!(
+        !only_a.held_elsewhere(&id, &a.id()),
+        "the origin never counts for itself"
+    );
+}

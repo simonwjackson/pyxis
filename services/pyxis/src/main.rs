@@ -144,6 +144,7 @@ async fn main() -> anyhow::Result<()> {
             state.library.clone(),
             state.sessions.clone(),
             Arc::new(RealtimeSessionEvents(state.clone())),
+            state.media.clone(),
         )),
         Ok(None) => None,
         Err(error) => {

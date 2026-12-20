@@ -64,6 +64,18 @@ enum Request {
     Readiness {
         account: String,
     },
+    Media {
+        account: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    MediaPermit {
+        account: String,
+        file: Option<String>,
+        provenance: Option<String>,
+        permit: bool,
+        #[serde(default)]
+        dry_run: bool,
+    },
 }
 
 fn account_key(engine: &Engine, local: &str) -> Result<AccountKey, Fault> {
@@ -119,6 +131,19 @@ async fn dispatch(engine: &Arc<Engine>, request: Request) -> Result<Value, Fault
             blocking(engine, move |e| e.resolve(&account, &domain, &key, &choice)).await
         }
         Request::Readiness { account } => blocking(engine, move |e| e.readiness(&account)).await,
+        Request::Media { account } => blocking(engine, move |e| e.media_status(&account)).await,
+        Request::MediaPermit {
+            account,
+            file,
+            provenance,
+            permit,
+            dry_run,
+        } => {
+            blocking(engine, move |e| {
+                e.media_permit(&account, file, provenance, permit, dry_run)
+            })
+            .await
+        }
     }
 }
 
@@ -280,6 +305,30 @@ pub enum FederationCommand {
         #[arg(long)]
         account: String,
     },
+    /// Media files with provenance and permission, and what the mirror wants and copies.
+    Media {
+        #[arg(long)]
+        account: String,
+    },
+    /// Grant (default) or take back (`--forbid`) copy permission for one original file
+    /// (`--file`) or every original of one provenance kind (`--provenance operatorImport`,
+    /// `providerDownload` or `unknown`). `--dry-run` lists what would change.
+    MediaPermit {
+        #[arg(long)]
+        account: String,
+        #[arg(
+            long,
+            conflicts_with = "provenance",
+            required_unless_present = "provenance"
+        )]
+        file: Option<String>,
+        #[arg(long)]
+        provenance: Option<String>,
+        #[arg(long)]
+        forbid: bool,
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 impl FederationCommand {
@@ -320,6 +369,19 @@ impl FederationCommand {
             FederationCommand::Readiness { account } => {
                 json!({ "op": "readiness", "account": account })
             }
+            FederationCommand::Media { account } => {
+                json!({ "op": "media", "account": account })
+            }
+            FederationCommand::MediaPermit {
+                account,
+                file,
+                provenance,
+                forbid,
+                dry_run,
+            } => json!({
+                "op": "mediaPermit", "account": account, "file": file,
+                "provenance": provenance, "permit": !forbid, "dryRun": dry_run,
+            }),
         }
     }
 }

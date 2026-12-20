@@ -1,0 +1,334 @@
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use super::plan::plan;
+use super::plan::tests::{held, manifest, Book, Node};
+use super::readiness::{assess, Reason};
+use super::values::{Released, Value};
+use super::*;
+use crate::media::Fidelity;
+
+fn file(id: &str, track: &str, bytes: &[u8], provenance: Provenance) -> HeldFile {
+    let replication = crate::media::provenance::default_replication(&provenance);
+    HeldFile {
+        id: id.into(),
+        track_id: Some(track.into()),
+        bytes: bytes.len() as u64,
+        checksum: blake3::hash(bytes).to_hex().to_string(),
+        format: Some("flac".into()),
+        fidelity: Fidelity {
+            lossless: true,
+            bitrate_kbps: None,
+            sample_rate_hz: None,
+        },
+        status: MediaFileStatus::Ready,
+        provenance,
+        replication,
+        withdrawn: false,
+        provenance_evidence: None,
+        mirror_version: None,
+        mirror_proof: None,
+        playable: true,
+        absolute_path: PathBuf::from("/never/sent"),
+    }
+}
+
+fn kinds(values: &[Value]) -> Vec<char> {
+    values
+        .iter()
+        .map(|v| v.key().chars().next().unwrap())
+        .collect()
+}
+
+#[test]
+fn each_file_exports_exactly_what_its_provenance_and_state_allow() {
+    let own = file("v1", "t1", b"own", Provenance::OperatorImport);
+    let exported = exports_of(&own);
+    assert_eq!(kinds(&exported), vec!['m', 'h']);
+    let Value::Manifest(m) = &exported[0] else {
+        panic!("manifest first")
+    };
+    assert_eq!(m.digest, own.checksum);
+    assert_eq!(m.permission, "replicate");
+    let encoded = String::from_utf8(exported[0].encode()).unwrap();
+    assert!(!encoded.contains("/never/sent"), "no path in a manifest");
+
+    let soulseek = file(
+        "v2",
+        "t2",
+        b"dl",
+        Provenance::ProviderDownload {
+            plugin_id: "soulseek".into(),
+        },
+    );
+    assert!(exports_of(&soulseek).is_empty(), "D79: never by default");
+    assert!(exports_of(&file("v3", "t3", b"old", Provenance::Unknown)).is_empty());
+
+    let mut withdrawn = own.clone();
+    withdrawn.withdrawn = true;
+    withdrawn.replication = Replication::LocalOnly;
+    assert_eq!(kinds(&exports_of(&withdrawn)), vec!['w', 'x']);
+
+    let mut evicted = own.clone();
+    evicted.status = MediaFileStatus::Released;
+    assert_eq!(kinds(&exports_of(&evicted)), vec!['x']);
+
+    let origin = Node::new();
+    let mut copy = file(
+        "c1",
+        "t1",
+        b"own",
+        Provenance::Mirror {
+            origin: origin.id().to_string(),
+        },
+    );
+    copy.mirror_version = Some("v1".into());
+    assert_eq!(kinds(&exports_of(&copy)), vec!['h']);
+    copy.status = MediaFileStatus::Quarantined;
+    assert_eq!(kinds(&exports_of(&copy)), vec!['h', 'x']);
+
+    let mut untracked = own;
+    untracked.track_id = None;
+    assert!(exports_of(&untracked).is_empty());
+}
+
+#[test]
+fn validation_refuses_anything_that_is_not_one_canonical_value_for_its_key() {
+    let m = manifest("t1", "v1", b"x", true);
+    let good = Value::Manifest(m.clone()).encode();
+    assert!(Value::decode(&m.key(), &good).is_ok());
+    let spaced = String::from_utf8(good.clone()).unwrap().replace(',', ", ");
+    assert!(Value::decode(&m.key(), spaced.as_bytes()).is_err());
+    assert!(
+        Value::decode("m/v2/t1", &good).is_err(),
+        "key of another value"
+    );
+    assert!(Value::decode("q/v1/t1", &good).is_err());
+    let mut extra: serde_json::Value = serde_json::from_slice(&good).unwrap();
+    extra["path"] = "/srv/music/x.flac".into();
+    assert!(Value::decode(&m.key(), &serde_json::to_vec(&extra).unwrap()).is_err());
+    let mut bad = m.clone();
+    bad.digest = "nothex".into();
+    assert!(Value::decode(&bad.key(), &Value::Manifest(bad.clone()).encode()).is_err());
+    let mut empty = m;
+    empty.bytes = 0;
+    assert!(Value::decode(&empty.key(), &Value::Manifest(empty.clone()).encode()).is_err());
+}
+
+fn library(tracks: &[&str]) -> Vec<String> {
+    tracks.iter().map(|t| t.to_string()).collect()
+}
+
+#[test]
+fn retiring_an_origin_whose_only_other_copy_is_partial_or_released_loses_the_track() {
+    let (a, b) = (Node::new(), Node::new());
+    let members: BTreeSet<_> = [a.id(), b.id()].into();
+    let mut book = Book::default();
+    let own = file("v1", "t1", b"bytes", Provenance::OperatorImport);
+    let m = manifest("t1", "v1", b"bytes", true);
+    book.write(&a, Value::Manifest(m.clone()));
+    book.write(&a, held("v1", &m, None));
+    // b only has a partial file: the manifest exists on b, no held record does.
+    let partial = assess(
+        &a.id(),
+        &plan(&book.heads(), &members),
+        std::slice::from_ref(&own),
+        &library(&["t1"]),
+        &BTreeSet::new(),
+    );
+    assert_eq!(partial.uncopied_bytes, 5);
+    assert_eq!(partial.unavailable["t1"], Reason::NotCopied);
+    // b publishes a copy: a may retire.
+    book.write(&b, held("fb", &m, Some(&a)));
+    let copied = assess(
+        &a.id(),
+        &plan(&book.heads(), &members),
+        std::slice::from_ref(&own),
+        &library(&["t1"]),
+        &BTreeSet::new(),
+    );
+    assert_eq!(copied.uncopied_bytes, 0);
+    assert!(copied.unavailable.is_empty());
+    // b releases its copy (quarantine, replacement or withdrawal): lost again.
+    book.write(&b, Value::Released(Released { file: "fb".into() }));
+    let released = assess(
+        &a.id(),
+        &plan(&book.heads(), &members),
+        &[own],
+        &library(&["t1"]),
+        &BTreeSet::new(),
+    );
+    assert_eq!(released.uncopied_versions, 1);
+    assert_eq!(released.unavailable["t1"], Reason::NotCopied);
+}
+
+#[test]
+fn a_mirror_judges_its_own_copy_without_counting_itself() {
+    let (a, b) = (Node::new(), Node::new());
+    let members: BTreeSet<_> = [a.id(), b.id()].into();
+    let mut book = Book::default();
+    let m = manifest("t1", "v1", b"bytes", true);
+    book.write(&a, Value::Manifest(m.clone()));
+    book.write(&b, held("fb", &m, Some(&a)));
+    let mut copy = file(
+        "fb",
+        "t1",
+        b"bytes",
+        Provenance::Mirror {
+            origin: a.id().to_string(),
+        },
+    );
+    copy.mirror_version = Some("v1".into());
+    // a never published a held record (its file is gone or it never had one): b is the
+    // only holder, so retiring b loses the bytes.
+    let alone = assess(
+        &b.id(),
+        &plan(&book.heads(), &members),
+        std::slice::from_ref(&copy),
+        &library(&["t1"]),
+        &BTreeSet::new(),
+    );
+    assert_eq!(alone.uncopied_versions, 1);
+    book.write(&a, held("v1", &m, None));
+    let shared = assess(
+        &b.id(),
+        &plan(&book.heads(), &members),
+        &[copy],
+        &library(&["t1"]),
+        &BTreeSet::new(),
+    );
+    assert_eq!(shared.uncopied_versions, 0);
+}
+
+#[test]
+fn every_other_track_is_listed_with_why_it_would_be_unavailable() {
+    let a = Node::new();
+    let members: BTreeSet<_> = [a.id()].into();
+    let soulseek = file(
+        "v2",
+        "t2",
+        b"dl",
+        Provenance::ProviderDownload {
+            plugin_id: "soulseek".into(),
+        },
+    );
+    let mut quarantined = file("v5", "t5", b"bad", Provenance::OperatorImport);
+    quarantined.status = MediaFileStatus::Quarantined;
+    let report = assess(
+        &a.id(),
+        &plan(&Book::default().heads(), &members),
+        &[soulseek, quarantined],
+        &library(&["t2", "t3", "t4", "t5"]),
+        &["t3".to_string()].into(),
+    );
+    assert_eq!(report.unavailable["t2"], Reason::ExcludedByPermission);
+    assert_eq!(report.unavailable["t3"], Reason::ProviderOnly);
+    assert_eq!(report.unavailable["t4"], Reason::Missing);
+    assert_eq!(report.unavailable["t5"], Reason::Missing);
+    assert_eq!(report.uncopied_bytes, 0, "no permitted bytes are here");
+}
+
+#[test]
+fn two_manifests_on_one_key_project_as_a_conflict() {
+    let mirror = MediaMirror::new(test_media());
+    let (a, b) = (Node::new(), Node::new());
+    let one = Value::Manifest(manifest("t1", "v1", b"one", true)).encode();
+    let two = Value::Manifest(manifest("t1", "v1", b"two", true)).encode();
+    let head = |n: &Node, value: Vec<u8>| Head {
+        author: n.id(),
+        version: [(n.id(), 1)].into(),
+        value,
+    };
+    let account = AccountId::new("a");
+    assert_eq!(
+        mirror
+            .project(&account, "m/v1/t1", &[head(&a, one.clone())])
+            .unwrap(),
+        Projection::Unchanged
+    );
+    assert!(matches!(
+        mirror
+            .project(&account, "m/v1/t1", &[head(&a, one), head(&b, two)])
+            .unwrap(),
+        Projection::Conflict(_)
+    ));
+}
+
+fn test_media() -> Media {
+    let dir = tempfile::tempdir().unwrap().keep();
+    Media::open(crate::db::store::Store::open(&dir).unwrap()).unwrap()
+}
+
+#[test]
+fn an_offer_is_judged_against_the_origins_own_record() {
+    use super::channel::Frame;
+    use super::fetch::judge;
+    let (a, relay) = (Node::new(), Node::new());
+    let mut book = Book::default();
+    let m = manifest("t1", "v1", b"bytes", true);
+    let proof = book.write(&a, Value::Manifest(m.clone()));
+    let offer = super::plan::Offer {
+        key: m.key(),
+        origin: a.id(),
+        manifest: m.clone(),
+        proof: proof.clone(),
+    };
+    let frame =
+        |proof: crate::federation::records::Record, offset: u64, length: u64| Frame::Offer {
+            proof,
+            offset,
+            length,
+        };
+    assert_eq!(judge(&offer, &frame(proof.clone(), 0, 5), 0), Ok(()));
+    assert_eq!(judge(&offer, &frame(proof.clone(), 3, 5), 3), Ok(()));
+    // Corrupt: the record no longer verifies.
+    let mut tampered = proof.clone();
+    tampered.value = Value::Manifest(manifest("t1", "v1", b"other", true)).encode();
+    assert_eq!(
+        judge(&offer, &frame(tampered, 0, 5), 0),
+        Err("proofSignature")
+    );
+    // A relay that signs the same manifest itself is not the origin.
+    let mut other = Book::default();
+    let resigned = other.write(&relay, Value::Manifest(m.clone()));
+    assert_eq!(
+        judge(&offer, &frame(resigned, 0, 5), 0),
+        Err("proofMismatch")
+    );
+    // Stale: the proof of another version of the track.
+    let older = book.write(&a, Value::Manifest(manifest("t1", "v0", b"old", false)));
+    assert_eq!(judge(&offer, &frame(older, 0, 5), 0), Err("proofMismatch"));
+    // Truncated or overlong length, and an offset we did not ask for.
+    assert_eq!(judge(&offer, &frame(proof.clone(), 0, 4), 0), Err("length"));
+    assert_eq!(judge(&offer, &frame(proof, 0, 5), 2), Err("offset"));
+    let refused = Frame::Refused {
+        reason: "notMember".into(),
+    };
+    assert_eq!(judge(&offer, &refused, 0), Err("notAnOffer"));
+}
+
+#[test]
+fn readiness_counts_files_and_bytes_per_provenance_and_permission() {
+    let own = file("v1", "t1", b"own", Provenance::OperatorImport);
+    let dl = file(
+        "v2",
+        "t2",
+        b"download",
+        Provenance::ProviderDownload {
+            plugin_id: "soulseek".into(),
+        },
+    );
+    let mut granted = file("v3", "t3", b"granted", Provenance::Unknown);
+    granted.replication = Replication::Replicate;
+    let mut gone = file("v4", "t4", b"gone", Provenance::OperatorImport);
+    gone.status = MediaFileStatus::Released;
+    let table = super::readiness::by_provenance(&[own, dl, granted, gone]);
+    assert_eq!(table["operatorImport"]["replicate"]["files"], 1);
+    assert_eq!(table["operatorImport"]["replicate"]["bytes"], 3);
+    assert_eq!(table["providerDownload"]["localOnly"]["bytes"], 8);
+    assert_eq!(table["unknown"]["replicate"]["files"], 1);
+    assert!(
+        table["operatorImport"].get("localOnly").is_none(),
+        "released rows hold no bytes"
+    );
+}

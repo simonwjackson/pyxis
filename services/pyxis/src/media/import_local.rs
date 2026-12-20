@@ -19,9 +19,9 @@ use crate::instance_lock::InstanceLock;
 use crate::library::Library;
 use crate::matching::Matcher;
 use crate::media::probe::{AudioProbe, FfprobeAudioProbe};
-use crate::media::{Fidelity, LocalCandidateInput, Media};
+use crate::media::{Fidelity, LocalCandidateInput, Media, Provenance};
 
-const UPDATED_BY: &str = "operator:zao-import-20261124";
+const UPDATED_BY: &str = crate::media::provenance::OPERATOR_IMPORT_ACTOR;
 
 // Deliberately do not deserialize advertised format/fidelity or old media ids.
 // They are provenance, not import authority.
@@ -210,8 +210,9 @@ pub fn run(state_dir: &Path, manifest_path: &Path, dry_run: bool) -> Result<Impo
         }
         // The 50 GiB cap belongs to automatic acquisition, not Media imports. Do not
         // evict existing user data to recover these operator-staged files.
+        // The operator staged these files from the operator's own disk (D70).
         let imported = media
-            .import_local_candidate(
+            .import_local_candidate_from(
                 &account,
                 &target.id,
                 import_source,
@@ -220,6 +221,7 @@ pub fn run(state_dir: &Path, manifest_path: &Path, dry_run: bool) -> Result<Impo
                     fidelity: probed.fidelity,
                     pinned: false,
                 },
+                Provenance::OperatorImport,
                 UPDATED_BY,
             )
             .with_context(|| format!("import track {} from {}", target.id, source.display()))?;

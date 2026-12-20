@@ -37,7 +37,11 @@ async fn bind(engine: &Engine) -> Result<Endpoint, String> {
     };
     builder
         .secret_key(engine.node.secret())
-        .alpns(vec![SYNC_ALPN.to_vec(), PAIR_ALPN.to_vec()])
+        .alpns(vec![
+            SYNC_ALPN.to_vec(),
+            PAIR_ALPN.to_vec(),
+            super::media::channel::MEDIA_ALPN.to_vec(),
+        ])
         .bind_addr(engine.config.bind)
         .map_err(|e| format!("federation bind address: {e}"))?
         .bind()
@@ -90,16 +94,27 @@ pub async fn dial(engine: &Engine, peer: NodeId, alpn: &[u8]) -> Result<Connecti
 }
 
 /// Every outgoing connection goes through here, so no dial can hold a round or a join
-/// poll longer than [`DIAL_TIMEOUT`] when the peer is down.
+/// poll longer than [`DIAL_TIMEOUT`] when the peer is down. A dial that times out closes
+/// every connection to that peer, so iroh forgets a path to a process that is gone (see
+/// `links`): the next dial then reaches a restarted peer.
 pub async fn connect(
     endpoint: &Endpoint,
     target: EndpointAddr,
     alpn: &[u8],
 ) -> Result<Connection, String> {
-    tokio::time::timeout(DIAL_TIMEOUT, endpoint.connect(target, alpn))
-        .await
-        .map_err(|_| "dial timed out".to_string())?
-        .map_err(|e| format!("dial: {e}"))
+    let peer = target.id;
+    match tokio::time::timeout(DIAL_TIMEOUT, endpoint.connect(target, alpn)).await {
+        Ok(Ok(connection)) => {
+            super::links::track(endpoint.id(), &connection);
+            Ok(connection)
+        }
+        Ok(Err(error)) => Err(format!("dial: {error}")),
+        Err(_) => {
+            let closed = super::links::close_all(endpoint.id(), peer, b"redial");
+            tracing::debug!(%peer, closed, "dial timed out; closed this peer's connections");
+            Err("dial timed out".to_string())
+        }
+    }
 }
 
 pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
@@ -111,6 +126,9 @@ pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
     tracing::info!(addr = ?own_addr(&endpoint), "federation endpoint bound");
     // Its own task: a control socket that fails to bind must not end the sync loop.
     let control = tokio::spawn(super::control::serve(engine.clone(), stop.clone()));
+    // The media mirror passes run on their own task, so a slow transfer never delays a
+    // sync round (M20).
+    let mirror = tokio::spawn(super::media::transfer::run(engine.clone(), stop.clone()));
     let incoming = Arc::new(Semaphore::new(MAX_INCOMING));
     let pairing = Arc::new(Semaphore::new(MAX_PAIRING));
     let mut tasks = JoinSet::new();
@@ -136,9 +154,12 @@ pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
                     if engine.paused() && connection.alpn() != PAIR_ALPN {
                         return connection.close(0u32.into(), b"paused");
                     }
+                    super::links::track(engine.id(), &connection);
                     if connection.alpn() == PAIR_ALPN {
                         let Ok(_slot) = pairing.try_acquire_owned() else { return };
                         let _ = tokio::time::timeout(PAIR_TIMEOUT, super::pairing::serve(&engine, connection)).await;
+                    } else if connection.alpn() == super::media::channel::MEDIA_ALPN {
+                        super::media::channel::serve(engine, connection).await;
                     } else {
                         super::sync::serve(engine, connection).await;
                     }
@@ -153,6 +174,7 @@ pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
         }
     }
     control.abort();
+    mirror.abort();
     endpoint.close().await;
 }
 

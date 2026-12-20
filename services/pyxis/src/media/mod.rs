@@ -1,10 +1,13 @@
 //! Deep media module: candidate registration, fidelity resolution and local file storage.
 
 pub mod candidates;
+pub mod copies;
 pub mod fidelity;
 pub mod import_local;
+pub mod legacy;
 pub mod mime;
 pub mod probe;
+pub mod provenance;
 pub mod store;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,12 +19,14 @@ pub use candidates::{
     CandidateLocation, CandidateMetadata, MediaCandidate, PluginCandidateInput, ResolveOutcome,
     ResolvedCandidate, ResolvedLocation,
 };
+pub use copies::{CopyInput, HeldFile, PermitChange, PermitError};
 pub use fidelity::Fidelity;
 pub use mime::media_mime_type;
+pub use provenance::{Provenance, Replication};
 pub use store::MediaFileStatus;
 
 use candidates::{CandidateError, CandidateRepository};
-use store::{Eviction, LocalMediaStore, MediaStoreError};
+use store::{Eviction, FileOrigin, LocalMediaStore, MediaStoreError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum MediaError {
@@ -67,10 +72,14 @@ pub struct Media {
 }
 
 impl Media {
+    /// Open the media store. Rows from before provenance existed are classified once from
+    /// the evidence the store holds (D78).
     pub fn open(store: Store) -> Result<Self, MediaError> {
+        let local = LocalMediaStore::open(store.clone())?;
+        legacy::classify(&local)?;
         Ok(Media {
-            candidates: CandidateRepository::new(store.clone()),
-            local: LocalMediaStore::open(store)?,
+            candidates: CandidateRepository::new(store),
+            local,
         })
     }
 
@@ -127,6 +136,8 @@ impl Media {
             .ensure_plugins(account, inputs, updated_by)?)
     }
 
+    /// Import a file whose provenance the caller does not state. It is recorded as
+    /// unknown, so it is never copied to a peer by default (D70).
     pub fn import_local_candidate(
         &self,
         account: &AccountId,
@@ -135,19 +146,47 @@ impl Media {
         input: LocalCandidateInput,
         updated_by: &str,
     ) -> Result<ImportedLocalCandidate, MediaError> {
+        self.import_local_candidate_from(
+            account,
+            track_id,
+            source,
+            input,
+            Provenance::Unknown,
+            updated_by,
+        )
+    }
+
+    /// Import a file and record where it came from. The permission follows the policy in
+    /// [`provenance::default_replication`].
+    pub fn import_local_candidate_from(
+        &self,
+        account: &AccountId,
+        track_id: &str,
+        source: &Path,
+        input: LocalCandidateInput,
+        provenance: Provenance,
+        updated_by: &str,
+    ) -> Result<ImportedLocalCandidate, MediaError> {
         let imported = self.local.import(
             account,
             source,
-            input.format.clone(),
-            input.pinned,
+            FileOrigin {
+                track_id: track_id.into(),
+                format: input.format.clone(),
+                pinned: input.pinned,
+                provenance: provenance.clone(),
+            },
             updated_by,
         )?;
         let candidate = match self.candidates.add_local(
             account,
             track_id,
-            imported.id.clone(),
-            input.format,
-            input.fidelity,
+            candidates::LocalFileCandidate {
+                media_file_id: imported.id.clone(),
+                format: input.format,
+                fidelity: input.fidelity,
+                provenance,
+            },
             updated_by,
         ) {
             Ok(candidate) => candidate,
@@ -227,6 +266,105 @@ impl Media {
         media_file_id: &str,
     ) -> Result<Option<MediaFileStatus>, MediaError> {
         Ok(self.local.status(account, media_file_id)?)
+    }
+
+    /// Every media file row of the account as the media mirror sees it.
+    pub fn held_files(&self, account: &AccountId) -> Result<Vec<HeldFile>, MediaError> {
+        copies::held_files(&self.local, &self.candidates, account)
+    }
+
+    /// Tracks with at least one provider stream candidate.
+    pub fn tracks_with_streams(&self, account: &AccountId) -> Result<BTreeSet<String>, MediaError> {
+        Ok(self.candidates.tracks_with_streams(account)?)
+    }
+
+    /// Where unfinished mirror transfers of the account live. Never served.
+    pub fn mirror_partials(&self, account: &AccountId) -> PathBuf {
+        self.local.mirror_partials(account)
+    }
+
+    /// The final path a copy of (origin, version) is published to.
+    pub fn copy_path(
+        &self,
+        account: &AccountId,
+        origin: &str,
+        version: &str,
+        format: Option<&str>,
+    ) -> PathBuf {
+        self.local.copy_path(account, origin, version, format)
+    }
+
+    /// Publish a verified mirror copy from `partial`; returns its media file id.
+    pub fn publish_copy(
+        &self,
+        account: &AccountId,
+        input: CopyInput,
+        partial: &Path,
+        updated_by: &str,
+    ) -> Result<String, MediaError> {
+        copies::publish(
+            &self.local,
+            &self.candidates,
+            account,
+            input,
+            partial,
+            updated_by,
+        )
+    }
+
+    /// Stop playing a file and drop its bytes; returns whether anything changed.
+    pub fn release_file(
+        &self,
+        account: &AccountId,
+        media_file_id: &str,
+        updated_by: &str,
+    ) -> Result<bool, MediaError> {
+        copies::release(
+            &self.local,
+            &self.candidates,
+            account,
+            media_file_id,
+            updated_by,
+        )
+    }
+
+    /// The operator's grant (`permit`) or withdrawal of copy permission for an original.
+    pub fn set_permission(
+        &self,
+        account: &AccountId,
+        media_file_id: &str,
+        permit: bool,
+        updated_by: &str,
+    ) -> Result<Replication, PermitError> {
+        copies::set_permission(
+            &self.local,
+            &self.candidates,
+            account,
+            media_file_id,
+            permit,
+            updated_by,
+        )
+    }
+
+    /// Grant or take back copy permission for every original of one provenance kind; a dry
+    /// run only lists what would change.
+    pub fn set_permission_by_kind(
+        &self,
+        account: &AccountId,
+        kind: &str,
+        permit: bool,
+        dry_run: bool,
+        updated_by: &str,
+    ) -> Result<Vec<PermitChange>, PermitError> {
+        copies::set_permission_by_kind(
+            &self.local,
+            &self.candidates,
+            account,
+            kind,
+            permit,
+            dry_run,
+            updated_by,
+        )
     }
 
     pub fn quarantine_path(&self, media_file_id: &str) -> PathBuf {

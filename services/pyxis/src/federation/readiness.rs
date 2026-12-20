@@ -1,9 +1,11 @@
 //! The readiness check before a core is retired.
 //!
 //! It is evidence, not a lock: it says what would be lost if this core were switched off
-//! now. Sessions report what a switch-off would lose (stage 3). The library and media
-//! checks report `notFederated` until their stages land; the core is never ready while
-//! they hold data that follows the account.
+//! now. Sessions report what a switch-off would lose (stage 3). The media checks
+//! (permitted bytes no other member holds, and tracks that become unavailable without this
+//! core) come from `media::readiness` (M20). Domains that are not federated yet report
+//! `notFederated`, and the core is never ready while they hold data that follows the
+//! account.
 
 use serde_json::{json, Value};
 
@@ -74,11 +76,12 @@ impl Engine {
             .map(|field| conflicts[field].as_array().map_or(0, Vec::len))
             .sum::<usize>();
         let unsent = uncovered + unexported;
+        let [media_bytes, media_tracks] = self.media_readiness(&account, &local_id)?;
         let checks = vec![
             json!({ "check": "membership", "ok": member }),
             json!({ "check": "unsentWrites", "count": unsent, "ok": unsent == 0 }),
-            json!({ "check": "unreplicatedPermittedBytes", "status": "notFederated", "ok": false }),
-            json!({ "check": "excludedOrUnavailableTracks", "status": "notFederated", "ok": false }),
+            media_bytes,
+            media_tracks,
             json!({ "check": "unresolvedSessions", "count": sessions, "status": "federated", "ok": sessions == 0 }),
             json!({ "check": "conflicts", "count": conflict_count, "ok": conflict_count == 0 }),
         ];
