@@ -8,8 +8,8 @@ use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
 
-use crate::db::schema;
 use crate::db::store::{AccountId, Store, StoreError};
+use crate::db::{aliases, schema};
 
 use super::fidelity::Fidelity;
 use super::provenance::{default_replication, Provenance, Replication};
@@ -296,7 +296,7 @@ impl CandidateRepository {
             return Ok(ResolveOutcome::Unavailable);
         };
         let candidate = MediaCandidate::try_from(record)?;
-        if candidate.track_id != track_id {
+        if candidate.track_id != aliases::canonical(&self.store, account, track_id)? {
             return Ok(ResolveOutcome::Unavailable);
         }
         resolve_candidate(candidate, account, live_plugin_ids, local, Check::Serve)
@@ -309,7 +309,10 @@ impl CandidateRepository {
         live_plugin_ids: &BTreeSet<String>,
         local: &LocalMediaStore,
     ) -> Result<ResolveOutcome, CandidateError> {
-        let candidates = self.list_for_track(account, track_id)?;
+        // A retired id (an album alias, D55) plays as its canonical track (D87): the
+        // candidates moved there with the merge.
+        let track_id = aliases::canonical(&self.store, account, track_id)?;
+        let candidates = self.list_for_track(account, &track_id)?;
         let settings = crate::accounts::settings::read(&self.store, account)?;
         resolve_best(
             candidates,
@@ -345,22 +348,30 @@ impl CandidateRepository {
         live_plugin_ids: &BTreeSet<String>,
         local: &LocalMediaStore,
     ) -> Result<BTreeMap<String, ResolveOutcome>, CandidateError> {
-        let mut grouped: BTreeMap<String, Vec<MediaCandidate>> = track_ids
-            .into_iter()
-            .map(|id| (id.to_owned(), Vec::new()))
-            .collect();
-        if grouped.is_empty() {
+        let requested: BTreeSet<String> = track_ids.into_iter().map(str::to_owned).collect();
+        if requested.is_empty() {
             return Ok(BTreeMap::new());
         }
+        // Each requested id reads the candidates of its canonical track (D87).
+        let retired = aliases::track_aliases(&self.store, account)?;
+        let canonical = |id: &str| retired.get(id).cloned().unwrap_or_else(|| id.to_owned());
+        let mut grouped: BTreeMap<String, Vec<MediaCandidate>> = requested
+            .iter()
+            .map(|id| (canonical(id), Vec::new()))
+            .collect();
         for candidate in self.list(account)? {
             if let Some(candidates) = grouped.get_mut(&candidate.track_id) {
                 candidates.push(candidate);
             }
         }
         let settings = crate::accounts::settings::read(&self.store, account)?;
-        grouped
+        requested
             .into_iter()
-            .map(|(track_id, candidates)| {
+            .map(|track_id| {
+                let candidates = grouped
+                    .get(&canonical(&track_id))
+                    .cloned()
+                    .unwrap_or_default();
                 let outcome = resolve_best(
                     candidates,
                     &settings.source_priority,

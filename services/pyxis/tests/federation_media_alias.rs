@@ -84,6 +84,15 @@ async fn a_copy_of_an_aliased_track_plays_on_its_canonical_track_after_its_core_
     let copied = play(winner, ACCOUNT, loser_track, None).await;
     assert_eq!(copied.status, 200);
     assert_eq!(&copied.body, loser_file);
+    // A client that still names the retired id (a cached queue, an old playlist) plays the
+    // same canonical track: serving resolves ids through the alias tombstones (D87).
+    let retired = if a_wins { "b-2" } else { "a-1" };
+    let via_old_id = play(winner, ACCOUNT, retired, None).await;
+    assert_eq!(
+        via_old_id.status, 200,
+        "the retired id {retired} does not play"
+    );
+    assert_eq!(&via_old_id.body, loser_file);
     let formats = formats(winner, ACCOUNT).await;
     for track in [first, second] {
         assert_eq!(formats[track]["status"], "known", "{track}: {formats:?}");

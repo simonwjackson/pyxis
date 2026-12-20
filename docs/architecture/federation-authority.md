@@ -453,7 +453,9 @@ quality-first rule that ranks provider candidates is unchanged (`resolve_best`);
 chosen provider candidate fails before its first byte, `/stream` and the output path play
 the best verified local candidate instead and name it in `x-pyxis-candidate-id` (D88).
 A listing checks a local file by its ready row and one stat, and reads no media bytes;
-only serving verifies the digest and quarantines a changed file (D84).
+only serving verifies the digest and quarantines a changed file (D84). Every resolution
+maps a retired track id to its canonical id first, so a request that names an alias plays
+the canonical track (D87).
 
 ## Client outboxes and snapshots
 
