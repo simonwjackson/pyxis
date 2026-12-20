@@ -2,7 +2,6 @@
 //! iroh with direct loopback addresses (relay disabled).
 #![allow(dead_code)]
 
-use std::net::{TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -10,6 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 mod library;
+pub mod ports;
 pub mod sessions;
 
 pub const ACCOUNT: &str = "default";
@@ -21,6 +21,8 @@ pub struct Core {
     pub path: PathBuf,
     pub http: u16,
     pub udp: u16,
+    /// Both ports stay held for the core's whole life, so a restart finds them free.
+    _ports: [ports::HeldPort; 2],
     env: Vec<(String, String)>,
     child: Option<Child>,
     client: reqwest::Client,
@@ -30,22 +32,6 @@ pub struct Core {
     pub devices: std::collections::BTreeMap<String, String>,
 }
 
-fn free_tcp() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
-fn free_udp() -> u16 {
-    UdpSocket::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 impl Core {
     pub fn new(name: &str) -> Core {
         Core::with_env(name, &[])
@@ -53,12 +39,14 @@ impl Core {
 
     pub fn with_env(name: &str, env: &[(&str, &str)]) -> Core {
         let dir = tempfile::Builder::new().prefix("pyx").tempdir().unwrap();
+        let (http, udp) = (ports::hold(ports::Kind::Tcp), ports::hold(ports::Kind::Udp));
         Core {
             name: name.into(),
             path: dir.path().to_path_buf(),
             dir: Some(dir),
-            http: free_tcp(),
-            udp: free_udp(),
+            http: http.port,
+            udp: udp.port,
+            _ports: [http, udp],
             env: env
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))

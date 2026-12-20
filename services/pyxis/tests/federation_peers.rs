@@ -210,3 +210,56 @@ async fn federation_off_writes_nothing_and_serves_as_before() {
     assert!(!core.state_dir().join("federation").exists());
     assert!(core.control(json!({ "op": "status" })).await.is_err());
 }
+
+/// A restarted core finds its ports free: they sit below the ephemeral range, so no
+/// `bind(":0")` on the host can take them while the core is down, and the lock keeps
+/// every other holder off them for the core's whole life.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restarted_core_gets_back_the_ports_it_held() {
+    let mut core = Core::new("a");
+    let floor = ports::ephemeral_floor();
+    assert!(
+        core.http < floor && core.udp < floor,
+        "{} {}",
+        core.http,
+        core.udp
+    );
+    core.start().await;
+    core.kill();
+    assert!(ports::try_hold(ports::Kind::Tcp, core.http).is_none());
+    assert!(ports::try_hold(ports::Kind::Udp, core.udp).is_none());
+    // While the core is down, other processes take ephemeral ports.
+    let taken: Vec<(std::net::UdpSocket, std::net::TcpListener)> = (0..256)
+        .map(|_| {
+            (
+                std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+                std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+            )
+        })
+        .collect();
+    assert!(taken.iter().all(|(udp, tcp)| {
+        udp.local_addr().unwrap().port() != core.udp
+            && tcp.local_addr().unwrap().port() != core.http
+    }));
+    core.start().await;
+    let addrs = core.ok(json!({ "op": "status" })).await["addrs"].to_string();
+    assert!(addrs.contains(&format!(":{}", core.udp)), "{addrs}");
+}
+
+/// Guard: the shared harness never probes an ephemeral port and lets it go.
+#[test]
+fn the_harness_takes_ports_only_through_ports_hold() {
+    for (name, source) in [
+        ("mod.rs", include_str!("federation_support/mod.rs")),
+        ("library.rs", include_str!("federation_support/library.rs")),
+        (
+            "sessions.rs",
+            include_str!("federation_support/sessions.rs"),
+        ),
+    ] {
+        assert!(
+            !source.contains("127.0.0.1:0"),
+            "{name} probes an ephemeral port"
+        );
+    }
+}

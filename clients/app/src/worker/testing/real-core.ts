@@ -3,37 +3,16 @@
 /// `pyxis federation` CLI. Test support only; never imported by the worker.
 
 import { type ChildProcess, execFile, spawn } from "node:child_process"
-import { createSocket } from "node:dgram"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
-import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { RPC_CONTRACT_ID } from "../../../../../contracts/generated/pyxis"
+import { type HeldPort, holdPort, release } from "./ports"
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../../../..")
 export const PYXIS_BIN = process.env.PYXIS_BIN ?? join(root, "target", "debug", "pyxis")
 export const HAVE_PYXIS = existsSync(PYXIS_BIN)
-
-async function freeTcp(): Promise<number> {
-  return new Promise((done) => {
-    const server = createServer()
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address()
-      server.close(() => done(typeof address === "object" && address !== null ? address.port : 0))
-    })
-  })
-}
-
-async function freeUdp(): Promise<number> {
-  return new Promise((done) => {
-    const socket = createSocket("udp4")
-    socket.bind(0, "127.0.0.1", () => {
-      const port = socket.address().port
-      socket.close(() => done(port))
-    })
-  })
-}
 
 export async function eventually(
   what: string,
@@ -58,6 +37,7 @@ export class RealCore {
   private child: ChildProcess | undefined
   http = 0
   private udp = 0
+  private held: HeldPort[] = []
 
   constructor(readonly name: string) {}
 
@@ -66,8 +46,9 @@ export class RealCore {
   }
 
   async start(): Promise<void> {
-    this.http = await freeTcp()
-    this.udp = await freeUdp()
+    if (this.held.length === 0) this.held = [await holdPort("tcp"), await holdPort("udp")]
+    this.http = this.held[0]?.port ?? 0
+    this.udp = this.held[1]?.port ?? 0
     this.child = spawn(PYXIS_BIN, ["--state-dir", this.dir, "--port", String(this.http)], {
       env: {
         ...process.env,
@@ -91,6 +72,8 @@ export class RealCore {
     this.child?.kill("SIGKILL")
     this.child = undefined
     rmSync(this.dir, { recursive: true, force: true })
+    for (const held of this.held) release(held)
+    this.held = []
   }
 
   async rpc(
