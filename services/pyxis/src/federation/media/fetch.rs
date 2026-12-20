@@ -63,7 +63,7 @@ pub fn judge(expected: &Offer, frame: &Frame, asked: u64) -> Result<(), &'static
     Ok(())
 }
 
-async fn connection(engine: &Engine, peer: NodeId) -> Result<Connection, String> {
+pub(super) async fn connection(engine: &Engine, peer: NodeId) -> Result<Connection, String> {
     let mirror = engine.mirror().ok_or("no media mirror")?;
     if let Some(cached) = mirror.cached_connection(&peer) {
         return Ok(cached);

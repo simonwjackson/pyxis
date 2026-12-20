@@ -313,3 +313,96 @@ async fn a_corrupt_peer_stream_is_detected_and_never_served() {
         "{status}"
     );
 }
+
+fn only_here(report: &serde_json::Value) -> Vec<String> {
+    check(report, "unreplicatedPermittedBytes")["files"]
+        .as_array()
+        .map(|files| {
+            files
+                .iter()
+                .filter_map(|f| f["file"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn readiness_blocks_on_files_only_here_until_they_are_pulled_or_accepted() {
+    use serde_json::json;
+    let mut a = Core::new("a");
+    // b has room for one of a's two files; c keeps no copies at all.
+    let mut b = Core::new("b");
+    b.mount_media_tmpfs("4m", false);
+    let mut c = Core::with_env("c", &[("PYXIS_FEDERATION_MEDIA_HOLDS", "off")]);
+    let (f1, f2) = (audio(3 * MIB, 60), audio(3 * MIB, 61));
+    let ids = seed(
+        &a,
+        ACCOUNT,
+        &["f1", "f2"],
+        &[Seed::own("f1", &f1), Seed::own("f2", &f2)],
+    );
+    for core in [&mut a, &mut b, &mut c] {
+        core.start().await;
+        core.claim().await;
+    }
+    pair(&a, ACCOUNT, &b, ACCOUNT).await;
+    pair(&a, ACCOUNT, &c, ACCOUNT).await;
+    let (b_node, c_node) = (b.node().await, c.node().await);
+    eventually("only f2 is held only by a", || async {
+        only_here(&readiness(&a, ACCOUNT).await) == [ids[1].clone()]
+    })
+    .await;
+    let report = readiness(&a, ACCOUNT).await;
+    assert_eq!(report["ready"], false);
+    assert!(report["blockers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["check"] == "unreplicatedPermittedBytes"));
+    // A dry run names what a pull would ask, and who would refuse.
+    let pull = |dry: bool| {
+        json!({ "op": "mediaPull", "account": ACCOUNT, "to": [b_node, c_node],
+                "file": ids[1], "dryRun": dry })
+    };
+    let dry = a.ok(pull(true)).await;
+    assert_eq!(dry["files"], 1, "{dry}");
+    assert_eq!(dry["targets"][0]["wouldAsk"], 1, "{dry}");
+    assert!(
+        dry["targets"][1]["refused"].is_string(),
+        "c holds no media: {dry}"
+    );
+    assert_eq!(only_here(&readiness(&a, ACCOUNT).await), [ids[1].clone()]);
+    let pulled = a.ok(pull(false)).await;
+    assert_eq!(pulled["targets"][0]["pinned"], 1, "{pulled}");
+    // b keeps f2 as a pin; to fit it, it evicts f1, which only a then holds.
+    eventually("b copies the pulled file", || async {
+        has_copy(&b, ACCOUNT, "f2").await
+    })
+    .await;
+    eventually("f1 is now the one only a holds", || async {
+        only_here(&readiness(&a, ACCOUNT).await) == [ids[0].clone()]
+    })
+    .await;
+    // Accepting f1's loss, after a dry run, turns the blocker into a consequence.
+    let accept = |dry: bool| json!({ "op": "mediaAccept", "account": ACCOUNT, "file": ids[0], "dryRun": dry });
+    let dry = a.ok(accept(true)).await;
+    assert_eq!(dry["files"], 1, "{dry}");
+    assert_eq!(only_here(&readiness(&a, ACCOUNT).await), [ids[0].clone()]);
+    a.ok(accept(false)).await;
+    eventually(
+        "readiness passes with the accepted loss as a consequence",
+        || async {
+            let report = readiness(&a, ACCOUNT).await;
+            report["consequences"]["acceptedLosses"]["files"] == 1
+                && check(&report, "unreplicatedPermittedBytes")["ok"] == true
+                && report["ready"] == true
+        },
+    )
+    .await;
+    let report = readiness(&a, ACCOUNT).await;
+    assert!(report["summary"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|line| line.as_str().unwrap().contains("operator accepted")));
+}

@@ -70,6 +70,23 @@ enum Request {
         id: String,
         pinned: bool,
     },
+    #[serde(rename_all = "camelCase")]
+    MediaAccept {
+        account: String,
+        file: Option<String>,
+        #[serde(default)]
+        undo: bool,
+        #[serde(default)]
+        dry_run: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    MediaPull {
+        account: String,
+        to: Vec<String>,
+        file: Option<String>,
+        #[serde(default)]
+        dry_run: bool,
+    },
     Media {
         account: String,
     },
@@ -144,6 +161,23 @@ async fn dispatch(engine: &Arc<Engine>, request: Request) -> Result<Value, Fault
             id,
             pinned,
         } => blocking(engine, move |e| e.media_pin(&account, &kind, &id, pinned)).await,
+        Request::MediaAccept {
+            account,
+            file,
+            undo,
+            dry_run,
+        } => {
+            blocking(engine, move |e| {
+                e.media_accept(&account, file.as_deref(), !undo, dry_run)
+            })
+            .await
+        }
+        Request::MediaPull {
+            account,
+            to,
+            file,
+            dry_run,
+        } => engine.clone().media_pull(account, to, file, dry_run).await,
         Request::MediaPermit {
             account,
             file,
@@ -317,6 +351,30 @@ pub enum FederationCommand {
         #[arg(long)]
         account: String,
     },
+    /// Accept the loss of permitted files only this core holds (`--file`, else all), so
+    /// readiness lists them as consequences, not blockers; `--undo` takes it back (D114).
+    MediaAccept {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        file: Option<String>,
+        #[arg(long)]
+        undo: bool,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Ask named member cores (`--to`, repeatable) to keep the permitted files only this core
+    /// holds (`--file`, else all) before it retires (D114).
+    MediaPull {
+        #[arg(long)]
+        account: String,
+        #[arg(long, required = true)]
+        to: Vec<String>,
+        #[arg(long)]
+        file: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Keep an album, artist, playlist or shelf on this core (`--unpin` to stop). Pins copy
     /// first and are never evicted (D112).
     MediaPin {
@@ -403,6 +461,22 @@ impl FederationCommand {
                 unpin,
             } => {
                 json!({ "op": "mediaPin", "account": account, "kind": kind, "id": id, "pinned": !unpin })
+            }
+            FederationCommand::MediaAccept {
+                account,
+                file,
+                undo,
+                dry_run,
+            } => {
+                json!({ "op": "mediaAccept", "account": account, "file": file, "undo": undo, "dryRun": dry_run })
+            }
+            FederationCommand::MediaPull {
+                account,
+                to,
+                file,
+                dry_run,
+            } => {
+                json!({ "op": "mediaPull", "account": account, "to": to, "file": file, "dryRun": dry_run })
             }
             FederationCommand::MediaPermit {
                 account,

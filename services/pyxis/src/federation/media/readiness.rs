@@ -50,6 +50,28 @@ pub struct Assessment {
     /// Permitted versions here that a better version of the same (origin, track)
     /// supersedes: (files, bytes). Never copied, never a blocker (D94).
     pub superseded: (u64, u64),
+    /// Each permitted version only this core holds: the blocker, file by file (D114).
+    pub only_here: Vec<OnlyHere>,
+    /// Versions only here whose loss the operator accepted: consequences, not blockers.
+    pub accepted: Vec<OnlyHere>,
+}
+
+/// One permitted version only this core holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlyHere {
+    pub file: String,
+    pub track: String,
+    pub origin: String,
+    pub version: String,
+    pub bytes: u64,
+}
+
+impl OnlyHere {
+    /// The `<origin>/<version>` name pulls and acceptances use.
+    pub fn name(&self) -> String {
+        format!("{}/{}", self.origin, self.version)
+    }
 }
 
 /// Where a file that may not be copied came from, in the words readiness uses.
@@ -82,6 +104,18 @@ pub fn assess(
     tracks: &[String],
     streams: &BTreeSet<String>,
 ) -> Assessment {
+    assess_with(me, plan, files, tracks, streams, &BTreeSet::new())
+}
+
+/// [`assess`], with the versions (`<origin>/<version>`) whose loss the operator accepted.
+pub fn assess_with(
+    me: &NodeId,
+    plan: &Plan,
+    files: &[HeldFile],
+    tracks: &[String],
+    streams: &BTreeSet<String>,
+    accepted: &BTreeSet<String>,
+) -> Assessment {
     let mut assessment = Assessment::default();
     let mut counted = BTreeSet::new();
     let mut permitted_here = BTreeSet::new();
@@ -108,9 +142,21 @@ pub fn assess(
             }
             Some(id) => {
                 permitted_here.insert(track.clone());
-                if !plan.held_elsewhere(&id, me) && counted.insert(id) {
-                    assessment.uncopied_bytes += file.bytes;
-                    assessment.uncopied_versions += 1;
+                if !plan.held_elsewhere(&id, me) && counted.insert(id.clone()) {
+                    let only = OnlyHere {
+                        file: file.id.clone(),
+                        track: track.clone(),
+                        origin: id.0.to_string(),
+                        version: id.1.clone(),
+                        bytes: file.bytes,
+                    };
+                    if accepted.contains(&only.name()) {
+                        assessment.accepted.push(only);
+                    } else {
+                        assessment.uncopied_bytes += file.bytes;
+                        assessment.uncopied_versions += 1;
+                        assessment.only_here.push(only);
+                    }
                 }
             }
             None => {
@@ -225,6 +271,11 @@ fn consequences(assessment: &Assessment) -> Value {
         "tracks": tracks,
         "filesStayingBehind": staying,
         "supersededVersions": { "files": assessment.superseded.0, "bytes": assessment.superseded.1 },
+        "acceptedLosses": {
+            "files": assessment.accepted.len(),
+            "bytes": assessment.accepted.iter().map(|o| o.bytes).sum::<u64>(),
+            "versions": assessment.accepted.iter().take(NAMED).collect::<Vec<_>>(),
+        },
     })
 }
 
@@ -262,7 +313,8 @@ impl Engine {
             .into_iter()
             .collect();
         let (plan, _) = self.media_plan(account);
-        let assessment = assess(&self.id(), &plan, &files, &tracks, &streams);
+        let accepted = mirror.accepted.list(local.as_str());
+        let assessment = assess_with(&self.id(), &plan, &files, &tracks, &streams, &accepted);
         let mut by_reason: BTreeMap<String, usize> = BTreeMap::new();
         for reason in assessment.unavailable.values() {
             *by_reason.entry(reason_name(*reason)).or_default() += 1;
@@ -280,6 +332,9 @@ impl Engine {
                     "check": "unreplicatedPermittedBytes",
                     "bytes": assessment.uncopied_bytes,
                     "versions": assessment.uncopied_versions,
+                    // D114: every file only this core holds, by name; pull them to named cores
+                    // (`media-pull`) or accept their loss (`media-accept`).
+                    "files": assessment.only_here.iter().take(NAMED).collect::<Vec<_>>(),
                     "byProvenance": by_provenance(&files),
                     "ok": assessment.uncopied_versions == 0,
                 }),

@@ -52,6 +52,15 @@ pub enum Frame {
     Refused {
         reason: String,
     },
+    /// A member asks this core to keep these versions (`<origin>/<version>`) before it
+    /// retires (D114). Answered by `Pulled` or `Refused`.
+    Pull {
+        account: AccountKey,
+        versions: Vec<String>,
+    },
+    Pulled {
+        pinned: usize,
+    },
 }
 
 /// Serve the media streams of one incoming connection.
@@ -150,13 +159,32 @@ async fn respond(
         .await
         .map_err(|_| "no request".to_string())?
         .map_err(|e| e.to_string())?;
-    let Frame::Request {
-        account,
-        key,
-        offset,
-    } = request
-    else {
-        return Err("expected a request".into());
+    let (account, key, offset) = match request {
+        Frame::Request {
+            account,
+            key,
+            offset,
+        } => (account, key, offset),
+        Frame::Pull { account, versions } => {
+            let worker = engine.clone();
+            let answer = tokio::task::spawn_blocking(move || {
+                worker.media_accept_pull(&peer, &account, &versions)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            let frame = match answer {
+                Ok(pinned) => Frame::Pulled { pinned },
+                Err(reason) => Frame::Refused {
+                    reason: reason.into(),
+                },
+            };
+            wire::send(&mut send, &frame)
+                .await
+                .map_err(|e| e.to_string())?;
+            let _ = send.finish();
+            return Ok(());
+        }
+        _ => return Err("expected a request".into()),
     };
     let mirror = engine.mirror().ok_or("no media mirror")?.clone();
     let worker = engine.clone();

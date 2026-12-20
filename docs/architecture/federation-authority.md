@@ -480,6 +480,16 @@ recently played first; never this core's own original and never a version no oth
 holds. A copy is released in two steps: its row says released and this core signs the
 release, then its bytes go. `media` lists each pin with whether it fits.
 
+Retiring a core when copies are not everywhere (D114). Readiness's blocker
+`unreplicatedPermittedBytes` lists every permitted file only this core holds. Each is
+settled explicitly, per file (`--file`) or all at once, with `--dry-run` first:
+`pyxis federation media-pull --to <node>…` asks named current members that advertise
+`holdsMedia` to keep the versions (each pins them on itself, so they copy first and are
+never evicted there), and the blocker clears when their held records arrive;
+`pyxis federation media-accept` accepts the loss, which moves the files from the blocker to
+the consequence `acceptedLosses` (`--undo` takes it back). Accepted losses are local to the
+retiring core.
+
 **Streaming from a peer (D113).** When this core has no verified local copy of a track, a
 member's verified copy is a remote candidate (`peer:<origin>:<version>`). It ranks below
 any local copy, so held music never waits on a peer; against a provider candidate it ranks

@@ -19,6 +19,7 @@
 //! with two values is a conflict. It has no resolution: a resolving core would become the
 //! author of a manifest for bytes it never made, so the default `resolve` refuses (D72).
 
+mod accepted;
 mod capability;
 pub mod channel;
 pub mod config;
@@ -28,6 +29,7 @@ pub(crate) mod peer;
 mod pins;
 pub(crate) mod placement;
 pub mod plan;
+mod pull;
 pub(crate) mod readiness;
 pub mod space;
 mod state;
@@ -56,6 +58,8 @@ pub struct MediaMirror {
     me: std::sync::OnceLock<NodeId>,
     /// Pins of this core (D112), and the library and sessions they and the prefetch read.
     pub(crate) pins: pins::Pins,
+    /// Losses accepted before retiring this core (D114).
+    pub(crate) accepted: accepted::Accepted,
     pub(crate) library: std::sync::OnceLock<crate::library::Library>,
     pub(crate) sessions: std::sync::OnceLock<crate::sessions::Sessions>,
 }
@@ -70,6 +74,7 @@ impl MediaMirror {
             capabilities,
             me: std::sync::OnceLock::new(),
             pins: pins::Pins::new(dir),
+            accepted: accepted::Accepted::new(dir),
             library: std::sync::OnceLock::new(),
             sessions: std::sync::OnceLock::new(),
         }

@@ -168,6 +168,7 @@ impl Engine {
             "tracks": media.consequences["tracks"].clone(),
             "filesStayingBehind": media.consequences["filesStayingBehind"].clone(),
             "supersededVersions": media.consequences["supersededVersions"].clone(),
+            "acceptedLosses": media.consequences["acceptedLosses"].clone(),
             "sessionsToContinueFromViews": sessions.queued,
             "conflictsListedOnlyHere": listed_here,
         });
@@ -295,6 +296,14 @@ fn summary(
             "consequence: {} {name} stay behind: their permission does not allow a copy ({} bytes)",
             files["files"].as_u64().unwrap_or(0),
             files["bytes"].as_u64().unwrap_or(0),
+        ));
+    }
+    let accepted = &consequences["acceptedLosses"];
+    if accepted["files"].as_u64().unwrap_or(0) > 0 {
+        out.push(format!(
+            "consequence: {} file version(s) only here are lost on switch-off; the operator accepted it ({} bytes)",
+            accepted["files"].as_u64().unwrap_or(0),
+            accepted["bytes"].as_u64().unwrap_or(0),
         ));
     }
     let superseded = &consequences["supersededVersions"];

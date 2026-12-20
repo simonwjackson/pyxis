@@ -63,7 +63,11 @@ async fn a_removed_peer_gets_no_bytes_on_a_live_or_a_fresh_connection() {
     let played = play(&b, ACCOUNT, "own", None).await;
     assert_ne!(played.status, 200, "a partial is never playable");
     assert_ne!(played.body, file);
-    assert_eq!(served(&a).await, cut, "no byte through a peer stream either");
+    assert_eq!(
+        served(&a).await,
+        cut,
+        "no byte through a peer stream either"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
