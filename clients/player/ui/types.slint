@@ -130,4 +130,6 @@ export struct Lyric {
     text: string,
     at: string,
     state: int,
+    // Start of the line in a 10:16 track; other tracks scale it to their length.
+    ms: int,
 }

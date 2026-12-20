@@ -247,13 +247,20 @@ component LyricsPanel inherits VerticalLayout {
     in property <bool> roomy;
     spacing: root.roomy ? 18px : 14px;
     padding-top: 8px;
-    for l in More.lyrics: Text {
+    // Lines follow the playback clock; click one to jump there.
+    property <float> scale: Player.duration-ms / 616000;
+    for l[i] in More.lyrics: Text {
+        property <int> start: l.ms * root.scale;
+        property <int> end: i == More.lyrics.length - 1 ? Player.duration-ms + 1 : More.lyrics[i + 1].ms * root.scale;
+        property <int> state: Player.position-ms < self.start ? 1 : Player.position-ms >= self.end ? -1 : 0;
         text: l.text;
         font-size: root.roomy ? Theme.t-2xl : Theme.t-xl;
         font-weight: 700;
         wrap: word-wrap;
-        color: l.state == 0 ? Theme.bone : l.state < 0 ? Theme.ash.with-alpha(0.45) : Theme.ash.with-alpha(0.8);
+        color: lt.has-hover ? Theme.bone : self.state == 0 ? Theme.bone : self.state < 0 ? Theme.ash.with-alpha(0.4) : Theme.ash.with-alpha(0.75);
+        animate color { duration: 220ms; }
         letter-spacing: -0.3px;
+        lt := TouchArea { clicked => { Player.seek(parent.start / Player.duration-ms); } }
     }
     Text {
         text: "Placeholder lyrics, timed by line";

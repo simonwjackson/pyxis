@@ -8,16 +8,22 @@ export struct Setting { group: string, label: string, value: string, icon: strin
 export global More {
     // Placeholder words, not the song's lyrics. Timed: -1 sung, 0 now, 1 to come.
     out property <[Lyric]> lyrics: [
-        { text: "The porch light hums against the dark", at: "2:41", state: -1 },
-        { text: "and every window holds the sun", at: "2:58", state: -1 },
-        { text: "I counted cars along the coast", at: "3:20", state: -1 },
-        { text: "until the counting came undone", at: "3:41", state: -1 },
-        { text: "Warm hands, a long June afternoon", at: "4:02", state: 0 },
-        { text: "the radio left on in the hall", at: "4:19", state: 1 },
-        { text: "We say the summer never ends", at: "4:37", state: 1 },
-        { text: "and then the summer ends for all", at: "4:55", state: 1 },
-        { text: "(instrumental)", at: "5:20", state: 1 },
-        { text: "I keep the light on anyway", at: "7:48", state: 1 },
+        { text: "(instrumental)", at: "0:00", state: -1, ms: 0 },
+        { text: "Slow light across the kitchen floor", at: "1:44", state: -1, ms: 104000 },
+        { text: "I leave the record turning round", at: "2:05", state: -1, ms: 125000 },
+        { text: "The porch light hums against the dark", at: "2:41", state: -1, ms: 161000 },
+        { text: "and every window holds the sun", at: "2:58", state: -1, ms: 178000 },
+        { text: "I counted cars along the coast", at: "3:20", state: -1, ms: 200000 },
+        { text: "until the counting came undone", at: "3:41", state: -1, ms: 221000 },
+        { text: "Warm hands, a long June afternoon", at: "4:02", state: 0, ms: 242000 },
+        { text: "the radio left on in the hall", at: "4:19", state: 1, ms: 259000 },
+        { text: "We say the summer never ends", at: "4:37", state: 1, ms: 277000 },
+        { text: "and then the summer ends for all", at: "4:55", state: 1, ms: 295000 },
+        { text: "(instrumental)", at: "5:20", state: 1, ms: 320000 },
+        { text: "I keep the light on anyway", at: "7:48", state: 1, ms: 468000 },
+        { text: "for anyone who finds the road", at: "8:10", state: 1, ms: 490000 },
+        { text: "a window full of afternoon", at: "8:33", state: 1, ms: 513000 },
+        { text: "and nowhere that I have to go", at: "8:57", state: 1, ms: 537000 },
     ];
 
     out property <[Session]> sessions: Mock.scenario == "no-sessions" ? self.offline : self.live;

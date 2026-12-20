@@ -12,9 +12,10 @@ component SessionCard inherits Rectangle {
     in property <Session> s;
     property <bool> current: Player.active && !Player.host-is-this && Player.host == root.s.name;
     border-radius: 14px;
-    background: root.current ? root.s.tint.with-alpha(0.14) : ta.has-hover && root.s.reachable ? Theme.raised : Theme.panel;
+    property <color> tint: root.current ? Player.album.tint : root.s.tint;
+    background: root.current ? root.tint.with-alpha(0.14) : ta.has-hover && root.s.reachable ? Theme.raised : Theme.panel;
     border-width: root.current ? 1px : 0;
-    border-color: root.s.tint.with-alpha(0.5);
+    border-color: root.tint.with-alpha(0.5);
     height: lay.preferred-height;
     ta := TouchArea { }
     lay := VerticalLayout {
@@ -29,7 +30,7 @@ component SessionCard inherits Rectangle {
                 background: root.s.reachable ? Theme.raised-hi : transparent;
                 border-width: root.s.reachable ? 0 : 1.5px;
                 border-color: Theme.smoke;
-                Icon { name: root.s.icon; size: 22px; color: root.current ? root.s.tint : root.s.reachable ? Theme.bone : Theme.smoke; }
+                Icon { name: root.s.icon; size: 22px; color: root.current ? root.tint : root.s.reachable ? Theme.bone : Theme.smoke; }
             }
             VerticalLayout {
                 alignment: center;
@@ -45,17 +46,22 @@ component SessionCard inherits Rectangle {
             }
             if root.current: HorizontalLayout {
                 spacing: 6px;
-                Icon { name: "console"; size: 18px; color: root.s.tint; }
-                Text { text: "Controlling"; font-size: Theme.t-sm; font-weight: 600; color: root.s.tint; vertical-alignment: center; }
+                Icon { name: "console"; size: 18px; color: root.tint; }
+                Text { text: "Controlling"; font-size: Theme.t-sm; font-weight: 600; color: root.tint; vertical-alignment: center; }
             }
         }
-        if root.s.title != "": HorizontalLayout {
+        if root.s.title != "" || root.current: HorizontalLayout {
             spacing: 12px;
             opacity: root.s.reachable ? 1 : 0.55;
             Rectangle {
                 width: 48px;
                 height: 48px;
-                Cover { art: root.s.art; has-art: root.s.has-art; tint: root.s.tint; radius: 4px; }
+                Cover {
+                    art: root.current ? Player.album.art : root.s.art;
+                    has-art: root.current ? Player.album.has-art : root.s.has-art;
+                    tint: root.current ? Player.album.tint : root.s.tint;
+                    radius: 4px;
+                }
             }
             VerticalLayout {
                 alignment: center;
@@ -64,14 +70,14 @@ component SessionCard inherits Rectangle {
                 Text { text: root.current ? Player.title : root.s.title; font-size: Theme.t-md; font-weight: 600; color: Theme.bone; overflow: elide; }
                 Text { text: root.current ? Player.album.artist : root.s.artist; font-size: Theme.t-sm; color: Theme.ash; overflow: elide; }
                 Text {
-                    text: (root.current ? (Player.playing ? "Playing" : "Paused") : root.s.transport) + ", " + root.s.queue-count + " in the queue";
+                    text: (root.current ? (Player.playing ? "Playing" : "Paused") : root.s.transport) + ", " + (root.current ? Player.up-next.length + 1 : root.s.queue-count) + " in the queue";
                     font-size: Theme.t-xs;
                     color: Theme.smoke;
                     overflow: elide;
                 }
             }
         }
-        if root.s.title == "" && root.s.reachable: Text {
+        if root.s.title == "" && root.s.reachable && !root.current: Text {
             text: "Nothing queued. Send music here from any device.";
             font-size: Theme.t-sm;
             color: Theme.smoke;
@@ -79,7 +85,18 @@ component SessionCard inherits Rectangle {
         if root.s.reachable: HorizontalLayout {
             spacing: 8px;
             alignment: start;
-            if !root.current: PillButton {
+            // An idle host can take the music that is playing now: an explicit handoff.
+            if !root.current && root.s.title == "" && Player.active: PillButton {
+                text: "Move music here";
+                icon: "move";
+                h: 38px;
+                clicked => {
+                    Player.host = root.s.name;
+                    Player.host-icon = root.s.icon;
+                    Player.host-is-this = false;
+                }
+            }
+            if !root.current && root.s.title != "": PillButton {
                 text: "Control";
                 icon: "console";
                 h: 38px;
@@ -89,7 +106,7 @@ component SessionCard inherits Rectangle {
                     Player.host-is-this = false;
                 }
             }
-            if root.s.title != "": PillButton {
+            if root.s.title != "" || root.current: PillButton {
                 text: "Move to this device";
                 icon: "move";
                 h: 38px;
