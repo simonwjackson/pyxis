@@ -1,9 +1,9 @@
 //! The readiness check before a core is retired.
 //!
 //! It is evidence, not a lock: it says what would be lost if this core were switched off
-//! now. Stage 1 replicates only the listen journal, so the library, media and session
-//! checks report `notFederated` and the core is never ready while they hold data that
-//! follows the account.
+//! now. Sessions report what a switch-off would lose (stage 3). The library and media
+//! checks report `notFederated` until their stages land; the core is never ready while
+//! they hold data that follows the account.
 
 use serde_json::{json, Value};
 
@@ -57,11 +57,17 @@ impl Engine {
                 unexported,
             ))
         })?;
-        let sessions = self
-            .store
-            .list::<Value>(schema::SESSIONS, &local_id)
-            .map_err(|e| e.to_string())?
-            .len();
+        // Sessions replicate as summaries (stage 3). What a switch-off would lose: hosted
+        // sessions that still hold a queue, released playback nobody accepted yet, and
+        // requests still waiting for an answer.
+        let sessions = match self.sessions.get() {
+            Some(sessions) => sessions.unresolved(&local_id).map_err(|e| e.to_string())?,
+            None => self
+                .store
+                .list::<Value>(schema::SESSIONS, &local_id)
+                .map_err(|e| e.to_string())?
+                .len(),
+        };
         let conflicts = self.conflicts(&account);
         let conflict_count = ["conflicts", "projection", "postRemoval", "equivocations"]
             .iter()
@@ -73,7 +79,7 @@ impl Engine {
             json!({ "check": "unsentWrites", "count": unsent, "ok": unsent == 0 }),
             json!({ "check": "unreplicatedPermittedBytes", "status": "notFederated", "ok": false }),
             json!({ "check": "excludedOrUnavailableTracks", "status": "notFederated", "ok": false }),
-            json!({ "check": "unresolvedSessions", "count": sessions, "status": "notFederated", "ok": sessions == 0 }),
+            json!({ "check": "unresolvedSessions", "count": sessions, "status": "federated", "ok": sessions == 0 }),
             json!({ "check": "conflicts", "count": conflict_count, "ok": conflict_count == 0 }),
         ];
         let ready = checks.iter().all(|c| c["ok"] == true);

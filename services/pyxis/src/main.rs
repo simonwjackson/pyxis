@@ -1,5 +1,6 @@
 use std::net::IpAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
 use pyxis::api::{self, AppState};
@@ -9,6 +10,7 @@ use pyxis::federation::{Federation, FederationConfig};
 use pyxis::instance_lock::InstanceLock;
 use pyxis::origins::AllowedOrigins;
 use pyxis::plugins::host::{HostPolicy, PluginHost};
+use pyxis::rpc::dispatch::RealtimeSessionEvents;
 use pyxis::settings::{default_state_dir, ProcessEnv, Settings};
 
 #[derive(Parser, Debug)]
@@ -140,6 +142,8 @@ async fn main() -> anyhow::Result<()> {
             store.clone(),
             state.listen.clone(),
             state.library.clone(),
+            state.sessions.clone(),
+            Arc::new(RealtimeSessionEvents(state.clone())),
         )),
         Ok(None) => None,
         Err(error) => {

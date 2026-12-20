@@ -68,6 +68,7 @@ mod tests {
             reachable,
             revision: 1,
             updated_at: "now".into(),
+            peer: None,
         }
     }
 

@@ -53,7 +53,7 @@ impl Sessions {
         if row.pending_restore.is_some() {
             return Ok(RetireStep::RestorePending);
         }
-        self.store.retire_session(&auth.account_id, id)?;
+        self.retire_row(&auth.account_id, id)?;
         Ok(RetireStep::Retired)
     }
 
@@ -79,7 +79,7 @@ impl Sessions {
                     && !reachable.contains_key(&row.host_device_id)
                     && DateTime::parse_from_rfc3339(&row.updated_at).is_ok_and(|t| t < cutoff)
                 {
-                    self.store.retire_session(&account, &row.id)?;
+                    self.retire_row(&account, &row.id)?;
                     retired(&account, &row.id);
                 }
             }

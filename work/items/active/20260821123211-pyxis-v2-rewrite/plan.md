@@ -106,6 +106,19 @@ everything provider-shaped lives at the edge behind a plugin protocol.
   killed, iroh 1.4.1 dials to that core's restarted process timed out for more than 20 s
   in 1 of 15 runs; joins are now serialized and every dial and Hello is bounded, and 15 of
   15 runs then passed in 5.45 s.
+- **Federation stage 3 limits (M19).** Console commands are not forwarded across cores: a
+  command against a peer view answers `unreachable`; a forwarding channel to the host core
+  is future work. A pending cross-core handoff cannot be cancelled and never times out.
+  Push handoff (the source names a peer's session as target) is refused. Views of a host
+  that is switched off for good stay listed and read-only; a person cannot drop them yet
+  (a `forget` operation, or hiding views of removed members, is future work). Two cores
+  that host one speaker after a partition stay a listed conflict until a person retires
+  one; the conflict listing of the other core clears only when that key is projected
+  again. `RpcSession` cannot tell a view from an unreachable local session (no host-core
+  field in `pyxis-rpc-v4`). A command queued in a worker for a session retired while the
+  worker missed the `session.retired` event stays queued with a visible reason; a durable
+  retirement read on the core would let it settle. The session book is rewritten whole
+  per transition and never compacted.
 - **D5 holds per core only (M17).** "Append-only merges trivially" is true inside one core
   because the store refuses a second payload for an id. Across cores the same event id can
   carry two payloads; D48 adds the conflict rule.
@@ -378,6 +391,13 @@ Settled. Do not re-open without the user asking.
 | D54 | A replicated register edit captures its basis in the same commit as the edit. Every register write commits a local-only `replicaPending` row (new value, the opaque versions of the basis it was made on, and the hashes of earlier values of the same unexported run); projection commits a `replicaBasis` row (projected value and the versions of every head it merged) with its rows. Export sends a pending value exactly as `Supersedes(captured basis)`. Projection never touches rows while a pending row exists; an own head with the pending value settles it, and an own head (author is this node) whose value is in the chain is folded into its basis. A `Supersedes` export is carried only by a head with the same value that covers its whole basis | A peer's head can arrive between a local commit and the export; resolving heads at export time would claim to supersede it and erase it. A peer that writes an identical value on another basis is still a peer head. Cost: two local-only collections, rows written even with federation off, and a spurious self-conflict after more than 64 unexported edits of one key |
 | D55 | Album identity: the federated key of an album is derived from its upstream source reference (plugin id, external id), else from its normalized title, artist and year, the rule `find_existing` already applies on one core. Concurrent live values of one key merge into the smallest album id; every other album id is an alias, and each aliased track maps by position to the canonical track. Every core writes a `libraryRetired` row per removed or aliased id (with its successor); `get_track` follows it. A removal is a `Removed` value plus tombstone rows committed with the delete, never an absence | Two cores that add the same upstream album, offline or before pairing, must end with one album, and listens or playlists that name the other ids must still resolve. Cost: the losing core rewrites its album, link and candidate rows; an album without a source reference whose title is corrected becomes a new identity |
 | D56 | Album tags are an add-wins observed-remove set with a compact causal context (dots are a per-core random origin and a counter), merged without a conflict. Other album facts merge from the canonical value and are a listed conflict when concurrent values disagree. A removal concurrent with an edit loses: the album stays on every core, the conflict is listed, and `resolve` can choose the removal | Concurrent tag edits must keep both; deleting what a peer edited unseen would lose that edit. Every core shows the same value. Cost: a remove can be undone by a concurrent edit until a person resolves it, and a concurrent artwork refresh and track fix on one album is a conflict even when the fields differ |
+| D60 | A session has one host core for its whole life: the core that created it. Ownership is that fact plus a durable host epoch in the session book (`federation/sessions.json`, created only when federation runs), never socket reachability. Every federated session transition writes the book first (with a write-ahead intent) and ProseQL second; `Sessions::recover` finishes intents before the core serves. A host summary is a single-writer key exported with `Basis::OwnLatest`, which supersedes only this core's own latest records of the key | Handoff relied on `device_is_reachable` and one local batch; across cores there is no shared batch, and a socket says nothing about who owns a session. A separate file keeps the ProseQL schema unchanged when federation is off. Cost: two durable writes per transition, and a corrupt book stops the core rather than guessing |
+| D61 | A session record on a peer is a read-only view. It lives only in the book, so no command, timer, expiry or output path on the viewing core touches it. `session.list` lists views with `includeUnreachable` and `reachable: false`; `session.command.send` answers `unreachable`, `session.command.run` `notHost`, `session.retire` `unreachable`. Commands are not forwarded across cores in stage 3 | A console command against a host that may be unreachable must fail explicitly and never apply locally. Cost: a console must use the core that hosts the session; the public `RpcSession` cannot tell a view from an unreachable local session |
+| D62 | Cross-core handoff is pulled by the target. `session.handoff` with a peer view as source writes a content-addressed request naming the source epoch and answers `pending`; the source host decides once per request id: a release (carried playback with the sleep timer, epoch + 1) or a refusal (`superseded`, `sourceUnreachable`, `retired`, `unknownSession`, `outputUnsupported`); the target accepts idempotently. A local handoff on the host also raises the source epoch. A handoff whose target is a peer view is refused (`session.targetOnPeer`). `SessionHandoffOutcome` gains `pending` and `superseded`, sent only under federation | One release per epoch means two targets can never both win, and an idempotent accept means a lost reply, a repeat or a crash never moves a queue twice. Cost: a handoff across cores takes at least one round each way, and push from the source is not offered |
+| D63 | A pending request never times out and is not cancelled in stage 3. A refusal is reported to a caller once; the next call is a new request (attempt + 1). A release into a busy or missing target waits in the book, is listed as a conflict, and the next `session.handoff` accepts it once the target is idle | A timeout cannot prove a release (limit A). Cost: a request to a host that never returns stays `pending` for ever, and a person who changes their mind hands the music back afterwards |
+| D64 | Retirement and the 30-day expiry stay host-local. The host writes the tombstone before it deletes the row and exports it as the summary's last value; a peer drops its view only on that tombstone and publishes `session.retired` | Absence must never delete (D51). Cost: views of a host that is switched off for good stay listed on its peers |
+| D65 | One host core per output target. `output.session.create` is refused (`session.outputHeldByPeer`) while a peer's view holds the same plugin and target. Two cores that host one speaker after a partition are listed as a conflict on both and neither is stopped automatically. Output sessions are never moved by handoff | The speaker is local hardware; stopping one session automatically can silence the music that is playing. Cost: during a partition two cores can drive one speaker (limit E) until a person retires one |
+| D67 | A host summary leaves out position, and a view carries a core-local revision | Position changes every second and would grow the never-compacted log; revisions are never compared across cores. Cost: a view shows queue, cursor and transport, not live position |
 
 ---
 
@@ -543,6 +563,7 @@ milestone below answers a question the user can only answer by using the thing.
 | M16 | **YouTube Music reaches further** (after M14, before M10) | U63, U57, U58, U59, U60, U61, U62, U64 | Do albums stay single, does the plugin back off politely, and can radio start from an album, a playlist or an artist? |
 | M17 | **Peers keep the account when a core is switched off** (stage 1: listen journal) | U65, U66, U67, U68 | Can I pair three cores, stop the first for good, and still have every listen counted once on the others? |
 | M18 | **The library follows the account to every core** (stage 2: library and client sync) | U69, U70, U71, U72 | Can I add, tag, remove and arrange albums and playlists on any core, see one library everywhere, read and settle every conflict, and switch my client to a surviving core without losing a listen or a pin? |
+| M19 | **A session has one host, everywhere** (stage 3: sessions) | U73, U74, U75 | Can I see every session from any core, hand playback from one core to another without it ever playing twice, and keep using a core while the other is cut off? |
 
 Notes on sequencing:
 
@@ -2460,11 +2481,60 @@ undo a removal; an id held by another local account is refused, listed and never
 
 ### U72. Client worker: explicit tombstones and core retirement
 
+### U73. Session ownership, read-only views, tombstones and fenced handoff
+
+**Goal:** `Basis::OwnLatest` (its own commit first); the session book with host epochs,
+tombstones, decisions, requests, views and write-ahead intents, finished by
+`Sessions::recover` before serving (D60); the `sessions` domain with host-only authors;
+peer views that no local path can act on (D61); target-pulled handoff with one release
+per epoch and an idempotent accept (D62, D63); tombstone-first retirement and expiry
+(D64); one host core per output target (D65); `pending` and `superseded` outcomes;
+readiness counts unresolved sessions.
+
+**Test scenarios:** another node's concurrent head survives an `OwnLatest` export and the
+domain lists two claims; a view is never commanded, expired or removed by absence; only a
+tombstone retires a view; double request, double release and double accept move nothing
+twice; two targets at one epoch get one release and one refusal; a local handoff on the
+host supersedes a waiting request; a host device that cannot be told to stop keeps its
+queue; a crash after the durable release, after the durable accept, and between release
+and accept each end with exactly one holder; late commands and a late sleep Stop from
+the old host never revive the queue, and the sleep timer moves with it; a stale peer with
+an old epoch is refused and its view never moves back; a release into a busy target waits
+and is accepted once it is idle; a second core is refused a speaker a peer hosts, and two
+hosts after a partition are a listed conflict.
+
+**Verification:** `cargo test -p pyxis --lib` on aka.
+
+### U74. Real-process session proof and the partition reproducer
+
+**Goal:** `PYXIS_FEDERATION_PAUSE_FILE` (federation pauses without stopping the core) and
+real-process tests over iroh for partition limit A and the handoff failure cases.
+
+**Test scenarios:** a takeover from a host cut off by the pause file stays `pending` while
+the other core creates and plays a local session, browses, adds and tags an album, and the
+host keeps its queue; after the heal exactly one core holds it. Two cores take one session
+during a partition: after the heal one wins and the other is answered `superseded`. A
+target killed between release and accept accepts after restart. A stale peer rejoins with
+an old host epoch and is refused.
+
+**Verification:** `cargo test -p pyxis --test federation_sessions` on aka.
+
+### U75. Client worker: removal only on an explicit retirement
+
+**Goal:** `sync.ts` settles a session command as `Removed` only when the worker holds the
+retirement marker; absence from a list or `unknownSession` defers that session's commands
+with a visible reason, also during settlement recovery (D66).
+
+**Test scenarios:** a list from a stale core that lacks a session keeps its queued
+command; a resumed settlement against such a list keeps it; an explicit retirement
+removes it; other sessions' commands still drain.
+
+**Verification:** `bun test clients/app/src/worker` on aka.
+
 ### Later federation stages (not scheduled)
 
 - **Library domain (stage 2).** Built in M18 (U69–U72).
-- **Sessions domain (stage 3).** Read-only summaries and durable release/acquire handoff
-  across cores (partition limit A).
+- **Sessions domain (stage 3).** Built as M19 (U73–U75).
 - **Media mirror (stage 4).** Permitted bytes only, on a separate channel, with honest
   unavailable reports.
 - **Client binding to core identity.** The worker must never apply one core's snapshot

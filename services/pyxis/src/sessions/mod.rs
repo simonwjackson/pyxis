@@ -6,17 +6,20 @@
 //! always maps back to `/stream/:trackId`, which re-resolves provider URLs on demand.
 
 mod apply;
+pub mod book;
 pub mod console;
+pub mod federated;
 pub mod handoff;
 pub mod machine;
 mod output;
 pub mod queue;
+pub mod remote;
 pub mod sleep;
 use sleep::SleepTimer;
 pub mod retirement;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -26,6 +29,7 @@ use crate::accounts::AuthContext;
 use crate::db::schema;
 use crate::db::store::{Store, StoreError};
 
+pub use federated::{Effect, SessionEvents};
 pub use machine::{Repeat, Transport};
 
 use apply::{apply_command, command_receipt_id, device_id, output_binding, validate_command_id};
@@ -62,6 +66,10 @@ pub enum SessionError {
     TargetUnreachable,
     #[error("the target session already holds a queue")]
     TargetBusy,
+    #[error("session book: {0}")]
+    Book(String),
+    #[error("this output is hosted by core {0}; retire that session there first")]
+    OutputHeldByPeer(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +112,9 @@ pub struct Session {
     pub reachable: bool,
     pub revision: u64,
     pub updated_at: String,
+    /// The host core's node id when this is a read-only view of a session that a peer
+    /// hosts (D61). `None` for a session this core hosts.
+    pub peer: Option<String>,
 }
 
 impl Session {
@@ -275,6 +286,12 @@ pub struct Sessions {
     /// until the last one goes away, so closing one tab cannot strand a playing session.
     reachable_devices: Arc<RwLock<HashMap<String, u32>>>,
     mutation: Arc<Mutex<()>>,
+    /// Federated session state (`book`). `None` until federation first ran here.
+    /// Locked after `mutation`, never before it.
+    book: Arc<Mutex<Option<book::Book>>>,
+    /// This core's federation node id, set when federation starts. Peer views are
+    /// listed only while it is set.
+    node: Arc<OnceLock<String>>,
 }
 
 impl Sessions {
@@ -290,6 +307,8 @@ impl Sessions {
             store,
             reachable_devices: Arc::new(RwLock::new(HashMap::new())),
             mutation: Arc::new(Mutex::new(())),
+            book: Arc::default(),
+            node: Arc::default(),
         }
     }
 
@@ -304,6 +323,10 @@ impl Sessions {
         name: &str,
         output: OutputBinding,
     ) -> Result<Session, SessionError> {
+        // One speaker, one host across cores (D65): a peer that hosts this output keeps it.
+        if let Some(host) = self.output_host_elsewhere(auth, &output) {
+            return Err(SessionError::OutputHeldByPeer(host));
+        }
         let host_id = output.host_id(&auth.account_id);
         self.create_record(auth, name, &host_id, Some(output))
     }
@@ -612,7 +635,7 @@ impl Sessions {
             && command_receipt
                 .is_some_and(|(id, _)| Some(id) == record.retire_command_id.as_deref())
         {
-            self.store.retire_session(&auth.account_id, session_id)?;
+            self.retire_row(&auth.account_id, session_id)?;
             return Ok((self.session(record), true));
         }
         if let Some(receipt) = &mut receipt {
@@ -686,6 +709,9 @@ impl Sessions {
         if !target.playback().is_idle() {
             return Err(SessionError::TargetBusy);
         }
+        // Under federation the move raises the source epoch first, so a peer's request
+        // fenced to the old epoch is refused as superseded (D62).
+        self.bump_epoch(&auth.account_id, session_id)?;
 
         let mut playback = source.playback();
         let carried = handoff::take(&mut playback);
@@ -839,6 +865,7 @@ impl Sessions {
             reachable,
             revision: record.revision,
             updated_at: record.updated_at,
+            peer: None,
         }
     }
 }

@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::db::store::{AccountId, Store};
 use crate::listen::ListenLog;
+use crate::sessions::{SessionEvents, Sessions};
 
 use super::config::FederationConfig;
 use super::domain::{alternative_id, Domain, Export, Head, Projection};
@@ -22,6 +23,7 @@ use super::library_domain::LibraryDomain;
 use super::listen_domain::ListenDomain;
 use super::membership::{self, DOMAIN as MEMBERSHIP};
 use super::records::{heads, AccountKey, Appended, Basis, NodeId, Record, Version};
+use super::session_domain::SessionDomain;
 use super::state::{Binding, State};
 use crate::library::Library;
 
@@ -50,21 +52,34 @@ impl Federation {
         store: Store,
         listen: ListenLog,
         library: Library,
+        sessions: Sessions,
+        events: Arc<dyn SessionEvents>,
     ) -> Federation {
         let stop = CancellationToken::new();
         let slot: Arc<OnceLock<Arc<Engine>>> = Arc::default();
         let (task_stop, task_slot) = (stop.clone(), slot.clone());
         tokio::spawn(async move {
-            // A domain that names this core (the library's own-ancestor fold) needs the
-            // node id, which exists once the key is loaded.
+            // A domain that names this core (the library's own-ancestor fold, the session
+            // host) needs the node id, which exists once the key is loaded.
+            let held = sessions.clone();
             let domains = move |me: NodeId| -> Vec<Arc<dyn Domain>> {
-                vec![
+                let mut domains: Vec<Arc<dyn Domain>> = vec![
                     Arc::new(ListenDomain::new(listen)),
                     Arc::new(LibraryDomain::new(library, me)),
-                ]
+                ];
+                match SessionDomain::new(sessions, me, events) {
+                    Ok(domain) => domains.push(Arc::new(domain)),
+                    // Sessions then stay local: no view, no handoff across cores.
+                    Err(error) => tracing::error!(%error, "sessions are not federated"),
+                }
+                domains
             };
-            let opened =
-                tokio::task::spawn_blocking(move || Engine::open(config, store, domains)).await;
+            let opened = tokio::task::spawn_blocking(move || {
+                let engine = Engine::open(config, store, domains)?;
+                let _ = engine.sessions.set(held);
+                Ok::<_, Fault>(engine)
+            })
+            .await;
             let engine = match opened {
                 Ok(Ok(engine)) => Arc::new(engine),
                 Ok(Err(error)) => return tracing::error!(%error, "federation did not start"),
@@ -108,6 +123,8 @@ pub struct Engine {
     /// One join attempt at a time, so an explicit `join` and the background poll never
     /// hold two pairing streams to one inviter.
     pub(crate) joining: tokio::sync::Mutex<()>,
+    /// The session service, for readiness. Set right after open.
+    pub(crate) sessions: OnceLock<Sessions>,
 }
 
 /// What an import did.
@@ -144,6 +161,7 @@ impl Engine {
             endpoint: OnceLock::new(),
             wake: tokio::sync::Notify::new(),
             joining: tokio::sync::Mutex::new(()),
+            sessions: OnceLock::new(),
         };
         // Projection after commit: a crash between an import and its projection leaves
         // durable records that this pass applies.

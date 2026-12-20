@@ -1206,6 +1206,13 @@ pub enum SessionHandoffOutcome {
     SameSession,
     /// Output sessions require speaker effects and are not moved by device handoff.
     OutputUnsupported,
+    /// Federation only: the source session is hosted by another core. This core recorded
+    /// the request durably and waits for that host's release; it never takes the queue
+    /// on a timeout. Ask again to read the result. Never sent without federation.
+    Pending,
+    /// Federation only: the source host refused this request because the playback moved
+    /// first (another handoff raised the session's epoch). Never sent without federation.
+    Superseded,
     Unavailable(RpcFailure),
 }
 
