@@ -13,7 +13,7 @@ import { Nav, Player } from "state.slint";
 export component AvailLabel inherits HorizontalLayout {
     in property <Avail> avail;
     in property <string> where;
-    spacing: 6px;
+    spacing: 8px;
     if root.avail == Avail.fetch: Icon { name: "fetch"; size: 14px; color: Theme.smoke; }
     if root.avail == Avail.device: Icon { name: "desktop"; size: 14px; color: Theme.smoke; }
     Text {
@@ -59,7 +59,7 @@ export component TrackRow inherits Rectangle {
     property <bool> off: root.track.avail == Avail.unavailable;
     height: root.wide ? 52px : 56px;
     border-radius: Theme.r-card;
-    background: ta.pressed && !root.off ? Theme.raised : transparent;
+    background: (ta.pressed || (Plan.pointer && ta.has-hover)) && !root.off ? Theme.raised : transparent;
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 4px;
@@ -67,8 +67,7 @@ export component TrackRow inherits Rectangle {
         Rectangle {
             width: 28px;
             if root.playing: Icon { name: "playing"; size: 18px; weight: 2.25px; color: root.tint; }
-            if !root.playing && ta.pressed && !root.off: Icon { name: "play"; size: 16px; color: Theme.bone; }
-            if !root.playing && !(ta.pressed && !root.off): Text {
+            if !root.playing: Text {
                 text: root.track.n;
                 font-size: Theme.t-md;
                 color: root.off ? Theme.smoke : Theme.ash;
@@ -79,7 +78,7 @@ export component TrackRow inherits Rectangle {
         }
         VerticalLayout {
             alignment: center;
-            spacing: 1px;
+            spacing: 2px;
             horizontal-stretch: 1;
             Text {
                 text: root.track.title;
@@ -99,7 +98,7 @@ export component TrackRow inherits Rectangle {
         if root.wide: AvailLabel { width: 170px; avail: root.track.avail; where: root.track.where; }
         Rectangle {
             width: 28px;
-            if root.track.bookmarked || ta.pressed: Icon {
+            if root.track.bookmarked: Icon {
                 name: "bookmark";
                 size: 18px;
                 color: root.track.bookmarked ? Theme.bone : Theme.smoke;
@@ -126,7 +125,7 @@ component Actions inherits HorizontalLayout {
     in property <Album> album;
     in property <[Track]> tracks;
     property <bool> current: Player.is-current(root.album);
-    spacing: 10px;
+    spacing: 12px;
     alignment: start;
     PillButton {
         text: root.current && Player.playing ? "Pause" : root.current ? "Resume" : "Play";
@@ -168,7 +167,7 @@ component Meta inherits VerticalLayout {
     // Known column width, so wrapped text measures its real height.
     in property <length> w;
     in property <int> lines: 3;
-    spacing: 6px;
+    spacing: 8px;
     Text {
         width: root.w;
         text: root.album.title;
@@ -185,14 +184,14 @@ component Meta inherits VerticalLayout {
         text: root.album.artist;
         font-size: Theme.t-lg;
         font-weight: 600;
-        color: artist-link.pressed ? #FFFFFF : Theme.bone;
+        color: (artist-link.pressed || (Plan.pointer && artist-link.has-hover)) ? #FFFFFF : Theme.bone;
         artist-link := TouchArea { clicked => { Nav.open-artist(root.album); } }
         wrap: root.lines > 1 ? word-wrap : no-wrap;
         overflow: elide;
         max-height: (root.lines > 1 ? 2 : 1) * 24px;
     }
     Text {
-        text: (root.album.year > 0 ? root.album.year + ", " : "") + root.album.track-count + " tracks, " + root.album.length;
+        text: (root.album.year > 0 ? root.album.year + ", " : "") + root.tracks.length + " tracks, " + root.album.length;
         font-size: Theme.t-sm;
         color: Theme.ash;
     }
@@ -246,7 +245,7 @@ export component AlbumScreen inherits Rectangle {
     // A short page keeps Play beside the cover so it never sits below the fold.
     property <bool> short: root.ch < 420px && root.cw >= 600px;
     property <bool> wide-rows: root.cw >= 640px;
-    property <length> cover: root.short ? clamp(root.ch - 56px, 96px, 200px) : root.side ? clamp(root.cw * 0.24, 180px, 260px) : min(root.cw - 2 * root.pad, 300px);
+    property <length> cover: root.short ? clamp(root.ch - 56px, 96px, 200px) : root.side ? clamp(root.cw * 0.24, 180px, 260px) : min(root.cw * 0.72, 360px);
     property <length> title-size: root.short ? Theme.t-2xl : root.cw >= 1000px ? Theme.t-4xl : root.cw >= 600px ? Theme.t-3xl : Theme.t-2xl;
     property <length> header-h: head.preferred-height;
 
@@ -263,14 +262,14 @@ export component AlbumScreen inherits Rectangle {
         col := VerticalLayout {
             padding-left: root.pad;
             padding-right: root.pad;
-            padding-top: root.short ? 12px : Plan.top-inset + Theme.s4;
+            padding-top: root.short ? 12px : Plan.top-inset + (root.cw < 600px ? Theme.s4 : Theme.s5);
             padding-bottom: 40px;
             spacing: 0;
             head := VerticalLayout {
-                spacing: 20px;
+                spacing: 24px;
                 padding-bottom: 24px;
                 if root.side: HorizontalLayout {
-                    spacing: 28px;
+                    spacing: 24px;
                     alignment: start;
                     Rectangle {
                         width: root.cover;
@@ -294,7 +293,7 @@ export component AlbumScreen inherits Rectangle {
                     }
                 }
                 if !root.side: VerticalLayout {
-                    spacing: 18px;
+                    spacing: 16px;
                     HorizontalLayout {
                         alignment: center;
                         Rectangle {
@@ -345,7 +344,7 @@ export component AlbumScreen inherits Rectangle {
             padding-top: Plan.top-inset;
             padding-left: root.pad;
             padding-right: root.pad;
-            spacing: 14px;
+            spacing: 12px;
             Rectangle {
                 width: 36px;
                 height: 36px;
@@ -396,7 +395,7 @@ export component AlbumMenu inherits Rectangle {
         ]: Rectangle {
             height: 44px;
             border-radius: 8px;
-            background: ta.pressed ? Theme.raised-hi : transparent;
+            background: (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.raised-hi : transparent;
             HorizontalLayout {
                 padding-left: 12px;
                 padding-right: 12px;

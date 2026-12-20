@@ -48,8 +48,8 @@ export component StationsScreen inherits Rectangle {
                 border-width: 1px;
                 border-color: Theme.line;
                 hint := HorizontalLayout {
-                    padding: 18px;
-                    spacing: 14px;
+                    padding: 16px;
+                    spacing: 12px;
                     Icon { name: "station"; size: 24px; color: Theme.ash; }
                     Text {
                         text: "Start a station from any album, artist, playlist or song. Open one and choose Start station.";
@@ -87,7 +87,7 @@ export component ArtistScreen inherits Rectangle {
             HorizontalLayout {
                 padding-left: root.pad;
                 padding-right: root.pad;
-                spacing: 28px;
+                spacing: 24px;
                 Rectangle {
                     width: root.portrait;
                     height: root.portrait;
@@ -114,7 +114,7 @@ export component ArtistScreen inherits Rectangle {
                     }
                     Text { text: root.count == 1 ? "1 album in your library" : root.count + " albums in your library"; font-size: Theme.t-sm; color: Theme.ash; }
                     HorizontalLayout {
-                        spacing: 10px;
+                        spacing: 12px;
                         alignment: start;
                         padding-top: 8px;
                         PillButton { text: "Play"; icon: "play"; primary: true; h: 44px; }
@@ -124,7 +124,7 @@ export component ArtistScreen inherits Rectangle {
                 }
             }
             VerticalLayout {
-                spacing: 14px;
+                spacing: 12px;
                 SectionHead { padding-left: root.pad; padding-right: root.pad; title: "In your library"; }
                 Flickable {
                     height: row.preferred-height;
@@ -146,7 +146,7 @@ export component ArtistScreen inherits Rectangle {
                 }
             }
             VerticalLayout {
-                spacing: 14px;
+                spacing: 12px;
                 SectionHead { padding-left: root.pad; padding-right: root.pad; title: "Stations"; detail: "Start radio from this artist"; }
                 HorizontalLayout {
                     padding-left: root.pad;
@@ -184,7 +184,7 @@ export component PlaylistScreen inherits Rectangle {
             padding-bottom: 32px;
             spacing: 24px;
             HorizontalLayout {
-                spacing: 28px;
+                spacing: 24px;
                 alignment: start;
                 Mosaic { p: PlaylistView.open; size: root.side ? 220px : 140px; }
                 VerticalLayout {
@@ -197,7 +197,7 @@ export component PlaylistScreen inherits Rectangle {
                 }
             }
             HorizontalLayout {
-                spacing: 10px;
+                spacing: 12px;
                 alignment: start;
                 PillButton { text: "Play"; icon: "play"; primary: true; h: 44px; }
                 PillButton { text: "Shuffle"; icon: "shuffle"; h: 44px; }
@@ -225,7 +225,7 @@ export component SettingsScreen inherits Rectangle {
             padding-top: Plan.vpad(root.cw, root.ch);
             padding-bottom: 32px;
             spacing: 4px;
-            PageTitle { title: "Settings"; padding-bottom: 20px; }
+            PageTitle { title: "Settings"; padding-bottom: 24px; }
             for s[i] in More.settings: VerticalLayout {
                 if i == 0 || More.settings[i - 1].group != s.group: Text {
                     text: s.group;
@@ -239,11 +239,11 @@ export component SettingsScreen inherits Rectangle {
                     height: 56px;
                     max-width: 720px;
                     border-radius: Theme.r-card;
-                    background: ta.pressed ? Theme.raised : transparent;
+                    background: (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.raised : transparent;
                     HorizontalLayout {
                         padding-left: 12px;
                         padding-right: 12px;
-                        spacing: 14px;
+                        spacing: 12px;
                         Icon { name: s.icon; size: 20px; color: Theme.ash; }
                         Text { text: s.label; font-size: Theme.t-md; color: Theme.bone; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                         Text { text: s.value; font-size: Theme.t-sm; color: Theme.ash; vertical-alignment: center; overflow: elide; }

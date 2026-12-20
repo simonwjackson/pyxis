@@ -95,17 +95,164 @@ export global Tracks {
         { n: 40, title: "Infinite Sadness", duration: "4:32", secs: 272, start: 9510, avail: Avail.fetch, where: "YouTube Music" },
     ];
 
-    // Albums without a fixture list get numbered tracks with no names: the shape a
-    // client sees when tags were never read.
-    out property <[Track]> unnamed: [
-        { n: 1, title: "Track 1", duration: "3:58", secs: 238, start: 0, avail: Avail.local, where: "FLAC 16/44.1" },
-        { n: 2, title: "Track 2", duration: "4:21", secs: 261, start: 238, avail: Avail.local, where: "FLAC 16/44.1" },
-        { n: 3, title: "Track 3", duration: "3:12", secs: 192, start: 499, avail: Avail.local, where: "FLAC 16/44.1" },
-        { n: 4, title: "Track 4", duration: "5:40", secs: 340, start: 691, avail: Avail.local, where: "FLAC 16/44.1" },
-        { n: 5, title: "Track 5", duration: "2:49", secs: 169, start: 1031, avail: Avail.fetch, where: "YouTube Music" },
-        { n: 6, title: "Track 6", duration: "4:05", secs: 245, start: 1200, avail: Avail.local, where: "FLAC 16/44.1" },
-        { n: 7, title: "Track 7", duration: "3:33", secs: 213, start: 1445, avail: Avail.local, where: "FLAC 16/44.1" },
-        { n: 8, title: "Track 8", duration: "6:02", secs: 362, start: 1658, avail: Avail.local, where: "FLAC 16/44.1" },
+    out property <[Track]> new-leaves: [
+        { n: 1, title: "Good Friends, Bad Habits", duration: "4:21", secs: 261, start: 0, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 2, title: "Never Meant to Dance", duration: "4:09", secs: 249, start: 261, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 3, title: "Amazing", duration: "3:37", secs: 217, start: 510, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 4, title: "Curtain Call", duration: "4:20", secs: 260, start: 727, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 5, title: "Brother & Sister", duration: "3:38", secs: 218, start: 987, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 6, title: "New Leaves", duration: "4:44", secs: 284, start: 1205, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 7, title: "Ghost Town", duration: "4:38", secs: 278, start: 1489, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 8, title: "Use Your Words", duration: "3:09", secs: 189, start: 1767, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 9, title: "If You Ever Want to Fall in Love", duration: "4:24", secs: 264, start: 1956, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 10, title: "O, Evelyn...", duration: "5:17", secs: 317, start: 2220, avail: Avail.local, where: "FLAC 16/44.1" },
+    ];
+    out property <[Track]> dive: [
+        { n: 1, title: "A Walk", duration: "5:15", secs: 315, start: 0, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 2, title: "Hours", duration: "5:52", secs: 352, start: 315, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 3, title: "Daydream", duration: "5:55", secs: 355, start: 667, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 4, title: "Dive", duration: "8:21", secs: 501, start: 1022, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 5, title: "Coastal Brake", duration: "5:54", secs: 354, start: 1523, avail: Avail.fetch, where: "YouTube Music" },
+        { n: 6, title: "Ascension", duration: "3:41", secs: 221, start: 1877, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 7, title: "Melanine", duration: "4:44", secs: 284, start: 2098, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 8, title: "Adrift", duration: "3:04", secs: 184, start: 2382, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 9, title: "Elegy", duration: "5:47", secs: 347, start: 2566, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 10, title: "Epigram", duration: "3:13", secs: 193, start: 2913, avail: Avail.local, where: "FLAC 24/48" },
+    ];
+    out property <[Track]> menos-el-oso: [
+        { n: 1, title: "Memphis & 53rd", duration: "3:51", secs: 231, start: 0, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 2, title: "Pachuca Sunrise", duration: "3:30", secs: 210, start: 231, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 3, title: "Throwin' Shapes", duration: "3:40", secs: 220, start: 441, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 4, title: "Drilling", duration: "4:13", secs: 253, start: 661, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 5, title: "The Fix", duration: "3:22", secs: 202, start: 914, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 6, title: "Hooray", duration: "2:53", secs: 173, start: 1116, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 7, title: "Fulfill the Dream", duration: "3:44", secs: 224, start: 1289, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 8, title: "This Ain't a Surfin' Movie", duration: "4:06", secs: 246, start: 1513, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 9, title: "Michio's Death Drive", duration: "3:25", secs: 205, start: 1759, avail: Avail.fetch, where: "YouTube Music" },
+        { n: 10, title: "Booley's Nom", duration: "3:59", secs: 239, start: 1964, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 11, title: "When We Escape", duration: "4:02", secs: 242, start: 2203, avail: Avail.local, where: "FLAC 16/44.1" },
+    ];
+    out property <[Track]> white-pony: [
+        { n: 1, title: "Feiticeira", duration: "3:09", secs: 189, start: 0, avail: Avail.local, where: "FLAC 24/96" },
+        { n: 2, title: "Digital Bath", duration: "4:15", secs: 255, start: 189, avail: Avail.local, where: "FLAC 24/96" },
+        { n: 3, title: "Elite", duration: "4:01", secs: 241, start: 444, avail: Avail.local, where: "FLAC 24/96" },
+        { n: 4, title: "Rx Queen", duration: "4:27", secs: 267, start: 685, avail: Avail.local, where: "FLAC 24/96" },
+        { n: 5, title: "Street Carp", duration: "2:41", secs: 161, start: 952, avail: Avail.local, where: "FLAC 24/96" },
+        { n: 6, title: "Teenager", duration: "3:20", secs: 200, start: 1113, avail: Avail.local, where: "FLAC 24/96" },
+        { n: 7, title: "Knife Prty", duration: "4:49", secs: 289, start: 1313, avail: Avail.local, where: "FLAC 24/96" },
+        { n: 8, title: "Korea", duration: "3:23", secs: 203, start: 1602, avail: Avail.local, where: "FLAC 24/96" },
+        { n: 9, title: "Passenger", duration: "6:07", secs: 367, start: 1805, avail: Avail.local, where: "FLAC 24/96" },
+        { n: 10, title: "Change (In the House of Flies)", duration: "4:59", secs: 299, start: 2172, avail: Avail.local, where: "FLAC 24/96" },
+        { n: 11, title: "Pink Maggit", duration: "7:32", secs: 452, start: 2471, avail: Avail.device, where: "unzen" },
+    ];
+    out property <[Track]> diamond-eyes: [
+        { n: 1, title: "Diamond Eyes", duration: "3:08", secs: 188, start: 0, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 2, title: "Royal", duration: "3:33", secs: 213, start: 188, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 3, title: "CMND/CTRL", duration: "2:25", secs: 145, start: 401, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 4, title: "You've Seen the Butcher", duration: "3:31", secs: 211, start: 546, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 5, title: "Beauty School", duration: "4:47", secs: 287, start: 757, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 6, title: "Prince", duration: "3:36", secs: 216, start: 1044, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 7, title: "Rocket Skates", duration: "4:17", secs: 257, start: 1260, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 8, title: "Sextape", duration: "4:01", secs: 241, start: 1517, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 9, title: "Risk", duration: "3:38", secs: 218, start: 1758, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 10, title: "976-EVIL", duration: "4:32", secs: 272, start: 1976, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 11, title: "This Place Is Death", duration: "4:14", secs: 254, start: 2248, avail: Avail.local, where: "FLAC 24/48" },
+    ];
+    out property <[Track]> planet-of-ice: [
+        { n: 1, title: "Burying Luck", duration: "4:56", secs: 296, start: 0, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 2, title: "Ice Monster", duration: "4:25", secs: 265, start: 296, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 3, title: "White Mystery", duration: "3:43", secs: 223, start: 561, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 4, title: "Knights", duration: "3:56", secs: 236, start: 784, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 5, title: "Part 2", duration: "3:38", secs: 218, start: 1020, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 6, title: "Throwing Shapes", duration: "5:52", secs: 352, start: 1238, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 7, title: "Dog Sled", duration: "6:26", secs: 386, start: 1590, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 8, title: "When We Escape", duration: "4:42", secs: 282, start: 1976, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 9, title: "Lotus", duration: "8:43", secs: 523, start: 2258, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 10, title: "Double Vision Quest", duration: "5:30", secs: 330, start: 2781, avail: Avail.local, where: "FLAC 16/44.1" },
+    ];
+    out property <[Track]> awake: [
+        { n: 1, title: "Awake", duration: "4:44", secs: 284, start: 0, avail: Avail.local, where: "FLAC 24/44.1" },
+        { n: 2, title: "Montana", duration: "4:16", secs: 256, start: 284, avail: Avail.local, where: "FLAC 24/44.1" },
+        { n: 3, title: "L", duration: "4:42", secs: 282, start: 540, avail: Avail.local, where: "FLAC 24/44.1" },
+        { n: 4, title: "Dye", duration: "4:49", secs: 289, start: 822, avail: Avail.local, where: "FLAC 24/44.1" },
+        { n: 5, title: "See", duration: "4:54", secs: 294, start: 1111, avail: Avail.local, where: "FLAC 24/44.1" },
+        { n: 6, title: "Apogee", duration: "4:34", secs: 274, start: 1405, avail: Avail.local, where: "FLAC 24/44.1" },
+        { n: 7, title: "Spectre", duration: "3:47", secs: 227, start: 1679, avail: Avail.local, where: "FLAC 24/44.1" },
+        { n: 8, title: "Plains", duration: "4:27", secs: 267, start: 1906, avail: Avail.local, where: "FLAC 24/44.1" },
+    ];
+    out property <[Track]> af-lp3: [
+        { n: 1, title: "Silhouettes", duration: "7:15", secs: 435, start: 0, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 2, title: "Every Wave to Ever Rise", duration: "4:37", secs: 277, start: 435, avail: Avail.fetch, where: "YouTube Music" },
+        { n: 3, title: "Uncomfortably Numb", duration: "4:39", secs: 279, start: 712, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 4, title: "Heir Apparent", duration: "4:16", secs: 256, start: 991, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 5, title: "Doom in Full Bloom", duration: "7:10", secs: 430, start: 1247, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 6, title: "I Can't Feel You", duration: "5:28", secs: 328, start: 1677, avail: Avail.fetch, where: "YouTube Music" },
+        { n: 7, title: "Life Support", duration: "6:01", secs: 361, start: 2005, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 8, title: "I Can See Now", duration: "5:47", secs: 347, start: 2366, avail: Avail.local, where: "FLAC 24/48" },
+    ];
+    out property <[Track]> speak-for-yourself: [
+        { n: 1, title: "Headlock", duration: "3:36", secs: 216, start: 0, avail: Avail.local, where: "MP3 320" },
+        { n: 2, title: "Goodnight and Go", duration: "3:51", secs: 231, start: 216, avail: Avail.local, where: "MP3 320" },
+        { n: 3, title: "Have You Got It in You?", duration: "3:46", secs: 226, start: 447, avail: Avail.local, where: "MP3 320" },
+        { n: 4, title: "Loose Ends", duration: "4:58", secs: 298, start: 673, avail: Avail.local, where: "MP3 320" },
+        { n: 5, title: "Hide and Seek", duration: "4:28", secs: 268, start: 971, avail: Avail.local, where: "MP3 320" },
+        { n: 6, title: "Daylight Robbery", duration: "5:04", secs: 304, start: 1239, avail: Avail.local, where: "MP3 320" },
+        { n: 7, title: "The Walk", duration: "4:42", secs: 282, start: 1543, avail: Avail.local, where: "MP3 320" },
+        { n: 8, title: "Just for Now", duration: "3:40", secs: 220, start: 1825, avail: Avail.local, where: "MP3 320" },
+        { n: 9, title: "I Am in Love with You", duration: "4:10", secs: 250, start: 2045, avail: Avail.local, where: "MP3 320" },
+        { n: 10, title: "Closing In", duration: "3:43", secs: 223, start: 2295, avail: Avail.local, where: "MP3 320" },
+        { n: 11, title: "The Moment I Said It", duration: "4:26", secs: 266, start: 2518, avail: Avail.local, where: "MP3 320" },
+    ];
+    out property <[Track]> parrot-flies: [
+        { n: 1, title: "Spill My Guts", duration: "2:41", secs: 161, start: 0, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 2, title: "Parrot Flies", duration: "2:58", secs: 178, start: 161, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 3, title: "Springs", duration: "2:51", secs: 171, start: 339, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 4, title: "Cassette Tape", duration: "2:23", secs: 143, start: 510, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 5, title: "Some Kind of Cadwallader", duration: "3:12", secs: 192, start: 653, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 6, title: "Pretty Old", duration: "2:47", secs: 167, start: 845, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 7, title: "Glory Hole", duration: "3:05", secs: 185, start: 1012, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 8, title: "Motorcycle Funeral", duration: "2:39", secs: 159, start: 1197, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 9, title: "Fun", duration: "2:49", secs: 169, start: 1356, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 10, title: "Serf's Up", duration: "3:30", secs: 210, start: 1525, avail: Avail.local, where: "FLAC 16/44.1" },
+    ];
+    out property <[Track]> gore: [
+        { n: 1, title: "Prayers/Triangles", duration: "4:30", secs: 270, start: 0, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 2, title: "Acid Hologram", duration: "3:37", secs: 217, start: 270, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 3, title: "Doomed User", duration: "3:56", secs: 236, start: 487, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 4, title: "Geometric Headdress", duration: "4:20", secs: 260, start: 723, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 5, title: "Hearts/Wires", duration: "5:21", secs: 321, start: 983, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 6, title: "Pittura Infamante", duration: "3:58", secs: 238, start: 1304, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 7, title: "Xenon", duration: "4:20", secs: 260, start: 1542, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 8, title: "(L)MIRL", duration: "5:06", secs: 306, start: 1802, avail: Avail.unavailable, where: "Unavailable" },
+        { n: 9, title: "Gore", duration: "4:58", secs: 298, start: 2108, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 10, title: "Phantom Bride", duration: "4:57", secs: 297, start: 2406, avail: Avail.local, where: "FLAC 24/48" },
+        { n: 11, title: "Rubicon", duration: "4:49", secs: 289, start: 2703, avail: Avail.local, where: "FLAC 24/48" },
+    ];
+    out property <[Track]> siamese-dream: [
+        { n: 1, title: "Cherub Rock", duration: "4:58", secs: 298, start: 0, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 2, title: "Quiet", duration: "3:41", secs: 221, start: 298, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 3, title: "Today", duration: "3:19", secs: 199, start: 519, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 4, title: "Hummer", duration: "6:57", secs: 417, start: 718, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 5, title: "Rocket", duration: "4:06", secs: 246, start: 1135, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 6, title: "Disarm", duration: "3:17", secs: 197, start: 1381, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 7, title: "Soma", duration: "6:39", secs: 399, start: 1578, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 8, title: "Geek U.S.A.", duration: "5:13", secs: 313, start: 1977, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 9, title: "Mayonaise", duration: "5:49", secs: 349, start: 2290, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 10, title: "Spaceboy", duration: "4:28", secs: 268, start: 2639, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 11, title: "Silverfuck", duration: "8:43", secs: 523, start: 2907, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 12, title: "Sweet Sweet", duration: "1:38", secs: 98, start: 3430, avail: Avail.fetch, where: "YouTube Music" },
+        { n: 13, title: "Luna", duration: "3:20", secs: 200, start: 3528, avail: Avail.local, where: "FLAC 16/44.1" },
+    ];
+    // Albums without a fixture list get a stand-in list with plausible titles.
+    out property <[Track]> fallback: [
+        { n: 1, title: "Porchlight", duration: "3:58", secs: 238, start: 0, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 2, title: "Northbound", duration: "4:21", secs: 261, start: 238, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 3, title: "A Room with the Lamps On", duration: "3:12", secs: 192, start: 499, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 4, title: "Slow Year", duration: "5:40", secs: 340, start: 691, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 5, title: "Weatherman", duration: "2:49", secs: 169, start: 1031, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 6, title: "Paper Boats", duration: "4:05", secs: 245, start: 1200, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 7, title: "Long Way Round", duration: "3:33", secs: 213, start: 1445, avail: Avail.local, where: "FLAC 16/44.1" },
+        { n: 8, title: "Closing Time Again", duration: "6:02", secs: 362, start: 1658, avail: Avail.local, where: "FLAC 16/44.1" },
     ];
 
     public pure function for-album(id: string) -> [Track] {
@@ -114,7 +261,19 @@ export global Tracks {
         if (id == "give-up") { return self.give-up; }
         if (id == "american-football") { return self.american-football; }
         if (id == "mellon-collie") { return self.mellon-collie; }
-        return self.unnamed;
+        if (id == "new-leaves") { return self.new-leaves; }
+        if (id == "dive") { return self.dive; }
+        if (id == "menos-el-oso") { return self.menos-el-oso; }
+        if (id == "white-pony") { return self.white-pony; }
+        if (id == "diamond-eyes") { return self.diamond-eyes; }
+        if (id == "planet-of-ice") { return self.planet-of-ice; }
+        if (id == "awake") { return self.awake; }
+        if (id == "af-lp3") { return self.af-lp3; }
+        if (id == "speak-for-yourself") { return self.speak-for-yourself; }
+        if (id == "parrot-flies") { return self.parrot-flies; }
+        if (id == "gore") { return self.gore; }
+        if (id == "siamese-dream") { return self.siamese-dream; }
+        return self.fallback;
     }
 
     // Total seconds per list, for the availability strip's proportions.
@@ -124,12 +283,25 @@ export global Tracks {
         if (id == "give-up") { return 2693; }
         if (id == "american-football") { return 2551; }
         if (id == "mellon-collie") { return 9782; }
+        if (id == "new-leaves") { return 2537; }
+        if (id == "dive") { return 3106; }
+        if (id == "menos-el-oso") { return 2445; }
+        if (id == "white-pony") { return 2923; }
+        if (id == "diamond-eyes") { return 2502; }
+        if (id == "planet-of-ice") { return 3111; }
+        if (id == "awake") { return 2173; }
+        if (id == "af-lp3") { return 2713; }
+        if (id == "speak-for-yourself") { return 2784; }
+        if (id == "parrot-flies") { return 1735; }
+        if (id == "gore") { return 2992; }
+        if (id == "siamese-dream") { return 3728; }
         return 2020;
     }
 
     public pure function unavailable(id: string) -> int {
         if (id == "sunbather") { return 1; }
         if (id == "mellon-collie") { return 2; }
+        if (id == "gore") { return 1; }
         return 0;
     }
 }

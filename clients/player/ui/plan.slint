@@ -22,6 +22,9 @@ export global Plan {
     out property <length> gesture-h: 24px;
     // Set by the window from `inset-top`, so pages can pad below the status bar.
     in-out property <length> top-inset: 0;
+    // Hover feedback only where a pointer is likely; a phone-shaped window is touch.
+    // Slint cannot tell touch from mouse here, so this follows the window shape.
+    in-out property <bool> pointer: true;
 
     public pure function phone(w: length, h: length) -> bool {
         return self.nav(w, h) == NavMode.bottom && h >= 1.5 * w;

@@ -4,7 +4,7 @@
 import { Theme } from "tokens.slint";
 import { Icon } from "icons.slint";
 import { Cover, IconButton } from "components.slint";
-import { BarMode } from "plan.slint";
+import { BarMode, Plan } from "plan.slint";
 import { Nav, Player } from "state.slint";
 import { SeekBar } from "nowplaying.slint";
 
@@ -26,7 +26,7 @@ export component Progress inherits Rectangle {
 export component VolumeSlider inherits Rectangle {
     in property <float> value;
     height: 20px;
-    property <bool> hot: ta.pressed;
+    property <bool> hot: ta.pressed || (Plan.pointer && ta.has-hover);
     Rectangle {
         y: (parent.height - self.height) / 2;
         height: 4px;
@@ -68,7 +68,7 @@ component PlayButton inherits Rectangle {
         width: root.d;
         height: root.d;
         border-radius: root.d / 2;
-        background: !root.enabled ? Theme.raised : ta.pressed ? #FFFFFF : Theme.bone;
+        background: !root.enabled ? Theme.raised : (ta.pressed || (Plan.pointer && ta.has-hover)) ? #FFFFFF : Theme.bone;
         Icon {
             name: Player.active && Player.playing ? "pause" : "play";
             size: root.d * 0.5;
@@ -87,7 +87,7 @@ component DeviceButton inherits Rectangle {
     height: Theme.hit;
     width: self.show-label ? lay.preferred-width : Theme.hit;
     border-radius: self.height / 2;
-    background: ta.pressed ? Theme.raised : transparent;
+    background: (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.raised : transparent;
     lay := HorizontalLayout {
         padding-left: root.show-label ? 10px : 0;
         padding-right: root.show-label ? 14px : 0;
@@ -115,7 +115,7 @@ component TrackGroup inherits Rectangle {
     in property <length> cover: 56px;
     in property <bool> show-format: true;
     HorizontalLayout {
-        spacing: 14px;
+        spacing: 12px;
         Rectangle {
             width: root.cover;
             height: root.cover;
@@ -133,7 +133,7 @@ component TrackGroup inherits Rectangle {
         }
         VerticalLayout {
             alignment: center;
-            spacing: 1px;
+            spacing: 2px;
             Text {
                 text: Player.active ? Player.title : "Nothing playing";
                 font-size: Theme.t-md;
@@ -159,7 +159,7 @@ component TrackGroup inherits Rectangle {
 }
 
 component Times inherits HorizontalLayout {
-    spacing: 10px;
+    spacing: 12px;
     Text {
         text: Player.active ? Player.elapsed : "–:––";
         font-size: Theme.t-xs;
@@ -187,11 +187,8 @@ component Times inherits HorizontalLayout {
 export component NowPlayingBar inherits Rectangle {
     in property <BarMode> mode;
     in property <bool> short: false;
-    background: Theme.panel;
-    // The sounding album's light, from the cover side.
-    Rectangle {
-        background: @linear-gradient(90deg, Player.album.tint.with-alpha(Player.active ? 0.16 : 0) 0%, Player.album.tint.with-alpha(0) 45%);
-    }
+    // One surface, the same as the phone dock: the panel with the album's tint mixed in.
+    background: Player.active ? Theme.panel.mix(Player.album.tint, 0.88) : Theme.panel;
     Rectangle { y: 0; height: 1px; background: Theme.line; }
 
     // Full: every group inline.
@@ -283,7 +280,7 @@ export component NowPlayingBar inherits Rectangle {
             fill: Player.album.tint;
         }
         HorizontalLayout {
-            padding-left: 10px;
+            padding-left: 12px;
             padding-right: 4px;
             spacing: 2px;
             TrackGroup {
@@ -339,7 +336,7 @@ export component BarMenu inherits Rectangle {
         ]: Rectangle {
             height: 44px;
             border-radius: 8px;
-            background: ta.pressed ? Theme.raised-hi : transparent;
+            background: (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.raised-hi : transparent;
             HorizontalLayout {
                 padding-left: 12px;
                 padding-right: 12px;

@@ -18,7 +18,7 @@ component AlbumRow inherits Flickable {
     row := HorizontalLayout {
         padding-left: root.pad;
         padding-right: root.pad;
-        spacing: 20px;
+        spacing: 24px;
         alignment: start;
         for a in root.albums: AlbumCard {
             album: a;
@@ -44,7 +44,7 @@ component RecentStrip inherits Flickable {
         for l[i] in Library.recent: VerticalLayout {
             property <bool> starts-day: i == 0 || Library.recent[i - 1].day != l.day;
             property <bool> ends-day: i == Library.recent.length - 1 || Library.recent[i + 1].day != l.day;
-            spacing: 10px;
+            spacing: 12px;
             Rectangle {
                 height: 22px;
                 width: root.size + (ends-day ? 36px : 20px);
@@ -90,10 +90,10 @@ export component StationCard inherits Rectangle {
     width: self.w;
     height: 88px;
     border-radius: 12px;
-    background: ta.pressed ? Theme.raised-hi : Theme.raised;
+    background: (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.raised-hi : Theme.raised;
     HorizontalLayout {
         padding: 12px;
-        spacing: 14px;
+        spacing: 12px;
         Rectangle {
             width: 64px;
             height: 64px;
@@ -122,17 +122,6 @@ export component StationCard inherits Rectangle {
             Player.play-album-id(root.station.album-id);
         }
     }
-    if ta.pressed: Rectangle {
-        x: parent.width - self.width - 14px;
-        y: (parent.height - self.height) / 2;
-        width: 40px;
-        height: 40px;
-        border-radius: 20px;
-        background: Theme.bone;
-        drop-shadow-blur: 10px;
-        drop-shadow-color: #00000080;
-        Icon { name: "play"; size: 18px; color: Theme.on-bone; }
-    }
 }
 
 component StationRow inherits Flickable {
@@ -154,7 +143,7 @@ component EmptyLibrary inherits Rectangle {
     height: 300px;
     VerticalLayout {
         alignment: center;
-        spacing: 10px;
+        spacing: 12px;
         padding-left: root.pad;
         padding-right: root.pad;
         HorizontalLayout {
@@ -177,7 +166,7 @@ component EmptyLibrary inherits Rectangle {
         }
         HorizontalLayout {
             alignment: center;
-            padding-top: 10px;
+            padding-top: 12px;
             PillButton { text: "Search"; icon: "search"; primary: true; clicked => { Nav.go("search"); } }
         }
     }
@@ -197,7 +186,7 @@ component Section inherits VerticalLayout {
     in property <length> station-w;
     callback open;
     if !root.inline: VerticalLayout {
-        spacing: 14px;
+        spacing: 12px;
         SectionHead {
             padding-left: root.pad;
             padding-right: root.pad;

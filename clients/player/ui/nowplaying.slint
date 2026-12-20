@@ -16,7 +16,7 @@ export component SeekBar inherits Rectangle {
     in property <length> thickness: 4px;
     callback seek(float);
     height: 16px;
-    property <bool> hot: ta.pressed;
+    property <bool> hot: ta.pressed || (Plan.pointer && ta.has-hover);
     Rectangle {
         y: (parent.height - self.height) / 2;
         height: root.hot ? root.thickness + 2px : root.thickness;
@@ -54,7 +54,7 @@ component BigPlay inherits Rectangle {
     width: self.d;
     height: self.d;
     border-radius: self.d / 2;
-    background: ta.pressed ? Theme.ash : ta.pressed ? #FFFFFF : Theme.bone;
+    background: (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.ash : (ta.pressed || (Plan.pointer && ta.has-hover)) ? #FFFFFF : Theme.bone;
     drop-shadow-blur: 20px;
     drop-shadow-color: Player.album.tint.with-alpha(0.45);
     Icon { name: Player.playing ? "pause" : "play"; size: root.d * 0.44; color: Theme.on-bone; }
@@ -64,7 +64,7 @@ component BigPlay inherits Rectangle {
 component Controls inherits VerticalLayout {
     in property <length> w;
     in property <bool> roomy: true;
-    spacing: 14px;
+    spacing: 12px;
     HorizontalLayout {
         spacing: 12px;
         VerticalLayout {
@@ -86,7 +86,7 @@ component Controls inherits VerticalLayout {
                     text: Player.album.artist;
                     font-size: Theme.t-lg;
                     font-weight: 500;
-                    color: ar.pressed ? Theme.bone : Theme.ash;
+                    color: (ar.pressed || (Plan.pointer && ar.has-hover)) ? Theme.bone : Theme.ash;
                     overflow: elide;
                     ar := TouchArea { clicked => { Nav.open-artist(Player.album); } }
                 }
@@ -95,7 +95,7 @@ component Controls inherits VerticalLayout {
                     text: Player.album.title;
                     font-size: Theme.t-lg;
                     font-weight: 500;
-                    color: al.pressed ? Theme.bone : Theme.ash;
+                    color: (al.pressed || (Plan.pointer && al.has-hover)) ? Theme.bone : Theme.ash;
                     overflow: elide;
                     al := TouchArea { clicked => { Nav.open-album(Player.album); } }
                 }
@@ -140,7 +140,7 @@ component PanelTab inherits Rectangle {
     width: t.preferred-width + 28px;
     height: 36px;
     border-radius: 18px;
-    background: root.selected ? Theme.bone : ta.pressed ? Theme.raised-hi : Theme.raised.with-alpha(0.7);
+    background: root.selected ? Theme.bone : (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.raised-hi : Theme.raised.with-alpha(0.7);
     t := Text {
         text: root.text;
         font-size: Theme.t-sm;
@@ -157,9 +157,9 @@ component QueueRow inherits Rectangle {
     property <bool> off: root.item.avail == Avail.unavailable;
     height: 60px;
     border-radius: Theme.r-card;
-    background: ta.pressed ? Theme.raised.with-alpha(0.8) : transparent;
+    background: (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.raised.with-alpha(0.8) : transparent;
     ta := TouchArea {
-        clicked => { if (!root.off) { Player.play-queue-item(root.index); } }
+        clicked => { if (!root.off && !Player.reordering) { Player.play-queue-item(root.index); } }
     }
     HorizontalLayout {
         padding-left: 8px;
@@ -171,15 +171,10 @@ component QueueRow inherits Rectangle {
             y: (parent.height - self.height) / 2;
             opacity: root.off ? 0.45 : 1;
             Cover { art: root.item.art; tint: root.item.tint; radius: 4px; }
-            if ta.pressed && !root.off: Rectangle {
-                border-radius: 4px;
-                background: #00000088;
-                Icon { name: "play"; size: 18px; color: Theme.bone; }
-            }
         }
         VerticalLayout {
             alignment: center;
-            spacing: 1px;
+            spacing: 2px;
             horizontal-stretch: 1;
             Text { text: root.item.title; font-size: Theme.t-md; font-weight: 500; color: root.off ? Theme.smoke : Theme.bone; overflow: elide; }
             HorizontalLayout {
@@ -189,16 +184,16 @@ component QueueRow inherits Rectangle {
                 AvailLabel { avail: root.item.avail; where: root.item.where; }
             }
         }
-        if !ta.pressed: Text { text: root.item.duration; font-size: Theme.t-sm; color: Theme.ash; vertical-alignment: center; }
-        // Reorder: move a track up or down one place.
-        if ta.pressed: IconButton {
+        if !Player.reordering: Text { text: root.item.duration; font-size: Theme.t-sm; color: Theme.ash; vertical-alignment: center; }
+        // Reorder mode: move a track up or down one place.
+        if Player.reordering: IconButton {
             y: (parent.height - self.height) / 2;
             icon: "up";
             size: 18px;
             enabled: root.index > 0;
             clicked => { Player.queue-move(root.index, root.index - 1); }
         }
-        if ta.pressed: IconButton {
+        if Player.reordering: IconButton {
             y: (parent.height - self.height) / 2;
             icon: "down";
             size: 18px;
@@ -234,11 +229,32 @@ component QueuePanel inherits VerticalLayout {
             Icon { name: "playing"; size: 18px; weight: 2.25px; color: Player.album.tint; }
         }
     }
-    Rectangle { height: 10px; }
+    Rectangle { height: 12px; }
     HorizontalLayout {
-        height: 28px;
-        Text { text: "Up next"; font-size: Theme.t-sm; font-weight: 600; color: Theme.ash; vertical-alignment: center; horizontal-stretch: 1; }
-        Text { text: Player.up-next.length + " tracks"; font-size: Theme.t-xs; color: Theme.smoke; vertical-alignment: center; }
+        height: 40px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text { text: "Up next"; font-size: Theme.t-sm; font-weight: 600; color: Theme.ash; }
+            Text { text: Player.up-next.length + " tracks"; font-size: Theme.t-xs; color: Theme.smoke; }
+        }
+        // Reorder without hover: a mode that puts move buttons on every row.
+        Rectangle {
+            width: rl.preferred-width;
+            height: 36px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 18px;
+            background: Player.reordering ? Theme.bone : (ro.pressed || (Plan.pointer && ro.has-hover)) ? Theme.raised-hi : Theme.raised;
+            rl := HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 16px;
+                spacing: 8px;
+                Icon { name: Player.reordering ? "check" : "sort"; size: 18px; color: Player.reordering ? Theme.on-bone : Theme.bone; }
+                Text { text: Player.reordering ? "Done" : "Reorder"; font-size: Theme.t-sm; font-weight: 600; color: Player.reordering ? Theme.on-bone : Theme.bone; vertical-alignment: center; }
+            }
+            ro := TouchArea { clicked => { Player.reordering = !Player.reordering; } }
+        }
     }
     for item[i] in Player.up-next: QueueRow { item: item; index: i; count: Player.up-next.length; }
 }
@@ -257,7 +273,7 @@ component LyricsPanel inherits VerticalLayout {
         font-size: root.roomy ? Theme.t-2xl : Theme.t-xl;
         font-weight: 700;
         wrap: word-wrap;
-        color: lt.pressed ? Theme.bone : self.state == 0 ? Theme.bone : self.state < 0 ? Theme.ash.with-alpha(0.4) : Theme.ash.with-alpha(0.75);
+        color: (lt.pressed || (Plan.pointer && lt.has-hover)) ? Theme.bone : self.state == 0 ? Theme.bone : self.state < 0 ? Theme.ash.with-alpha(0.4) : Theme.ash.with-alpha(0.75);
         animate color { duration: 220ms; }
         letter-spacing: -0.3px;
         lt := TouchArea { clicked => { Player.seek(parent.start / Player.duration-ms); } }
@@ -301,10 +317,10 @@ component TopRow inherits HorizontalLayout {
         height: 40px;
         y: (parent.height - self.height) / 2;
         border-radius: 20px;
-        background: da.pressed ? Theme.raised : Theme.raised.with-alpha(0.5);
+        background: (da.pressed || (Plan.pointer && da.has-hover)) ? Theme.raised : Theme.raised.with-alpha(0.5);
         dl := HorizontalLayout {
             padding-left: 12px;
-            padding-right: 14px;
+            padding-right: 16px;
             spacing: 8px;
             Icon { name: Player.host-icon; size: 18px; color: Player.host-is-this ? Theme.bone : Player.album.tint; }
             Text { text: Player.host; font-size: Theme.t-sm; font-weight: 600; color: Player.host-is-this ? Theme.bone : Player.album.tint; vertical-alignment: center; }
@@ -344,7 +360,7 @@ export component NowPlayingScreen inherits Rectangle {
             spacing: max(32px, root.cw * 0.05);
             VerticalLayout {
                 alignment: center;
-                spacing: 28px;
+                spacing: 24px;
                 width: max(root.cover, 360px);
                 HorizontalLayout {
                     alignment: center;

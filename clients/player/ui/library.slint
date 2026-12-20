@@ -35,7 +35,7 @@ component Tab inherits Rectangle {
         text: root.text;
         font-size: Theme.t-md;
         font-weight: root.selected ? 700 : 500;
-        color: root.selected ? Theme.bone : ta.pressed ? Theme.bone : Theme.ash;
+        color: root.selected ? Theme.bone : (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.bone : Theme.ash;
         vertical-alignment: center;
     }
     if root.selected: Rectangle { y: parent.height - 2px; height: 2px; border-radius: 1px; background: Theme.bone; }
@@ -103,11 +103,11 @@ export component LibraryScreen inherits Rectangle {
                     width: sl.preferred-width;
                     height: 36px;
                     border-radius: 18px;
-                    background: sa.pressed ? Theme.raised : transparent;
+                    background: (sa.pressed || (Plan.pointer && sa.has-hover)) ? Theme.raised : transparent;
                     sl := HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        spacing: 6px;
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 8px;
                         Icon { name: "sort"; size: 18px; color: Theme.ash; }
                         Text { text: "Recently added"; font-size: Theme.t-sm; font-weight: 600; color: Theme.bone; vertical-alignment: center; }
                     }
@@ -148,7 +148,7 @@ export component LibraryScreen inherits Rectangle {
                     height: root.cell;
                     border-radius: Theme.r-cover;
                     border-width: 1px;
-                    border-color: na.pressed ? Theme.ash : Theme.line;
+                    border-color: (na.pressed || (Plan.pointer && na.has-hover)) ? Theme.ash : Theme.line;
                     VerticalLayout {
                         alignment: center;
                         spacing: 8px;
@@ -169,7 +169,7 @@ export component LibraryScreen inherits Rectangle {
                 height: max(320px, root.ch - 120px);
                 VerticalLayout {
                     alignment: center;
-                    spacing: 10px;
+                    spacing: 12px;
                     padding-left: root.pad;
                     padding-right: root.pad;
                     HorizontalLayout { alignment: center; Icon { name: "library"; size: 40px; color: Theme.smoke; } }
@@ -183,7 +183,7 @@ export component LibraryScreen inherits Rectangle {
                     }
                     HorizontalLayout {
                         alignment: center;
-                        padding-top: 10px;
+                        padding-top: 12px;
                         PillButton { text: "Search"; icon: "search"; primary: true; clicked => { Nav.go("search"); } }
                     }
                 }

@@ -1,5 +1,6 @@
 // Navigation in four shapes. plan(width, height) picks one; each reaches every destination.
 import { Theme } from "tokens.slint";
+import { Plan } from "plan.slint";
 import { Icon } from "icons.slint";
 import { Nav } from "state.slint";
 import { Library } from "fixtures.slint";
@@ -43,11 +44,11 @@ component SideItem inherits Rectangle {
     callback clicked;
     height: 40px;
     border-radius: Theme.r-card;
-    background: root.selected ? Theme.raised : touch.pressed ? Theme.panel.brighter(0.15) : transparent;
+    background: root.selected ? Theme.raised : (touch.pressed || (Plan.pointer && touch.has-hover)) ? Theme.panel.brighter(0.15) : transparent;
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
-        spacing: 14px;
+        spacing: 12px;
         if root.icon != "": Icon {
             name: root.icon;
             size: root.icon-size;
@@ -78,10 +79,10 @@ export component Sidebar inherits Rectangle {
         content-height: col.preferred-height;
         col := VerticalLayout {
             padding: 16px;
-            padding-top: 20px;
+            padding-top: 24px;
             spacing: 2px;
             alignment: start;
-            Wordmark { padding-left: 10px; padding-bottom: 18px; }
+            Wordmark { padding-left: 12px; padding-bottom: 16px; }
             for d in Dests.all: SideItem {
                 icon: d.icon;
                 label: d.label;
@@ -137,7 +138,7 @@ export component Rail inherits Rectangle {
     background: Theme.panel;
     VerticalLayout {
         padding-top: 16px;
-        spacing: 6px;
+        spacing: 8px;
         alignment: start;
         Rectangle { height: 8px; }
         for d in Dests.all: Rectangle {
@@ -151,7 +152,7 @@ export component Rail inherits Rectangle {
                     height: 30px;
                     x: (parent.width - self.width) / 2;
                     border-radius: 15px;
-                    background: sel ? Theme.raised : ta.pressed ? Theme.panel.brighter(0.15) : transparent;
+                    background: sel ? Theme.raised : (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.panel.brighter(0.15) : transparent;
                     Icon { name: d.icon; size: 22px; color: sel ? Theme.bone : Theme.ash; }
                 }
                 Text {
@@ -171,9 +172,9 @@ export component Rail inherits Rectangle {
 export component TopTabs inherits Rectangle {
     background: Theme.panel;
     HorizontalLayout {
-        padding-left: 20px;
-        padding-right: 20px;
-        spacing: 6px;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 8px;
         alignment: start;
         Wordmark { padding-right: 24px; }
         for d in Dests.all: Rectangle {
@@ -181,9 +182,9 @@ export component TopTabs inherits Rectangle {
             width: tl.preferred-width;
             tl := HorizontalLayout {
                 padding-left: 12px;
-                padding-right: 14px;
-                padding-top: 9px;
-                padding-bottom: 9px;
+                padding-right: 16px;
+                padding-top: 8px;
+                padding-bottom: 8px;
                 spacing: 8px;
                 Rectangle {
                     width: 20px;
@@ -202,7 +203,7 @@ export component TopTabs inherits Rectangle {
                 height: parent.height - 18px;
                 z: -1;
                 border-radius: self.height / 2;
-                background: sel ? Theme.raised : ta.pressed ? Theme.panel.brighter(0.15) : transparent;
+                background: sel ? Theme.raised : (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.panel.brighter(0.15) : transparent;
             }
             ta := TouchArea { clicked => { Nav.go(d.id); } }
         }

@@ -13,16 +13,16 @@ component SessionCard inherits Rectangle {
     property <bool> current: Player.active && !Player.host-is-this && Player.host == root.s.name;
     border-radius: 14px;
     property <color> tint: root.current ? Player.album.tint : root.s.tint;
-    background: root.current ? root.tint.with-alpha(0.14) : ta.pressed && root.s.reachable ? Theme.raised : Theme.panel;
+    background: root.current ? root.tint.with-alpha(0.14) : (ta.pressed || (Plan.pointer && ta.has-hover)) && root.s.reachable ? Theme.raised : Theme.panel;
     border-width: root.current ? 1px : 0;
     border-color: root.tint.with-alpha(0.5);
     height: lay.preferred-height;
     ta := TouchArea { }
     lay := VerticalLayout {
-        padding: 18px;
-        spacing: 14px;
+        padding: 16px;
+        spacing: 12px;
         HorizontalLayout {
-            spacing: 14px;
+            spacing: 12px;
             Rectangle {
                 width: 44px;
                 height: 44px;
@@ -45,7 +45,7 @@ component SessionCard inherits Rectangle {
                 }
             }
             if root.current: HorizontalLayout {
-                spacing: 6px;
+                spacing: 8px;
                 horizontal-stretch: 0;
                 Icon { name: "console"; size: 18px; color: root.tint; }
                 Text { text: "Controlling"; font-size: Theme.t-sm; font-weight: 600; color: root.tint; vertical-alignment: center; }
@@ -66,7 +66,7 @@ component SessionCard inherits Rectangle {
             }
             VerticalLayout {
                 alignment: center;
-                spacing: 1px;
+                spacing: 2px;
                 horizontal-stretch: 1;
                 Text { text: root.current ? Player.title : root.s.title; font-size: Theme.t-md; font-weight: 600; color: Theme.bone; overflow: elide; }
                 Text { text: root.current ? Player.album.artist : root.s.artist; font-size: Theme.t-sm; color: Theme.ash; overflow: elide; }
@@ -140,7 +140,7 @@ export component DevicesScreen inherits Rectangle {
             padding-right: root.pad;
             padding-top: Plan.vpad(root.cw, root.ch);
             padding-bottom: 32px;
-            spacing: 20px;
+            spacing: 24px;
             VerticalLayout {
                 spacing: 4px;
                 Text { text: "Devices"; font-size: Theme.t-3xl; font-weight: 700; color: Theme.bone; letter-spacing: -0.5px; }
@@ -154,8 +154,8 @@ export component DevicesScreen inherits Rectangle {
                 border-width: Player.host-is-this ? 1px : 0;
                 border-color: Player.album.tint.with-alpha(0.5);
                 tl := HorizontalLayout {
-                    padding: 18px;
-                    spacing: 14px;
+                    padding: 16px;
+                    spacing: 12px;
                     Rectangle {
                         width: 44px;
                         height: 44px;

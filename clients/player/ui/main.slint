@@ -58,8 +58,10 @@ export component AppWindow inherits Window {
     property <length> inset-top: Plan.inset-top(self.width, self.height);
     property <length> inset-bottom: Plan.inset-bottom(self.width, self.height);
     property <bool> bottom: root.nav == NavMode.bottom;
-    init => { Plan.top-inset = root.inset-top; }
+    property <bool> pointer: !Plan.phone(self.width, self.height);
+    init => { Plan.top-inset = root.inset-top; Plan.pointer = root.pointer; }
     changed inset-top => { Plan.top-inset = root.inset-top; }
+    changed pointer => { Plan.pointer = root.pointer; }
 
     // Space plays and pauses; arrows step through the queue; Escape closes what is open.
     forward-focus: keys;
