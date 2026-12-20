@@ -391,7 +391,7 @@ Settled. Do not re-open without the user asking.
 | D32 | VISION parity, 2026-11-24 grilling: VISION names shelves as the one stored view (D28). The journal gains date-range paged reads, station-session events and capture events (no location). Accounts gain a settings RPC whose first setting is a source priority order that breaks quality ties. Lean-back mode is verified and built if missing. The browse space is marked "not in the first release" in VISION | User decisions. Today `listen.history.list` takes only `limit`, only `trackPlayed` exists, and every candidate has `source_priority` 0, so VISION's tie-break rule had no effect. Cost: new listen event kinds and an account settings surface in the contract. |
 | D33 | Drop all first-party UI for now: delete the player client, the reference client and the prototypes, keep the worker data plane. VISION configuration is env and flags plus account settings; the fidelity target and runtime log level are removed from VISION | User decisions, 2026-11-24 grilling. Supersedes the reference-client part of R13 and every UI unit's client surface. Cost: the phone loses its installed player, and renderer-side correctness work (confirmed playback, media session) leaves with the clients unless kept separately. |
 | D34 | After the UI deletion, `clients/app` keeps `worker/`, `rpc/`, `pwa/` and `playback/confirmed-host.ts` as a headless host library. The package drops `PYXIS_WEB_ROOT`, so `/` answers 404, while the optional web-root flag stays in the core. Device-side sleep timers become a documented worker helper, and the core keeps the backstop Stop directive. `pyxis-prototypes.service` on zao is removed with `prototypes/` | User decisions, 2026-11-24 grilling. Narrows D31's device clause and U45. Cost: the phone's installed PWA stops loading after the next deploy, and `pwa/` stays without an app shell to install. |
-| D35 | Lean-back is data, not UI: the worker offers "resume for this device" and "takeover candidates" with a handoff helper. Sessions gain `session.retire`, plus automatic retirement of unreachable device sessions whose last update was more than 30 days ago. Output sessions never expire. A one-time cleanup retires today's stale live sessions. M15 (U50âU56) carries D32âD35 and runs before M13 | User decisions, 2026-11-24 grilling. The resume rule moves out of the deleted player's `chooseLocalSession`. Cost: a device offline for more than 30 days loses its session and starts fresh. |
+| D35 | Lean-back is data, not UI: the worker offers "resume for this device" and "takeover candidates" with a handoff helper. Sessions gain `session.retire`, plus automatic retirement of unreachable device sessions whose last update was more than 30 days ago. Output sessions never expire. A one-time cleanup retires today's stale live sessions. M15 (U50–U56) carries D32–D35 and runs before M13 | User decisions, 2026-11-24 grilling. The resume rule moves out of the deleted player's `chooseLocalSession`. Cost: a device offline for more than 30 days loses its session and starts fresh. |
 | D36 | Maximize YouTube Music reach after M14: port the three unported Raziel pieces (canonical OLAK album ids from `mprebToOlak`, the 429 rate limiter with exponential backoff, playlist search) and add playlist-seeded radio, artist radio, related tracks, and an artist discography read limited to albums and singles (no top songs) | User decisions, 2026-11-24 Raziel parity grilling. Raziel at `229045b` contained only search, album browse and an uncalled watch-next parser; everything beyond it is new work from documented endpoints. Cost: more dependence on an undocumented upstream API that can change without notice. |
 | D37 | M16 scope: playlist radio seeds are an album (its OLAK playlist) or a YouTube Music playlist found through playlist search; Pyxis playlists cannot seed radio. The artist discography is a read-only catalog call; albums still enter only through explicit add. Moods, genres and charts are dropped, and browse stays "not in the first release" | User decisions, 2026-11-24. Cost: no radio from a Pyxis playlist, because its core track ids have no single upstream playlist. |
 | D38 | M16 pulls in the prior-art checklist (`docs/research/2026-11-24-ytmusic-prior-art.md`), automix included. Radio: the `wAEB` and shuffle params, album, playlist and artist radio from server-issued ids, playlist and album shuffle, automix with the tuner setting, both continuation keys. Robustness: visitorData, retries with backoff, the full browser disguise, a date-based clientVersion. Paging and ids: canonical OLAK, the 2025 POST-body continuations, `music/get_queue`, and Pyxis-side cursors. Catalog: artist discography, related, credits, song details by id. Search: playlists, exact match, suggestions. Metadata: plain and synced lyrics (the `ANDROID_MUSIC` identity), high-resolution artwork, album type | User decisions, 2026-11-24 checklist. Dropped: curated mixes, the consent cookie, the version scrape, the layout canary, the HTML-scrape fallback, top songs, moods/charts, home, video search. Cost: M16 roughly doubles, and synced lyrics adds a second upstream identity that can break on its own. |
@@ -461,12 +461,12 @@ Settled. Do not re-open without the user asking.
 
 Two sibling projects solve the same shape and should be read before implementing.
 
-- `~/code/sandbox/ossicle` â offline-first listening library. Rust axum core linking
+- `~/code/sandbox/ossicle` — offline-first listening library. Rust axum core linking
   `proseql-engine` and `proseql-native`; protocol owned by `services/ossicle/src/rpc/contract.rs`
   with typeshare and schemars codegen; PWA running ProseQL wasm inside a service worker over
   IndexedDB via `@proseql/browser/worker`; per-record revision plus deviceId sync with explicit
   conflict outcomes; a pure offline storage policy with pressure thresholds and LRU eviction.
-- `~/code/sandbox/comics` â the same skeleton one generation earlier.
+- `~/code/sandbox/comics` — the same skeleton one generation earlier.
 
 Patterns to lift directly: the contract generation script and its `--check` mode, the
 worker/contract split that separates data plane from views, the offline policy module shape,
@@ -487,24 +487,24 @@ and the instance lock.
 
 ```
   Clients                PWA (ugly reference client in v1)   third-party apps
-                                    â
-        RPC over HTTP (tagged unions) â WebSocket (realtime) â plain HTTP (media bytes)
-                                    â¼
-  âââââââââââââââââââââââââââââ Core service (Rust) âââââââââââââââââââââââââââââ
-  â  rpc/          contract, dispatch, transport                                 â
-  â  accounts/     accounts, devices, pairing, tokens                            â
-  â  sessions/     session objects, playback state machine, console routing      â
-  â  library/      albums, tracks, tags, bookmarks, playlists              â
-  â  listen/       append-only event log and raw history      â
-  â  media/        candidates, fidelity policy, local media store                â
-  â  matching/     cross-source recording identity                               â
-  â  stream/       proxy and byte cache                                          â
-  â  sync/         per-domain revisions, conflict outcomes                       â
-  â  plugins/      subprocess supervision, handshake, capability registry        â
-  ââââââââââââââââââââââââââââââââââââ¬âââââââââââââââââââââââââââââââââââââââââââ
+                                    │
+        RPC over HTTP (tagged unions) │ WebSocket (realtime) │ plain HTTP (media bytes)
+                                    ▼
+  ┌──────────────────────────── Core service (Rust) ────────────────────────────┐
+  │  rpc/          contract, dispatch, transport                                 │
+  │  accounts/     accounts, devices, pairing, tokens                            │
+  │  sessions/     session objects, playback state machine, console routing      │
+  │  library/      albums, tracks, tags, bookmarks, playlists              │
+  │  listen/       append-only event log and raw history      │
+  │  media/        candidates, fidelity policy, local media store                │
+  │  matching/     cross-source recording identity                               │
+  │  stream/       proxy and byte cache                                          │
+  │  sync/         per-domain revisions, conflict outcomes                       │
+  │  plugins/      subprocess supervision, handshake, capability registry        │
+  └──────────────────────────────────┬──────────────────────────────────────────┘
                     plugin protocol over stdio (JSON, line-delimited)
-     ââââââââââââââââ¬ââââââââââââââââââ¼âââââââââââââââââââ¬âââââââââââââââââââ
-     â¼              â¼                 â¼                  â¼                  â¼
+     ┌──────────────┬─────────────────┼──────────────────┬──────────────────┐
+     ▼              ▼                 ▼                  ▼                  ▼
   pandora        ytmusic            sonos             soulseek         (enrichers,
   source         source            output            provider          deferred)
 ```
@@ -636,10 +636,10 @@ Notes on sequencing:
   this repo has ever made.
 - **M16 was added on 2026-11-24** from the Raziel parity grilling (D36, D37). It runs after M14
   and before M10, so continuous radio builds on every seed kind.
-- **M15 was added on 2026-11-24** from the VISION parity grilling (D32âD35) and runs **before
+- **M15 was added on 2026-11-24** from the VISION parity grilling (D32–D35) and runs **before
   M13**. Deleting the UI first shrinks every later verify run and keeps M13 and M14 off client UI.
   MCP's history and session tools depend on U51 and U55.
-- **M13 and M14 were added on 2026-11-24** from the MCP grilling session (D26âD31). The user
+- **M13 and M14 were added on 2026-11-24** from the MCP grilling session (D26–D31). The user
   chose core prerequisites first, then the MCP server, then continuous radio. **M10 now follows
   M14.** MCP v1 radio is batch-based. Play takeover, live renderer volume and the narrower
   `groupBusy` already landed in `35585ee`; Avahi discovery on unzen already landed in mountainous.
@@ -1239,7 +1239,7 @@ worked example against a core built from the working tree instead of the deploye
 
 **Acceptance status (2026-09-07): deployed, awaiting user confirmation.** `a63036e` is the
 installed revision. `tools/verify-api-example` passes against the running service and returns
-`David Bowie â "Heroes"` where it previously returned
+`David Bowie — "Heroes"` where it previously returned
 `David Bowie - "Heroes" (Official Video) [HD]`. A read-only "Radiohead" query through the HTTPS
 origin returned four artists, four albums and four catalog songs, with one expected
 `pandora: plugin.search` failure from missing credentials. Evidence and limits are in
@@ -1566,7 +1566,7 @@ AutoMerge-only selection, exact byte binding, core-owned staging, ffprobe verifi
 fidelity improvement, playback-safe formats, active-media retention, a 50 GiB budget, patient
 retry, weekly reacquisition checks, and cooperative shutdown are covered by automated tests.
 M6 product acceptance completed on 2026-08-24 with a live peer upgrade of A Static Lullaby's
-âWitheredâ: 32,853,203 bytes, verified stereo FLAC, 239.347 seconds, 44.1 kHz, 1,098 kbps,
+“Withered”: 32,853,203 bytes, verified stereo FLAC, 239.347 seconds, 44.1 kHz, 1,098 kbps,
 registered as the preferred lossless local candidate and served through an exact authenticated
 HTTP range. Acceptance also exposed a durable `.partial` suffix inherited from staging;
 `2840076` fixes future imports to use the probed format, and the accepted record was repaired to
@@ -1859,7 +1859,7 @@ U13, and U23 land.
 
 ## Pyxamp support (approved workflow 8145e018)
 
-These units extend this rewrite, not a new rewrite. D1âD22 remain settled. The user
+These units extend this rewrite, not a new rewrite. D1–D22 remain settled. The user
 approved simple playlists and replacing one-shot shuffle with reversible session modes.
 M10 continuous radio remains deferred. No deployment or physical Sonos commands in this stage.
 The parent owns one combined full verification; each unit runs focused checks.
@@ -1881,7 +1881,7 @@ album tags persist, revise and sync through `tags.set`. No enrichers or saved fi
 including real-WASM tag reopen; contract drift, Clippy, typecheck and owned Biome.
 First pages observe current membership; continuations retain an immutable snapshot.
 Separate list/page requests can observe intervening edits. Station failure omits count
-and carries source failures. Tags normalize trim/lowercase, sort/deduplicate, limit 64Ã64.
+and carries source failures. Tags normalize trim/lowercase, sort/deduplicate, limit 64×64.
 
 ### U36. Renderer-confirmed absolute seek
 
@@ -2026,7 +2026,7 @@ open `/realtime`; an empty allowlist changes no HTTP response.
 `docs/install.md` with Vela's real origin.
 ---
 
-## UI removal and VISION parity (D32âD35)
+## UI removal and VISION parity (D32–D35)
 
 M15 runs before M13. Each unit runs focused checks; the stage owner runs one `just verify` on
 the combined result. Core changes are additive on `pyxis-rpc-v4` unless a unit says otherwise.
@@ -2135,7 +2135,7 @@ session reachable at that moment. Record the before and after counts in `docs/op
 
 **Verification:** `session.list includeUnreachable` before and after; the backup path recorded.
 
-## MCP support (D26âD31)
+## MCP support (D26–D31)
 
 These units extend this rewrite. M13 builds core prerequisites; M14 builds the MCP server
 in `clients/mcp`. The MCP server uses only documented public RPC, as an R10 third-party client.
@@ -2315,8 +2315,8 @@ contract change. Each unit adds fixture-replay tests; live calls only through re
 
 ### U57. Canonical OLAK album ids
 
-**Goal:** port Raziel's `mprebToOlak`: album search, album get and import resolve an `MPREbâ¦`
-browse id to its canonical `OLAK5uy_â¦` id through `microformat.urlCanonical` (or the header's
+**Goal:** port Raziel's `mprebToOlak`: album search, album get and import resolve an `MPREb…`
+browse id to its canonical `OLAK5uy_…` id through `microformat.urlCanonical` (or the header's
 watch endpoint), so one album has one source id. A read-only check on unzen counts existing
 albums that hold both forms; merging any found duplicates uses the existing matching override path
 and is recorded in `docs/operations/`.
@@ -2387,13 +2387,13 @@ a track with no related section.
 
 **Verification:** focused plugin and source RPC tests, contract drift.
 
-### M16 scope additions (D38âD40)
+### M16 scope additions (D38–D40)
 
-These widen U57âU61; the base text above still holds where it does not conflict.
+These widen U57–U61; the base text above still holds where it does not conflict.
 
 - **U57** also implements the 2025 `continuationItemRenderer` POST-body paging for playlists and
   albums, and parses both `playlistPanelVideoRenderer` shapes.
-- **U58** also bootstraps `visitorData` (an empty `browse` â `responseContext.visitorData`), sends it
+- **U58** also bootstraps `visitorData` (an empty `browse` → `responseContext.visitorData`), sends it
   as `X-Goog-Visitor-Id` and as `context.client.visitorData`, restores the full Firefox client and
   header set, and derives `clientVersion` from the UTC date. Retries honour `Retry-After`.
 - **U59** also adds exact-match search (spelling correction off) and a source-neutral
@@ -2403,7 +2403,7 @@ These widen U57âU61; the base text above still holds where it does not conf
   plugin never chains batches itself.
 - **U61** also returns album type (album, single, EP), adds source-neutral song details by id and
   credits, and uses `music/get_queue` for batch song details. U63 supplied the seal, not a playlist
-  track-list RPC. U61 exposes U57âs playlist browse paging as `source.playlist.tracks` through the
+  track-list RPC. U61 exposes U57’s playlist browse paging as `source.playlist.tracks` through the
   same read-only track registration and page boundary as related tracks.
 
 ### U62. Lyrics and artwork
@@ -2451,10 +2451,10 @@ token is refused; no bearer reaches the speaker.
 
 **Verification:** focused output and stream tests; a Kids Desk check with the user present.
 
-## Federation (D41âD52)
+## Federation (D41–D52)
 
 Authority specification: `docs/architecture/federation-authority.md`. Stage 1 is M17;
-stages 2â4 follow as their own milestones and must meet that document.
+stages 2–4 follow as their own milestones and must meet that document.
 
 ### U65. Baseline and authority specification
 
@@ -2496,7 +2496,7 @@ revocation (delayed removal against stale membership, forwarded writes, pending 
 live stream); two isolated accounts with overlapping names and ids never leak; the
 destroyed-disk limit with a readiness report.
 
-### Federation stage 2: library and client sync (M18, D53âD59)
+### Federation stage 2: library and client sync (M18, D53–D59)
 
 ### U69. Album registers, identity, tombstones and the resolve hook
 
@@ -2687,7 +2687,7 @@ leave `conflicts` without a restart (the listing projects listed keys again firs
 
 **Verification:** `cargo test -p pyxis --lib`, `bun run --cwd clients/app vitest run` on aka.
 
-## Federation media mirror (M20, D70âD79)
+## Federation media mirror (M20, D70–D79)
 
 Authority: `docs/architecture/federation-authority.md`, "Media". Only files whose
 provenance and permission allow it are copied; every copy is verifiable after its origin

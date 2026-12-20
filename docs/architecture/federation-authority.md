@@ -146,7 +146,7 @@ the merge rule; the deletion rule; how a conflict is read; the recovery path.
 | `libraryRetired` | album removal, projection of removals and aliases | local account | Local rows that every core derives from replicated values |
 | `listenConflicts` | `listen.events.append` refusals, resolutions (D58) | local account | Local evidence and chosen payloads; the evidence payloads are exported as listen records |
 
-### Stage 2: library (M18, D53âD59)
+### Stage 2: library (M18, D53–D59)
 
 **Register edits (D54).** Every replicated library row is a register: one key whose value
 a local edit replaces. A register edit commits, in the same ProseQL commit as its rows, a
@@ -161,7 +161,7 @@ unexported run is folded into the basis. A peer's head is never folded, even wit
 identical value, and an identical peer value does not carry this core's export unless it
 covers the whole captured basis. Lock order: library mutation, then the replica lock.
 
-**`albums`, `albumTracks`, `albumSourceRefs`, `tracks`** (domain `library`, keys `album/â¦`)
+**`albums`, `albumTracks`, `albumSourceRefs`, `tracks`** (domain `library`, keys `album/…`)
 - Writer: a principal through `library.album.add` and `library.album.command.run`
   (tags, artwork refresh, remove); the projector for imports.
 - Account key: binding plus the album identity (D55): BLAKE3 of the upstream source
@@ -338,7 +338,7 @@ created before federation has no replicated receipts for its older commands.
   remove the core (`pyxis federation remove`) so every peer settles its views and queued
   commands explicitly. `readiness` counts what a switch-off would lose.
 
-### Media (M20, D70âD79)
+### Media (M20, D70–D79)
 
 Bytes replicate only through the media mirror, which checks per file that its provenance
 and permission allow a copy. Bytes travel on their own federation channel, never through
