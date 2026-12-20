@@ -9,7 +9,7 @@ import { LibraryView } from "library.slint";
 
 struct Dest { id: string, label: string, icon: string }
 
-global Dests {
+export global Dests {
     out property <[Dest]> all: [
         { id: "home", label: "Home", icon: "home" },
         { id: "search", label: "Search", icon: "search" },
@@ -43,7 +43,7 @@ component SideItem inherits Rectangle {
     callback clicked;
     height: 40px;
     border-radius: Theme.r-card;
-    background: root.selected ? Theme.raised : touch.has-hover ? Theme.panel.brighter(0.15) : transparent;
+    background: root.selected ? Theme.raised : touch.pressed ? Theme.panel.brighter(0.15) : transparent;
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
@@ -151,7 +151,7 @@ export component Rail inherits Rectangle {
                     height: 30px;
                     x: (parent.width - self.width) / 2;
                     border-radius: 15px;
-                    background: sel ? Theme.raised : ta.has-hover ? Theme.panel.brighter(0.15) : transparent;
+                    background: sel ? Theme.raised : ta.pressed ? Theme.panel.brighter(0.15) : transparent;
                     Icon { name: d.icon; size: 22px; color: sel ? Theme.bone : Theme.ash; }
                 }
                 Text {
@@ -163,36 +163,6 @@ export component Rail inherits Rectangle {
                 }
             }
             ta := TouchArea { clicked => { Nav.go(d.id); } }
-        }
-    }
-}
-
-export component BottomNav inherits Rectangle {
-    background: Theme.panel;
-    Rectangle { y: 0; height: 1px; background: Theme.line; }
-    HorizontalLayout {
-        for d in Dests.all: Rectangle {
-            property <bool> sel: Dests.current(Nav.screen) == d.id;
-            VerticalLayout {
-                alignment: center;
-                spacing: 3px;
-                Rectangle {
-                    width: 56px;
-                    height: 28px;
-                    x: (parent.width - self.width) / 2;
-                    border-radius: 14px;
-                    background: sel ? Theme.raised : transparent;
-                    Icon { name: d.icon; size: 22px; color: sel ? Theme.bone : Theme.ash; }
-                }
-                Text {
-                    text: d.label;
-                    font-size: Theme.t-xs;
-                    font-weight: sel ? 600 : 500;
-                    color: sel ? Theme.bone : Theme.ash;
-                    horizontal-alignment: center;
-                }
-            }
-            TouchArea { clicked => { Nav.go(d.id); } }
         }
     }
 }
@@ -232,7 +202,7 @@ export component TopTabs inherits Rectangle {
                 height: parent.height - 18px;
                 z: -1;
                 border-radius: self.height / 2;
-                background: sel ? Theme.raised : ta.has-hover ? Theme.panel.brighter(0.15) : transparent;
+                background: sel ? Theme.raised : ta.pressed ? Theme.panel.brighter(0.15) : transparent;
             }
             ta := TouchArea { clicked => { Nav.go(d.id); } }
         }

@@ -26,7 +26,7 @@ export component Progress inherits Rectangle {
 export component VolumeSlider inherits Rectangle {
     in property <float> value;
     height: 20px;
-    property <bool> hot: ta.has-hover || ta.pressed;
+    property <bool> hot: ta.pressed;
     Rectangle {
         y: (parent.height - self.height) / 2;
         height: 4px;
@@ -68,7 +68,7 @@ component PlayButton inherits Rectangle {
         width: root.d;
         height: root.d;
         border-radius: root.d / 2;
-        background: !root.enabled ? Theme.raised : ta.has-hover ? #FFFFFF : Theme.bone;
+        background: !root.enabled ? Theme.raised : ta.pressed ? #FFFFFF : Theme.bone;
         Icon {
             name: Player.active && Player.playing ? "pause" : "play";
             size: root.d * 0.5;
@@ -87,7 +87,7 @@ component DeviceButton inherits Rectangle {
     height: Theme.hit;
     width: self.show-label ? lay.preferred-width : Theme.hit;
     border-radius: self.height / 2;
-    background: ta.has-hover ? Theme.raised : transparent;
+    background: ta.pressed ? Theme.raised : transparent;
     lay := HorizontalLayout {
         padding-left: root.show-label ? 10px : 0;
         padding-right: root.show-label ? 14px : 0;
@@ -339,7 +339,7 @@ export component BarMenu inherits Rectangle {
         ]: Rectangle {
             height: 44px;
             border-radius: 8px;
-            background: ta.has-hover ? Theme.raised-hi : transparent;
+            background: ta.pressed ? Theme.raised-hi : transparent;
             HorizontalLayout {
                 padding-left: 12px;
                 padding-right: 12px;

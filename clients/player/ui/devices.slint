@@ -13,7 +13,7 @@ component SessionCard inherits Rectangle {
     property <bool> current: Player.active && !Player.host-is-this && Player.host == root.s.name;
     border-radius: 14px;
     property <color> tint: root.current ? Player.album.tint : root.s.tint;
-    background: root.current ? root.tint.with-alpha(0.14) : ta.has-hover && root.s.reachable ? Theme.raised : Theme.panel;
+    background: root.current ? root.tint.with-alpha(0.14) : ta.pressed && root.s.reachable ? Theme.raised : Theme.panel;
     border-width: root.current ? 1px : 0;
     border-color: root.tint.with-alpha(0.5);
     height: lay.preferred-height;

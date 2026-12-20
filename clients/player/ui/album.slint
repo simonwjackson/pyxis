@@ -59,7 +59,7 @@ export component TrackRow inherits Rectangle {
     property <bool> off: root.track.avail == Avail.unavailable;
     height: root.wide ? 52px : 56px;
     border-radius: Theme.r-card;
-    background: ta.has-hover && !root.off ? Theme.raised : transparent;
+    background: ta.pressed && !root.off ? Theme.raised : transparent;
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 4px;
@@ -67,8 +67,8 @@ export component TrackRow inherits Rectangle {
         Rectangle {
             width: 28px;
             if root.playing: Icon { name: "playing"; size: 18px; weight: 2.25px; color: root.tint; }
-            if !root.playing && ta.has-hover && !root.off: Icon { name: "play"; size: 16px; color: Theme.bone; }
-            if !root.playing && !(ta.has-hover && !root.off): Text {
+            if !root.playing && ta.pressed && !root.off: Icon { name: "play"; size: 16px; color: Theme.bone; }
+            if !root.playing && !(ta.pressed && !root.off): Text {
                 text: root.track.n;
                 font-size: Theme.t-md;
                 color: root.off ? Theme.smoke : Theme.ash;
@@ -99,7 +99,7 @@ export component TrackRow inherits Rectangle {
         if root.wide: AvailLabel { width: 170px; avail: root.track.avail; where: root.track.where; }
         Rectangle {
             width: 28px;
-            if root.track.bookmarked || ta.has-hover: Icon {
+            if root.track.bookmarked || ta.pressed: Icon {
                 name: "bookmark";
                 size: 18px;
                 color: root.track.bookmarked ? Theme.bone : Theme.smoke;
@@ -185,7 +185,7 @@ component Meta inherits VerticalLayout {
         text: root.album.artist;
         font-size: Theme.t-lg;
         font-weight: 600;
-        color: artist-link.has-hover ? #FFFFFF : Theme.bone;
+        color: artist-link.pressed ? #FFFFFF : Theme.bone;
         artist-link := TouchArea { clicked => { Nav.open-artist(root.album); } }
         wrap: root.lines > 1 ? word-wrap : no-wrap;
         overflow: elide;
@@ -263,7 +263,7 @@ export component AlbumScreen inherits Rectangle {
         col := VerticalLayout {
             padding-left: root.pad;
             padding-right: root.pad;
-            padding-top: root.short ? 12px : root.pad;
+            padding-top: root.short ? 12px : Plan.top-inset + Theme.s4;
             padding-bottom: 40px;
             spacing: 0;
             head := VerticalLayout {
@@ -339,9 +339,10 @@ export component AlbumScreen inherits Rectangle {
     // Once the header scrolls away, its title and Play stay on the surface.
     if -flick.content-y > root.header-h - 40px: Rectangle {
         y: 0;
-        height: 60px;
+        height: 60px + Plan.top-inset;
         background: root.album.tint.mix(Theme.canvas, 0.18);
         HorizontalLayout {
+            padding-top: Plan.top-inset;
             padding-left: root.pad;
             padding-right: root.pad;
             spacing: 14px;
@@ -395,7 +396,7 @@ export component AlbumMenu inherits Rectangle {
         ]: Rectangle {
             height: 44px;
             border-radius: 8px;
-            background: ta.has-hover ? Theme.raised-hi : transparent;
+            background: ta.pressed ? Theme.raised-hi : transparent;
             HorizontalLayout {
                 padding-left: 12px;
                 padding-right: 12px;

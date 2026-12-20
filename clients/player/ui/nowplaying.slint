@@ -16,7 +16,7 @@ export component SeekBar inherits Rectangle {
     in property <length> thickness: 4px;
     callback seek(float);
     height: 16px;
-    property <bool> hot: ta.has-hover || ta.pressed;
+    property <bool> hot: ta.pressed;
     Rectangle {
         y: (parent.height - self.height) / 2;
         height: root.hot ? root.thickness + 2px : root.thickness;
@@ -54,7 +54,7 @@ component BigPlay inherits Rectangle {
     width: self.d;
     height: self.d;
     border-radius: self.d / 2;
-    background: ta.pressed ? Theme.ash : ta.has-hover ? #FFFFFF : Theme.bone;
+    background: ta.pressed ? Theme.ash : ta.pressed ? #FFFFFF : Theme.bone;
     drop-shadow-blur: 20px;
     drop-shadow-color: Player.album.tint.with-alpha(0.45);
     Icon { name: Player.playing ? "pause" : "play"; size: root.d * 0.44; color: Theme.on-bone; }
@@ -86,7 +86,7 @@ component Controls inherits VerticalLayout {
                     text: Player.album.artist;
                     font-size: Theme.t-lg;
                     font-weight: 500;
-                    color: ar.has-hover ? Theme.bone : Theme.ash;
+                    color: ar.pressed ? Theme.bone : Theme.ash;
                     overflow: elide;
                     ar := TouchArea { clicked => { Nav.open-artist(Player.album); } }
                 }
@@ -95,7 +95,7 @@ component Controls inherits VerticalLayout {
                     text: Player.album.title;
                     font-size: Theme.t-lg;
                     font-weight: 500;
-                    color: al.has-hover ? Theme.bone : Theme.ash;
+                    color: al.pressed ? Theme.bone : Theme.ash;
                     overflow: elide;
                     al := TouchArea { clicked => { Nav.open-album(Player.album); } }
                 }
@@ -140,7 +140,7 @@ component PanelTab inherits Rectangle {
     width: t.preferred-width + 28px;
     height: 36px;
     border-radius: 18px;
-    background: root.selected ? Theme.bone : ta.has-hover ? Theme.raised-hi : Theme.raised.with-alpha(0.7);
+    background: root.selected ? Theme.bone : ta.pressed ? Theme.raised-hi : Theme.raised.with-alpha(0.7);
     t := Text {
         text: root.text;
         font-size: Theme.t-sm;
@@ -157,7 +157,7 @@ component QueueRow inherits Rectangle {
     property <bool> off: root.item.avail == Avail.unavailable;
     height: 60px;
     border-radius: Theme.r-card;
-    background: ta.has-hover ? Theme.raised.with-alpha(0.8) : transparent;
+    background: ta.pressed ? Theme.raised.with-alpha(0.8) : transparent;
     ta := TouchArea {
         clicked => { if (!root.off) { Player.play-queue-item(root.index); } }
     }
@@ -171,7 +171,7 @@ component QueueRow inherits Rectangle {
             y: (parent.height - self.height) / 2;
             opacity: root.off ? 0.45 : 1;
             Cover { art: root.item.art; tint: root.item.tint; radius: 4px; }
-            if ta.has-hover && !root.off: Rectangle {
+            if ta.pressed && !root.off: Rectangle {
                 border-radius: 4px;
                 background: #00000088;
                 Icon { name: "play"; size: 18px; color: Theme.bone; }
@@ -189,16 +189,16 @@ component QueueRow inherits Rectangle {
                 AvailLabel { avail: root.item.avail; where: root.item.where; }
             }
         }
-        if !ta.has-hover: Text { text: root.item.duration; font-size: Theme.t-sm; color: Theme.ash; vertical-alignment: center; }
+        if !ta.pressed: Text { text: root.item.duration; font-size: Theme.t-sm; color: Theme.ash; vertical-alignment: center; }
         // Reorder: move a track up or down one place.
-        if ta.has-hover: IconButton {
+        if ta.pressed: IconButton {
             y: (parent.height - self.height) / 2;
             icon: "up";
             size: 18px;
             enabled: root.index > 0;
             clicked => { Player.queue-move(root.index, root.index - 1); }
         }
-        if ta.has-hover: IconButton {
+        if ta.pressed: IconButton {
             y: (parent.height - self.height) / 2;
             icon: "down";
             size: 18px;
@@ -257,7 +257,7 @@ component LyricsPanel inherits VerticalLayout {
         font-size: root.roomy ? Theme.t-2xl : Theme.t-xl;
         font-weight: 700;
         wrap: word-wrap;
-        color: lt.has-hover ? Theme.bone : self.state == 0 ? Theme.bone : self.state < 0 ? Theme.ash.with-alpha(0.4) : Theme.ash.with-alpha(0.75);
+        color: lt.pressed ? Theme.bone : self.state == 0 ? Theme.bone : self.state < 0 ? Theme.ash.with-alpha(0.4) : Theme.ash.with-alpha(0.75);
         animate color { duration: 220ms; }
         letter-spacing: -0.3px;
         lt := TouchArea { clicked => { Player.seek(parent.start / Player.duration-ms); } }
@@ -301,7 +301,7 @@ component TopRow inherits HorizontalLayout {
         height: 40px;
         y: (parent.height - self.height) / 2;
         border-radius: 20px;
-        background: da.has-hover ? Theme.raised : Theme.raised.with-alpha(0.5);
+        background: da.pressed ? Theme.raised : Theme.raised.with-alpha(0.5);
         dl := HorizontalLayout {
             padding-left: 12px;
             padding-right: 14px;
@@ -316,6 +316,8 @@ component TopRow inherits HorizontalLayout {
 export component NowPlayingScreen inherits Rectangle {
     in property <length> cw;
     in property <length> ch;
+    in property <length> inset-top;
+    in property <length> inset-bottom;
     property <length> pad: Plan.pad(root.cw);
     property <bool> wide: root.cw >= 900px;
     property <length> cover: root.wide
@@ -334,7 +336,7 @@ export component NowPlayingScreen inherits Rectangle {
     Rectangle { background: @linear-gradient(180deg, transparent 60%, Theme.canvas 100%); }
 
     if root.wide: VerticalLayout {
-        TopRow { pad: root.pad; height: 64px; }
+        TopRow { pad: root.pad; height: 64px + root.inset-top; padding-top: root.inset-top; }
         HorizontalLayout {
             padding-left: root.pad;
             padding-right: root.pad;
@@ -370,14 +372,14 @@ export component NowPlayingScreen inherits Rectangle {
     }
 
     if !root.wide: VerticalLayout {
-        TopRow { pad: root.pad; height: 60px; }
+        TopRow { pad: root.pad; height: 56px + root.inset-top; padding-top: root.inset-top; }
         Flickable {
             content-height: ncol.preferred-height;
             ncol := VerticalLayout {
                 padding-left: root.pad;
                 padding-right: root.pad;
                 padding-top: 8px;
-                padding-bottom: 32px;
+                padding-bottom: 32px + root.inset-bottom;
                 spacing: 24px;
                 HorizontalLayout {
                     alignment: center;

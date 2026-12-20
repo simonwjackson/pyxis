@@ -9,7 +9,8 @@ import { Theme } from "tokens.slint";
 import { Plan, NavMode, BarMode } from "plan.slint";
 import { Nav, Player } from "state.slint";
 import { Mock } from "fixtures.slint";
-import { Sidebar, Rail, BottomNav, TopTabs } from "nav.slint";
+import { Sidebar, Rail, TopTabs } from "nav.slint";
+import { Dock } from "dock.slint";
 import { NowPlayingBar, BarMenu } from "bar.slint";
 import { HomeScreen } from "home.slint";
 import { AlbumScreen, AlbumMenu } from "album.slint";
@@ -48,12 +49,17 @@ export component AppWindow inherits Window {
     property <bool> np: Nav.screen == "now-playing";
     // The page under Now playing stays drawn while it rises and falls.
     property <string> page: root.np ? Nav.back : Nav.screen;
-    property <length> bar-h: root.np ? 0 : Plan.bar-h(self.width, self.height);
+    property <length> bar-h: root.np && root.nav != NavMode.bottom ? 0 : Plan.bar-h(self.width, self.height);
     property <length> cw: Plan.content-w(self.width, self.height);
-    property <length> ch: Plan.content-h(self.width, self.height) + (root.np ? Plan.bar-h(self.width, self.height) : 0);
+    property <length> ch: Plan.content-h(self.width, self.height) + (root.np && root.nav != NavMode.bottom ? Plan.bar-h(self.width, self.height) : 0);
     property <length> cx: root.nav == NavMode.sidebar ? Plan.sidebar-w : root.nav == NavMode.rail ? Plan.rail-w : 0;
     property <length> cy: root.nav == NavMode.top ? Plan.top-h : 0;
     property <bool> short: self.height < Plan.short-h;
+    property <length> inset-top: Plan.inset-top(self.width, self.height);
+    property <length> inset-bottom: Plan.inset-bottom(self.width, self.height);
+    property <bool> bottom: root.nav == NavMode.bottom;
+    init => { Plan.top-inset = root.inset-top; }
+    changed inset-top => { Plan.top-inset = root.inset-top; }
 
     // Space plays and pauses; arrows step through the queue; Escape closes what is open.
     forward-focus: keys;
@@ -104,29 +110,40 @@ export component AppWindow inherits Window {
         if root.page == "artist": ArtistScreen { cw: root.cw; ch: root.ch; }
         if root.page == "playlist": PlaylistScreen { cw: root.cw; ch: root.ch; }
         if root.page == "settings": SettingsScreen { cw: root.cw; ch: root.ch; }
-        // Full Now playing rises over the page it was opened from.
-        NowPlayingScreen {
-            cw: root.cw;
-            ch: root.ch;
-            y: root.np ? 0 : root.ch + 24px;
-            visible: self.y < root.ch;
-            animate y { duration: 280ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
-        }
     }
 
-    if !root.np: NowPlayingBar {
+    if !root.np && !root.bottom: NowPlayingBar {
         x: 0;
-        y: root.nav == NavMode.bottom ? root.height - Plan.bottom-h - root.bar-h : root.height - root.bar-h;
+        y: root.height - root.bar-h;
         width: root.width;
         height: root.bar-h;
         mode: root.bar;
         short: root.short;
     }
-    if root.nav == NavMode.bottom: BottomNav {
+    // Phone: the mini-player and the tabs are one dock.
+    if root.bottom: Dock {
         x: 0;
-        y: root.height - Plan.bottom-h;
+        y: root.height - self.height;
         width: root.width;
-        height: Plan.bottom-h;
+        height: Plan.bar-h(root.width, root.height) + Plan.bottom-h + root.inset-bottom;
+        mini-h: Plan.bar-h(root.width, root.height);
+        tabs-h: Plan.bottom-h;
+        inset-bottom: root.inset-bottom;
+    }
+
+    // Full Now playing rises over the page it was opened from; on a phone it takes the
+    // whole screen, dock included.
+    NowPlayingScreen {
+        x: root.cx;
+        width: root.cw;
+        height: root.bottom ? root.height : root.height - root.cy;
+        cw: root.cw;
+        ch: self.height;
+        inset-top: root.bottom ? root.inset-top : 0;
+        inset-bottom: root.bottom ? root.inset-bottom : 0;
+        y: root.np ? (root.bottom ? 0 : root.cy) : root.height + 24px;
+        visible: self.y < root.height;
+        animate y { duration: 280ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
     }
 
     // Transient surfaces open at window level, above everything, never clipped.
@@ -135,11 +152,11 @@ export component AppWindow inherits Window {
     }
     if Nav.menu == "album": AlbumMenu {
         x: root.nav == NavMode.bottom ? (root.width - self.width) / 2 : root.cx + min(root.cw - self.width - 16px, 420px);
-        y: root.nav == NavMode.bottom ? root.height - Plan.bottom-h - root.bar-h - self.height - 8px : min(root.cy + 350px, root.height - root.bar-h - self.height - 8px);
+        y: root.nav == NavMode.bottom ? root.height - Plan.bottom-h - root.inset-bottom - root.bar-h - self.height - 8px : min(root.cy + 350px, root.height - root.bar-h - self.height - 8px);
     }
     if Nav.menu == "bar": BarMenu {
         mode: root.bar;
         x: root.width - self.width - 12px;
-        y: (root.nav == NavMode.bottom ? root.height - Plan.bottom-h - root.bar-h : root.height - root.bar-h) - self.height - 8px;
+        y: root.height - root.bar-h - self.height - 8px;
     }
 }

@@ -73,7 +73,7 @@ component FoundAlbumCard inherits VerticalLayout {
     Rectangle {
         width: root.size;
         height: root.size;
-        Cover { art: root.album.art; has-art: root.album.has-art; tint: root.album.tint; opacity: fa.has-hover ? 0.88 : 1; }
+        Cover { art: root.album.art; has-art: root.album.has-art; tint: root.album.tint; opacity: fa.pressed ? 0.88 : 1; }
         fa := TouchArea {
             clicked => {
                 Nav.open-album({
@@ -125,7 +125,7 @@ component ArtistCard inherits VerticalLayout {
     Rectangle {
         width: root.size;
         height: root.size;
-        Cover { art: root.artist.art; has-art: root.artist.has-art; tint: root.artist.tint; round: true; opacity: pa.has-hover ? 0.88 : 1; }
+        Cover { art: root.artist.art; has-art: root.artist.has-art; tint: root.artist.tint; round: true; opacity: pa.pressed ? 0.88 : 1; }
         pa := TouchArea {
             clicked => {
                 Nav.open-artist({ id: "", title: "", artist: root.artist.name, art: root.artist.art, has-art: root.artist.has-art, tint: root.artist.tint });
@@ -146,7 +146,7 @@ component SongRow inherits Rectangle {
     property <bool> off: root.track.avail == Avail.unavailable;
     height: 60px;
     border-radius: Theme.r-card;
-    background: ta.has-hover && !root.off ? Theme.raised : transparent;
+    background: ta.pressed && !root.off ? Theme.raised : transparent;
     HorizontalLayout {
         padding-left: 6px;
         padding-right: 4px;
@@ -212,12 +212,12 @@ export component SearchScreen inherits Rectangle {
     // The box stays put; results scroll under it.
     box := Rectangle {
         y: 0;
-        height: root.short ? 64px : 80px;
+        height: (root.short ? 64px : 80px) + Plan.top-inset;
         background: Theme.canvas;
         SearchBox {
             x: root.pad;
             width: min(root.cw - 2 * root.pad, 640px);
-            y: (parent.height - self.height) / 2;
+            y: Plan.top-inset + (parent.height - Plan.top-inset - self.height) / 2;
         }
     }
 
@@ -237,7 +237,7 @@ export component SearchScreen inherits Rectangle {
                     height: 48px;
                     max-width: 640px;
                     border-radius: Theme.r-card;
-                    background: rq.has-hover ? Theme.raised : transparent;
+                    background: rq.pressed ? Theme.raised : transparent;
                     HorizontalLayout {
                         padding-left: 12px;
                         padding-right: 12px;

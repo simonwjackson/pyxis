@@ -1,0 +1,157 @@
+// The phone dock: the mini-player and the tab bar as one surface. One tint (the album
+// that is sounding) drives the wash, the progress line and the device mark together.
+// Touch first: nothing here depends on hover; feedback is on press.
+import { Theme } from "tokens.slint";
+import { Icon } from "icons.slint";
+import { Cover } from "components.slint";
+import { Plan } from "plan.slint";
+import { Nav, Player } from "state.slint";
+import { Dests } from "nav.slint";
+
+component MiniPlayer inherits Rectangle {
+    property <color> tint: Player.active ? Player.album.tint : Theme.smoke;
+    // Track: opens Now playing.
+    ta := TouchArea { clicked => { Nav.go("now-playing"); } }
+    HorizontalLayout {
+        padding-left: Theme.s4;
+        padding-right: Theme.s2;
+        spacing: Theme.s3;
+        Rectangle {
+            width: 44px;
+            height: 44px;
+            y: (parent.height - self.height) / 2;
+            if Player.active: Cover { art: Player.album.art; has-art: Player.album.has-art; tint: Player.album.tint; }
+            if !Player.active: Rectangle {
+                border-radius: Theme.r-cover;
+                background: Theme.raised;
+                Icon { name: "disc"; size: 22px; color: Theme.smoke; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: Player.active ? Player.title : "Nothing playing";
+                font-size: Theme.t-md;
+                font-weight: 600;
+                color: Player.active ? Theme.bone : Theme.ash;
+                overflow: elide;
+            }
+            // Where it plays, in the same tint as the progress line.
+            HorizontalLayout {
+                alignment: start;
+                Text {
+                    text: Player.active ? Player.album.artist : "No device is reachable";
+                    font-size: Theme.t-sm;
+                    color: Theme.ash;
+                    overflow: elide;
+                    horizontal-stretch: 0;
+                }
+                if Player.active && !Player.host-is-this: Text {
+                    text: "  ·  " + Player.host;
+                    font-size: Theme.t-sm;
+                    font-weight: 600;
+                    color: root.tint;
+                    overflow: elide;
+                }
+            }
+        }
+        // Device: the door to Devices and handoff.
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 24px;
+            background: dv.pressed ? Theme.raised-hi : transparent;
+            Icon {
+                name: Player.active ? Player.host-icon : "console";
+                size: 22px;
+                color: Player.active && !Player.host-is-this ? root.tint : Theme.ash;
+            }
+            dv := TouchArea { clicked => { Nav.go("devices"); } }
+        }
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 24px;
+            background: pp.pressed ? Theme.raised-hi : transparent;
+            Icon {
+                name: Player.active && Player.playing ? "pause" : "play";
+                size: 26px;
+                color: Player.active ? Theme.bone : Theme.smoke;
+            }
+            pp := TouchArea { enabled: Player.active; clicked => { Player.toggle(); } }
+        }
+    }
+    // Progress: a hairline along the top edge, in the tint.
+    Rectangle {
+        x: Theme.s4;
+        y: 0;
+        width: parent.width - 2 * Theme.s4;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.bone.with-alpha(0.12);
+        Rectangle {
+            x: 0;
+            width: parent.width * (Player.active ? Player.progress : 0);
+            border-radius: 1px;
+            background: root.tint;
+        }
+    }
+}
+
+component Tab inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> selected;
+    callback clicked;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 56px;
+                height: 32px;
+                border-radius: 16px;
+                background: root.selected ? Theme.bone.with-alpha(0.14) : ta.pressed ? Theme.bone.with-alpha(0.08) : transparent;
+                animate background { duration: 150ms; }
+                Icon { name: root.icon; size: 24px; weight: root.selected ? 2px : 1.75px; color: root.selected ? Theme.bone : Theme.ash; }
+            }
+        }
+        Text {
+            text: root.label;
+            font-size: Theme.t-xs;
+            font-weight: root.selected ? 700 : 500;
+            color: root.selected ? Theme.bone : Theme.ash;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+export component Dock inherits Rectangle {
+    in property <length> mini-h;
+    in property <length> tabs-h;
+    in property <length> inset-bottom;
+    in property <bool> show-mini: true;
+    property <color> tint: Player.active ? Player.album.tint : Theme.panel;
+    // One surface: the panel tone with the sounding album's tint mixed in.
+    background: Theme.panel.mix(root.tint, 0.88);
+    Rectangle { y: 0; height: 1px; background: Theme.bone.with-alpha(0.06); }
+    if root.show-mini: MiniPlayer { y: 0; height: root.mini-h; }
+    // Five equal cells across the full width.
+    property <length> cell: root.width / Dests.all.length;
+    for d[i] in Dests.all: Tab {
+        x: i * root.cell;
+        y: root.show-mini ? root.mini-h : 0;
+        width: root.cell;
+        height: root.tabs-h;
+        label: d.label;
+        icon: d.icon;
+        selected: Dests.current(Nav.screen) == d.id;
+        clicked => { Nav.go(d.id); }
+    }
+}

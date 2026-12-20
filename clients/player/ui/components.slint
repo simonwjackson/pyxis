@@ -50,11 +50,11 @@ export component IconButton inherits Rectangle {
     width: max(Theme.hit, self.size + 12px);
     height: self.width;
     border-radius: self.width / 2;
-    background: touch.has-hover && root.enabled ? Theme.raised : transparent;
+    background: touch.pressed && root.enabled ? Theme.raised : transparent;
     Icon {
         name: root.icon;
         size: root.size;
-        color: !root.enabled ? Theme.smoke : touch.has-hover ? Theme.bone : root.ink;
+        color: !root.enabled ? Theme.smoke : touch.pressed ? Theme.bone : root.ink;
     }
     touch := TouchArea {
         enabled: root.enabled;
@@ -75,7 +75,7 @@ export component PillButton inherits Rectangle {
     max-width: lay.preferred-width;
     horizontal-stretch: 0;
     border-radius: self.h / 2;
-    background: !root.enabled ? transparent : root.primary ? (touch.has-hover ? #FFFFFF : Theme.bone) : (touch.has-hover ? Theme.raised-hi : Theme.raised);
+    background: !root.enabled ? transparent : root.primary ? (touch.pressed ? #FFFFFF : Theme.bone) : (touch.pressed ? Theme.raised-hi : Theme.raised);
     border-width: root.enabled ? 0 : 1px;
     border-color: Theme.line;
     lay := HorizontalLayout {
@@ -110,7 +110,7 @@ export component Chip inherits Rectangle {
     height: 32px;
     min-width: lay.preferred-width;
     border-radius: 16px;
-    background: root.selected ? Theme.bone : touch.has-hover ? Theme.raised-hi : Theme.raised;
+    background: root.selected ? Theme.bone : touch.pressed ? Theme.raised-hi : Theme.raised;
     lay := HorizontalLayout {
         padding-left: root.icon == "" ? 14px : 10px;
         padding-right: 14px;
@@ -156,7 +156,7 @@ export component SectionHead inherits HorizontalLayout {
                         text: root.title;
                         font-size: Theme.t-xl;
                         font-weight: 700;
-                        color: ta.has-hover ? #FFFFFF : Theme.bone;
+                        color: ta.pressed ? #FFFFFF : Theme.bone;
                         overflow: elide;
                         wrap: root.wrap ? word-wrap : no-wrap;
                     }
@@ -164,7 +164,7 @@ export component SectionHead inherits HorizontalLayout {
                         name: "right";
                         size: 20px;
                         weight: 2px;
-                        color: ta.has-hover ? Theme.bone : Theme.smoke;
+                        color: ta.pressed ? Theme.bone : Theme.smoke;
                     }
                 }
                 ta := TouchArea {
@@ -204,11 +204,11 @@ export component AlbumCard inherits Rectangle {
                 art: root.album.art;
                 has-art: root.album.has-art;
                 tint: root.album.tint;
-                opacity: touch.has-hover ? 0.88 : 1;
+                opacity: touch.pressed ? 0.88 : 1;
                 animate opacity { duration: 120ms; }
             }
             Rectangle {
-                property <bool> show: touch.has-hover || pb.has-hover || (root.playing && Player.playing);
+                property <bool> show: touch.pressed || pb.pressed || (root.playing && Player.playing);
                 opacity: self.show ? 1 : 0;
                 animate opacity { duration: 140ms; }
                 x: parent.width - self.width - 8px;
@@ -217,7 +217,7 @@ export component AlbumCard inherits Rectangle {
                 width: 44px;
                 height: 44px;
                 border-radius: 22px;
-                background: pb.has-hover ? #FFFFFF : Theme.bone;
+                background: pb.pressed ? Theme.ash : Theme.bone;
                 drop-shadow-blur: 12px;
                 drop-shadow-color: #00000080;
                 Icon { name: root.playing && Player.playing ? "pause" : "play"; size: 20px; color: Theme.on-bone; }
@@ -252,7 +252,7 @@ export component AlbumCard inherits Rectangle {
             Text {
                 text: root.album.artist;
                 font-size: Theme.t-sm;
-                color: artist-link.has-hover ? Theme.bone : Theme.ash;
+                color: artist-link.pressed ? Theme.bone : Theme.ash;
                 overflow: elide;
                 artist-link := TouchArea { clicked => { Nav.open-artist(root.album); } }
             }

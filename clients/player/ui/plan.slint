@@ -14,7 +14,24 @@ export global Plan {
     out property <length> sidebar-w: 248px;
     out property <length> rail-w: 76px;
     out property <length> top-h: 52px;
-    out property <length> bottom-h: 60px;
+    out property <length> bottom-h: 64px;
+
+    // A phone-shaped window draws under the status bar and the gesture area; these are
+    // the room it leaves them. Guesses for asama until measured.
+    out property <length> status-h: 44px;
+    out property <length> gesture-h: 24px;
+    // Set by the window from `inset-top`, so pages can pad below the status bar.
+    in-out property <length> top-inset: 0;
+
+    public pure function phone(w: length, h: length) -> bool {
+        return self.nav(w, h) == NavMode.bottom && h >= 1.5 * w;
+    }
+    public pure function inset-top(w: length, h: length) -> length {
+        return self.phone(w, h) ? self.status-h : 0;
+    }
+    public pure function inset-bottom(w: length, h: length) -> length {
+        return self.phone(w, h) ? self.gesture-h : 0;
+    }
     out property <length> min-cell: 152px;
 
     public pure function nav(w: length, h: length) -> NavMode {
@@ -46,13 +63,16 @@ export global Plan {
 
     public pure function content-h(w: length, h: length) -> length {
         if (self.nav(w, h) == NavMode.top) { return h - self.top-h - self.bar-h(w, h); }
-        if (self.nav(w, h) == NavMode.bottom) { return h - self.bottom-h - self.bar-h(w, h); }
+        if (self.nav(w, h) == NavMode.bottom) { return h - self.bottom-h - self.inset-bottom(w, h) - self.bar-h(w, h); }
         return h - self.bar-h(w, h);
     }
 
     // Page padding scales with the container; spacing yields first.
+    // Steps from the spacing scale (16, 24, 32), not a continuous fraction.
     public pure function pad(cw: length) -> length {
-        return clamp(cw * 0.03, 16px, 40px);
+        if (cw < 600px) { return 16px; }
+        if (cw < 1100px) { return 24px; }
+        return 32px;
     }
 
     // Cover size in a horizontal row: width decides, height caps it in a short window.
@@ -69,8 +89,8 @@ export global Plan {
 
     // Vertical padding yields first when height is scarce.
     public pure function vpad(cw: length, ch: length) -> length {
-        if (self.inline-heads(cw, ch)) { return 10px; }
-        return self.pad(cw);
+        if (self.inline-heads(cw, ch)) { return 8px; }
+        return self.top-inset + (cw < 600px ? 16px : 24px);
     }
 
     // Library grid: add a column whenever another min-cell fits.

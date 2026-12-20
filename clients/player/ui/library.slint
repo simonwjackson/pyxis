@@ -35,7 +35,7 @@ component Tab inherits Rectangle {
         text: root.text;
         font-size: Theme.t-md;
         font-weight: root.selected ? 700 : 500;
-        color: root.selected ? Theme.bone : ta.has-hover ? Theme.bone : Theme.ash;
+        color: root.selected ? Theme.bone : ta.pressed ? Theme.bone : Theme.ash;
         vertical-alignment: center;
     }
     if root.selected: Rectangle { y: parent.height - 2px; height: 2px; border-radius: 1px; background: Theme.bone; }
@@ -103,7 +103,7 @@ export component LibraryScreen inherits Rectangle {
                     width: sl.preferred-width;
                     height: 36px;
                     border-radius: 18px;
-                    background: sa.has-hover ? Theme.raised : transparent;
+                    background: sa.pressed ? Theme.raised : transparent;
                     sl := HorizontalLayout {
                         padding-left: 10px;
                         padding-right: 10px;
@@ -136,7 +136,7 @@ export component LibraryScreen inherits Rectangle {
                     VerticalLayout {
                         spacing: 8px;
                         alignment: start;
-                        Mosaic { p: p; size: root.cell; opacity: pa.has-hover ? 0.85 : 1; }
+                        Mosaic { p: p; size: root.cell; opacity: pa.pressed ? 0.85 : 1; }
                         Text { text: p.name; font-size: Theme.t-md; font-weight: 600; color: Theme.bone; overflow: elide; }
                         Text { text: p.count + " tracks"; font-size: Theme.t-sm; color: Theme.ash; }
                     }
@@ -148,7 +148,7 @@ export component LibraryScreen inherits Rectangle {
                     height: root.cell;
                     border-radius: Theme.r-cover;
                     border-width: 1px;
-                    border-color: na.has-hover ? Theme.ash : Theme.line;
+                    border-color: na.pressed ? Theme.ash : Theme.line;
                     VerticalLayout {
                         alignment: center;
                         spacing: 8px;
