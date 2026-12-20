@@ -129,19 +129,15 @@ pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
     // The media mirror passes run on their own task, so a slow transfer never delays a
     // sync round (M20).
     let mirror = tokio::spawn(super::media::transfer::run(engine.clone(), stop.clone()));
+    // Exports and rounds tick on their own task: an export can take longer than a dial
+    // waits (a large library's first export), and this loop must keep accepting (D93).
+    let ticker = tokio::spawn(tick_loop(engine.clone(), stop.clone()));
     let incoming = Arc::new(Semaphore::new(MAX_INCOMING));
     let pairing = Arc::new(Semaphore::new(MAX_PAIRING));
     let mut tasks = JoinSet::new();
-    let mut tick = tokio::time::interval(engine.config.interval);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut busy: BTreeSet<(NodeId, AccountKey)> = BTreeSet::new();
-    let mut rounds: JoinSet<(NodeId, AccountKey)> = JoinSet::new();
-    let mut joins: JoinSet<()> = JoinSet::new();
     loop {
         tokio::select! {
             () = stop.cancelled() => break,
-            Some(done) = rounds.join_next() => { if let Ok(key) = done { busy.remove(&key); } }
-            Some(_) = joins.join_next() => {}
             Some(_) = tasks.join_next() => {}
             accepted = endpoint.accept() => {
                 let Some(incoming_connection) = accepted else { break };
@@ -165,6 +161,26 @@ pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
                     }
                 });
             }
+        }
+    }
+    control.abort();
+    mirror.abort();
+    ticker.abort();
+    endpoint.close().await;
+}
+
+/// Every interval, or when woken: export local writes, poll joins and start rounds.
+async fn tick_loop(engine: Arc<Engine>, stop: CancellationToken) {
+    let mut tick = tokio::time::interval(engine.config.interval);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut busy: BTreeSet<(NodeId, AccountKey)> = BTreeSet::new();
+    let mut rounds: JoinSet<(NodeId, AccountKey)> = JoinSet::new();
+    let mut joins: JoinSet<()> = JoinSet::new();
+    loop {
+        tokio::select! {
+            () = stop.cancelled() => break,
+            Some(done) = rounds.join_next() => { if let Ok(key) = done { busy.remove(&key); } }
+            Some(_) = joins.join_next() => {}
             _ = tick.tick() => {
                 tick_once(&engine, &mut busy, &mut rounds, &mut joins).await;
             }
@@ -173,9 +189,6 @@ pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
             }
         }
     }
-    control.abort();
-    mirror.abort();
-    endpoint.close().await;
 }
 
 async fn tick_once(

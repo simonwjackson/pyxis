@@ -312,6 +312,10 @@ impl Engine {
             return Ok(0);
         };
         let local_id = AccountId::new(&local);
+        if !self.config.export_delay.is_zero() {
+            // Runs on the blocking pool, never on a runtime thread.
+            std::thread::sleep(self.config.export_delay);
+        }
         let mut exports = Vec::new();
         for domain in &self.domains {
             let values = domain.export(&local_id).map_err(|e| e.0)?;

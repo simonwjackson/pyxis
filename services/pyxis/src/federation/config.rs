@@ -32,6 +32,9 @@ pub struct FederationConfig {
     /// Pause before each record a round sends. Default 0. Tests use it to hold a round
     /// open long enough to cut it; it is a real setting, not a test double.
     pub send_delay: Duration,
+    /// Pause at the start of each export pass. Default 0. Tests use it to make the export
+    /// as slow as a large library's first export (D93); it is a real setting.
+    pub export_delay: Duration,
     /// Send every held record each round, ignoring the peer's summary. Default off. Tests
     /// use it to prove that import is idempotent under full replay.
     pub replay_all: bool,
@@ -82,6 +85,7 @@ impl FederationConfig {
         };
         let interval = millis("PYXIS_FEDERATION_INTERVAL_MS", 2000)?.max(Duration::from_millis(20));
         let send_delay = millis("PYXIS_FEDERATION_SEND_DELAY_MS", 0)?;
+        let export_delay = millis("PYXIS_FEDERATION_EXPORT_DELAY_MS", 0)?;
         let invite_lifetime = match env.get("PYXIS_FEDERATION_INVITE_SECONDS") {
             Some(value) => Duration::from_secs(value.parse::<u64>().map_err(|_| {
                 format!("PYXIS_FEDERATION_INVITE_SECONDS '{value}' is not a number")
@@ -110,6 +114,7 @@ impl FederationConfig {
             round_limit,
             invite_lifetime,
             send_delay,
+            export_delay,
             replay_all,
             pause_file,
             media: super::media::config::MediaConfig::from_env(env)?,
