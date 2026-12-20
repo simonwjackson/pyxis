@@ -789,7 +789,14 @@ impl Engine {
                 .log
                 .iter()
                 .filter(|r| !binding.roster.authorized(&r.author, r.seq))
-                .map(|r| json!({ "author": r.author.to_string(), "seq": r.seq, "domain": r.domain, "key": r.key }))
+                .map(|r| {
+                    let value = self
+                        .domains
+                        .iter()
+                        .find(|d| d.name() == r.domain)
+                        .map_or(Value::Null, |d| d.describe(&r.value));
+                    json!({ "author": r.author.to_string(), "seq": r.seq, "domain": r.domain, "key": r.key, "value": value })
+                })
                 .collect();
             let equivocations: Vec<Value> = binding
                 .evidence

@@ -16,7 +16,8 @@ use crate::api::AppState;
 use crate::federation::domain::alternative_id;
 use crate::rpc::contract::{
     ConflictResolveOutcome, ConflictResolveRequest, ConflictsListOutcome, LibrarySnapshotOutcome,
-    RpcConflict, RpcConflictAlternative, RpcConflictResolution, RpcLibrarySnapshot, RpcRetiredId,
+    RpcConflict, RpcConflictAlternative, RpcConflictResolution, RpcLibrarySnapshot,
+    RpcPostRemovalRecord, RpcRetiredId,
 };
 use crate::rpc::contract::{JournalEvent, RpcFailure, RpcResponse};
 
@@ -75,8 +76,28 @@ fn open(state: &AppState, auth: &AuthContext) -> Result<Vec<(RpcConflict, Seat)>
                     key: key.clone(),
                     reason: entry["reason"].as_str().unwrap_or_default().to_string(),
                     alternatives,
+                    post_removal: None,
                 };
                 out.insert((domain, key), (conflict, Seat::Engine(account)));
+            }
+            for (key, record) in cut_listens(state, auth, &listed)? {
+                out.entry(("listen".into(), key.clone()))
+                    .or_insert_with(|| {
+                        (
+                            RpcConflict {
+                                domain: "listen".into(),
+                                key: key.clone(),
+                                reason: format!("event {key}: a removed core wrote it after its removal's cut; this core keeps it as evidence and does not count it"),
+                                alternatives: Vec::new(),
+                                post_removal: None,
+                            },
+                            Seat::Engine(account),
+                        )
+                    })
+                    .0
+                    .post_removal
+                    .get_or_insert_with(Vec::new)
+                    .push(record);
             }
         }
     }
@@ -100,12 +121,59 @@ fn open(state: &AppState, auth: &AuthContext) -> Result<Vec<(RpcConflict, Seat)>
                             .iter()
                             .map(|v| alternative(v, None))
                             .collect(),
+                        post_removal: None,
                     },
                     Seat::Local,
                 )
             });
     }
     Ok(out.into_values().collect())
+}
+
+/// Listens a removed core wrote past its removal's cut that this core's journal lacks
+/// (limit B, D103): the post-removal records of the engine's listing, with the event id,
+/// device and time of each. A listen this core holds anyway (projected before the removal,
+/// or sent again by its client) is not missing and is not listed.
+fn cut_listens(
+    state: &AppState,
+    auth: &AuthContext,
+    listed: &Value,
+) -> Result<Vec<(String, RpcPostRemovalRecord)>, RpcFailure> {
+    let mut out = Vec::new();
+    for entry in listed["postRemoval"].as_array().into_iter().flatten() {
+        if entry["domain"] != crate::federation::listen_domain::DOMAIN {
+            continue;
+        }
+        let key = entry["key"].as_str().unwrap_or_default().to_string();
+        // A resolution record carries its chosen event under `resolved`.
+        let value = entry["value"].get("resolved").unwrap_or(&entry["value"]);
+        let Ok(event) = serde_json::from_value::<JournalEvent>(value.clone()) else {
+            continue;
+        };
+        let held = state
+            .listen
+            .event(&auth.account_id, &key)
+            .map_err(listen_failure)?;
+        if held.is_some() {
+            continue;
+        }
+        let (device_id, at) = match event {
+            JournalEvent::TrackPlayed(e) => (Some(e.device_id), e.listened_at),
+            JournalEvent::StationSession(e) => (Some(e.device_id), e.started_at),
+            JournalEvent::Capture(e) => (e.device_id, e.captured_at),
+        };
+        let record = RpcPostRemovalRecord {
+            author: entry["author"].as_str().unwrap_or_default().to_string(),
+            seq: entry["seq"]
+                .as_u64()
+                .map_or(u32::MAX, |s| u32::try_from(s).unwrap_or(u32::MAX)),
+            event_id: key.clone(),
+            device_id,
+            at,
+        };
+        out.push((key, record));
+    }
+    Ok(out)
 }
 
 pub(super) fn list(state: &AppState, auth: &AuthContext) -> RpcResponse {

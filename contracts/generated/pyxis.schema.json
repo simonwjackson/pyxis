@@ -4948,10 +4948,20 @@
           "type": "string"
         },
         "alternatives": {
-          "description": "Empty when the conflict cannot be settled by a choice (an id another local\naccount holds).",
+          "description": "Empty when the conflict cannot be settled by a choice (an id another local\naccount holds, or a write only a removed core made).",
           "type": "array",
           "items": {
             "$ref": "#/$defs/RpcConflictAlternative"
+          }
+        },
+        "postRemoval": {
+          "description": "Writes a removed core made past the point its removal cut (partition limit B,\nD103). This core keeps them as evidence and never shows or counts them, so a listen\nlisted here is missing from this core's journal. Absent when there are none.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/RpcPostRemovalRecord"
           }
         }
       },
@@ -4987,6 +4997,44 @@
       "required": [
         "id",
         "value"
+      ]
+    },
+    "RpcPostRemovalRecord": {
+      "description": "One record a removed core wrote after its removal's cut (D103).",
+      "type": "object",
+      "properties": {
+        "author": {
+          "description": "The removed core (node id) that wrote it.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "Its position in that core's log.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "eventId": {
+          "description": "The listen's public event id.",
+          "type": "string"
+        },
+        "deviceId": {
+          "description": "The device that sent the listen, when the event names one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "description": "When the listen happened (`listenedAt`, a station session's `startedAt`, a\ncapture's `capturedAt`).",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "author",
+        "seq",
+        "eventId",
+        "at"
       ]
     },
     "ConflictResolveOutcome": {

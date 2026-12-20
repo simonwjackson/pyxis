@@ -188,8 +188,37 @@ pub(super) fn a_resolved_collision_stays_listed() -> Plan {
     )
 }
 
+/// Limit B, the pattern of seeds 267, 2966, 3389, 4761 and 9632 (generator 3): a core's
+/// listen reaches one survivor, the core goes for good, and the other survivor, which never
+/// received the listen, removes it below that listen. The member that lacks the listen
+/// must show it to a person in `account.conflicts.list` as a post-removal record with its
+/// event id, device and time (D103); the oracle accepts the outcome only then.
+pub(super) fn a_cut_listen_is_listed_where_it_is_missing() -> Plan {
+    plan(
+        267,
+        3,
+        vec![
+            Step::Listen {
+                client: 0,
+                kind: ListenKind::Distinct,
+            },
+            Step::Round { from: 0, to: 1 },
+            Step::Destroy { core: 0 },
+            Step::Remove {
+                core: 1,
+                account: 0,
+                target: 0,
+            },
+        ],
+    )
+}
+
 pub(super) fn all() -> Vec<(&'static str, Plan)> {
     vec![
+        (
+            "B:a_cut_listen_is_listed_where_it_is_missing",
+            a_cut_listen_is_listed_where_it_is_missing(),
+        ),
         (
             "G:restored_disk_hears_a_stale_member_first",
             restored_disk_hears_a_stale_member_first(),

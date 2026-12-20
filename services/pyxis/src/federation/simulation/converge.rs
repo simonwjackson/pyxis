@@ -101,10 +101,7 @@ impl World {
                     self.oracle.limit("collision.listedNotImported");
                 } else if by_removed {
                     self.oracle.limit("B.removedCoresWriteKeptByStaleMember");
-                } else if self
-                    .post_removal_on(a, m, &id, &acks.iter().map(|x| x.core).collect())
-                    .await
-                {
+                } else if self.post_removal_on(a, m, &id, &acks).await {
                     // Limit B exactly as documented: the writer was removed, and this member
                     // holds the write as post-removal evidence (a survivor removed a gone
                     // core before it held all of its writes).
@@ -430,7 +427,20 @@ impl World {
                 let two_sent = entry["domain"] == "listen" && self.payloads_sent(a, key) >= 2;
                 // A release waiting for a busy or missing target is listed by design (D63).
                 let waiting = entry["domain"] == "sessions" && key.starts_with("release/");
-                if !collision && !waiting && !two_sent {
+                // A listen only a removed core wrote past its cut (limit B, D103): real when
+                // every named author is a core the oracle removed.
+                let removed: BTreeSet<String> = self.oracle.ever_removed[a]
+                    .iter()
+                    .map(|&c| self.node(c).to_string())
+                    .collect();
+                let cut = entry["postRemoval"].as_array().is_some_and(|records| {
+                    !records.is_empty()
+                        && records.iter().all(|r| {
+                            r["eventId"] == key
+                                && r["author"].as_str().is_some_and(|x| removed.contains(x))
+                        })
+                });
+                if !collision && !waiting && !two_sent && !cut {
                     self.oracle.violate(
                         step,
                         "everyListedConflictIsReal",
@@ -646,14 +656,18 @@ impl World {
 }
 
 impl World {
-    /// Member `m` lists a post-removal record of `key` by one of `writers`, all removed.
+    /// Member `m` holds a post-removal record of listen `key` by one of its writers, all
+    /// removed, and shows it to a person: `account.conflicts.list` names it with the
+    /// author, event id, device and time of an acknowledged payload (D103), and readiness
+    /// counts it under `conflicts` (D90). Internal state alone is not accepted.
     async fn post_removal_on(
         &self,
         a: usize,
         m: usize,
         key: &str,
-        writers: &BTreeSet<usize>,
+        acks: &[super::oracle::ListenAck],
     ) -> bool {
+        let writers: BTreeSet<usize> = acks.iter().map(|x| x.core).collect();
         if writers
             .iter()
             .any(|c| !self.oracle.ever_removed[a].contains(c))
@@ -673,9 +687,21 @@ impl World {
             .into_iter()
             .flatten()
             .any(|r| r["key"] == key && r["author"].as_str().is_some_and(|x| nodes.contains(x)));
-        // The evidence must also be visible to a person: readiness counts it under
-        // `conflicts` (D90). Internal state alone is not accepted.
-        let local = self.accounts[a].local[&m].clone();
+        let public = self
+            .conflicts_on(a, m)
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter(|e| e["domain"] == "listen" && e["key"] == key)
+            .flat_map(|e| e["postRemoval"].as_array().cloned().unwrap_or_default())
+            .any(|r| {
+                r["eventId"] == key
+                    && r["author"].as_str().is_some_and(|x| nodes.contains(x))
+                    && acks.iter().any(|ack| {
+                        ack.payload["deviceId"] == r["deviceId"]
+                            && ack.payload["listenedAt"] == r["at"]
+                    })
+            });
         let Ok(ready) = self.cores[m]
             .operate(json!({ "op": "readiness", "account": local }))
             .await
@@ -687,6 +713,6 @@ impl World {
             .into_iter()
             .flatten()
             .any(|c| c["check"] == "conflicts" && c["count"].as_u64().is_some_and(|n| n > 0));
-        internal && visible
+        internal && public && visible
     }
 }

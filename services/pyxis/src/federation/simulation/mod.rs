@@ -90,6 +90,15 @@ fn found_defects_stay_fixed() {
                 describe(&outcome)
             );
         }
+        if name.starts_with("B:") {
+            assert!(
+                outcome
+                    .limits
+                    .contains_key("B.removalCutAWriteAnotherMemberHeld"),
+                "{name}: {}",
+                describe(&outcome)
+            );
+        }
     }
 }
 

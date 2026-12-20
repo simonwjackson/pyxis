@@ -111,7 +111,9 @@ the merge rule; the deletion rule; how a conflict is read; the recovery path.
 - Merge: a record per (author, event id) with an independent basis. Records with equal
   canonical content are one event. Each core counts it once.
 - Deletion: none. The journal is append-only. A removed member's later records are kept
-  as evidence and not projected; a projected row is never retracted (limit B).
+  as evidence and not projected; a projected row is never retracted (limit B). A core
+  whose journal lacks such a listen lists it in `account.conflicts.list` with its
+  post-removal records (D103).
 - Conflict: two authorized records with one event id and different canonical content.
   `pyxis federation conflicts --account <id>` lists both payloads with their authors.
   Each core keeps the payload it committed first in `listenEvents`. Neither payload is
@@ -605,7 +607,7 @@ Evidence a federation stage must respect, and what stage 2 changed (D59):
 | `auth.device.continue` | a pairing code issued on this core | local token for a replicated, unrevoked device of the account, once (D59) |
 | `auth.device.revoke` | local principal (`account:admin`) | deletes the local token and replicates the revocation (D59) |
 | `account.create`, `account.list`, `account.settings.*` | local | settings account scope in stage 2 |
-| `account.conflicts.list`, `account.conflict.resolve` | local principal (`account:read`, `account:admin`) | read the engine's open conflicts for the caller's binding plus local listen evidence; resolve through `Engine::resolve` (D59) |
+| `account.conflicts.list`, `account.conflict.resolve` | local principal (`account:read`, `account:admin`) | read the engine's open conflicts for the caller's binding plus local listen evidence, and listens a removal cut that this core lacks (`postRemoval`, D103); resolve through `Engine::resolve` (D59) |
 | `library.albums.snapshot` | local principal (`library:read`) | every album plus every `libraryRetired` tombstone; clients delete only what it names (D59) |
 | `library.*` writes | local principal | register edits with captured basis (D54), exported after commit |
 | `session.*` | host | stage 3: views read-only, handoff pulled by the target (D61, D62) |
@@ -895,6 +897,16 @@ forwarded write: C's listen reaches A through B alone, while A was down when C w
 A removed member that admits a joiner without knowing it was removed is the same limit:
 the joiner and its writes are accepted by that member and by nobody who knows the removal
 (`an_admission_by_a_removed_member_is_never_accepted`).
+The cut is visible where the write is missing (D103): a member whose journal lacks a
+listen that a removed core wrote past its removal's `until` lists it in
+`account.conflicts.list` as a `listen` entry with `postRemoval` records (author, seq,
+event id, device, time) and no alternatives, and readiness counts it under `conflicts`.
+The same happens when a removal cuts a write that another survivor already held: a core's
+listen reaches one survivor, the core goes, and a survivor that never received it removes
+the core below it (campaign seeds 267, 2966, 3389, 4761 and 9632 under
+`pyxis-fedsim-gen-3`; the plan `a_cut_listen_is_listed_where_it_is_missing` in
+`federation/simulation/regressions.rs`). The removal is what must wait to keep that
+listen everywhere: remove a gone core after a sync round between the survivors (D98).
 
 **C. A write stored only on a destroyed disk is lost.** Counterexample, reproduced by
 `a_write_on_a_destroyed_disk_is_lost_and_readiness_said_so`: A and B share an account.

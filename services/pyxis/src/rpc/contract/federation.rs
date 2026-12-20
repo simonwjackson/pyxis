@@ -35,8 +35,32 @@ pub struct RpcConflict {
     pub key: String,
     pub reason: String,
     /// Empty when the conflict cannot be settled by a choice (an id another local
-    /// account holds).
+    /// account holds, or a write only a removed core made).
     pub alternatives: Vec<RpcConflictAlternative>,
+    /// Writes a removed core made past the point its removal cut (partition limit B,
+    /// D103). This core keeps them as evidence and never shows or counts them, so a listen
+    /// listed here is missing from this core's journal. Absent when there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_removal: Option<Vec<RpcPostRemovalRecord>>,
+}
+
+/// One record a removed core wrote after its removal's cut (D103).
+#[typeshare]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RpcPostRemovalRecord {
+    /// The removed core (node id) that wrote it.
+    pub author: String,
+    /// Its position in that core's log.
+    pub seq: u32,
+    /// The listen's public event id.
+    pub event_id: String,
+    /// The device that sent the listen, when the event names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+    /// When the listen happened (`listenedAt`, a station session's `startedAt`, a
+    /// capture's `capturedAt`).
+    pub at: String,
 }
 
 #[typeshare]
