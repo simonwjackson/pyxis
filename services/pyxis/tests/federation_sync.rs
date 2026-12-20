@@ -193,8 +193,15 @@ async fn a_lost_answer_or_a_restart_mid_round_only_repeats_work() {
         a.ok(json!({ "op": "readiness", "account": ACCOUNT })).await["unsentWrites"] == 0
     })
     .await;
-    assert_eq!(
-        readiness["ready"], false,
-        "library, media and sessions are not federated yet"
-    );
+    // Media is federated (M20): its checks report counts, never `notFederated`. With no
+    // media and no tracks they hold, so `ready` now depends only on the other checks.
+    for check in readiness["checks"].as_array().unwrap() {
+        if matches!(
+            check["check"].as_str(),
+            Some("unreplicatedPermittedBytes" | "excludedOrUnavailableTracks")
+        ) {
+            assert_ne!(check["status"], "notFederated", "{readiness}");
+            assert_eq!(check["ok"], true, "{readiness}");
+        }
+    }
 }
