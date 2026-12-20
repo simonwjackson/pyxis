@@ -52,6 +52,7 @@ component AvailStrip inherits Rectangle {
 
 export component TrackRow inherits Rectangle {
     in property <Track> track;
+    callback play();
     in property <bool> wide;
     in property <bool> playing;
     in property <color> tint;
@@ -114,15 +115,27 @@ export component TrackRow inherits Rectangle {
         }
         IconButton { y: (parent.height - self.height) / 2; icon: "more"; size: 18px; }
     }
-    ta := TouchArea { }
+    ta := TouchArea {
+        z: -1;
+        clicked => { if (!root.off) { root.play(); } }
+    }
 }
 
 component Actions inherits HorizontalLayout {
     in property <bool> roomy;
+    in property <Album> album;
+    in property <[Track]> tracks;
+    property <bool> current: Player.is-current(root.album);
     spacing: 10px;
     alignment: start;
-    PillButton { text: "Play"; icon: "play"; primary: true; h: 44px; }
-    if root.roomy: PillButton { text: "Shuffle"; icon: "shuffle"; h: 44px; }
+    PillButton {
+        text: root.current && Player.playing ? "Pause" : root.current ? "Resume" : "Play";
+        icon: root.current && Player.playing ? "pause" : "play";
+        primary: true;
+        h: 44px;
+        clicked => { if (root.current) { Player.toggle(); } else { Player.play-tracks(root.album, root.tracks, 0); } }
+    }
+    if root.roomy: PillButton { text: "Shuffle"; icon: "shuffle"; h: 44px; clicked => { Player.shuffle = true; Player.play-tracks(root.album, root.tracks, 0); } }
     if root.roomy: PillButton { text: "Start station"; icon: "station"; h: 44px; }
     if !root.roomy: IconButton { y: (parent.height - self.height) / 2; icon: "shuffle"; size: 22px; }
     IconButton {
@@ -265,7 +278,7 @@ export component AlbumScreen inherits Rectangle {
                         horizontal-stretch: 1;
                         Meta { album: root.album; title-size: root.title-size; tracks: root.tracks; w: root.cw - 2 * root.pad - root.cover - 28px; lines: root.short ? 1 : 3; }
                         if !root.short: Availability { album: root.album; tracks: root.tracks; }
-                        if root.short: Actions { roomy: root.cw >= 560px; }
+                        if root.short: Actions { roomy: root.cw >= 560px; album: root.album; tracks: root.tracks; }
                     }
                 }
                 if !root.side: VerticalLayout {
@@ -288,14 +301,15 @@ export component AlbumScreen inherits Rectangle {
                     Meta { album: root.album; title-size: root.title-size; tracks: root.tracks; w: root.cw - 2 * root.pad; }
                     Availability { album: root.album; tracks: root.tracks; }
                 }
-                if !root.short: Actions { roomy: root.cw >= 560px; }
+                if !root.short: Actions { roomy: root.cw >= 560px; album: root.album; tracks: root.tracks; }
                 if root.short: Availability { album: root.album; tracks: root.tracks; }
                 Tags { tags: root.album.tags; }
             }
             Rectangle { height: 1px; background: Theme.line; }
             Rectangle { height: 8px; }
-            for t in root.tracks: TrackRow {
+            for t[i] in root.tracks: TrackRow {
                 track: t;
+                play => { Player.play-tracks(root.album, root.tracks, i); }
                 wide: root.wide-rows;
                 tint: root.album.tint;
                 playing: Player.active && root.album.id == Player.album.id && t.n == Player.track-n;
@@ -334,7 +348,14 @@ export component AlbumScreen inherits Rectangle {
                 overflow: elide;
                 horizontal-stretch: 1;
             }
-            PillButton { y: (parent.height - self.height) / 2; text: "Play"; icon: "play"; primary: true; h: 36px; }
+            PillButton {
+                y: (parent.height - self.height) / 2;
+                text: Player.is-current(root.album) && Player.playing ? "Pause" : "Play";
+                icon: Player.is-current(root.album) && Player.playing ? "pause" : "play";
+                primary: true;
+                h: 36px;
+                clicked => { if (Player.is-current(root.album)) { Player.toggle(); } else { Player.play-tracks(root.album, root.tracks, 0); } }
+            }
         }
     }
 }

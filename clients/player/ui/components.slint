@@ -2,7 +2,7 @@
 import { Theme } from "tokens.slint";
 import { Icon } from "icons.slint";
 import { Album } from "types.slint";
-import { Nav } from "state.slint";
+import { Nav, Player } from "state.slint";
 
 // An album cover. Without artwork it shows the album's tint with a disc mark, so the
 // gap reads as "no artwork yet", not as a broken image.
@@ -204,17 +204,27 @@ export component AlbumCard inherits Rectangle {
                 art: root.album.art;
                 has-art: root.album.has-art;
                 tint: root.album.tint;
+                opacity: touch.has-hover ? 0.88 : 1;
+                animate opacity { duration: 120ms; }
             }
-            if touch.has-hover: Rectangle {
+            Rectangle {
+                property <bool> show: touch.has-hover || pb.has-hover || (root.playing && Player.playing);
+                opacity: self.show ? 1 : 0;
+                animate opacity { duration: 140ms; }
                 x: parent.width - self.width - 8px;
-                y: parent.height - self.height - 8px;
+                y: parent.height - self.height - (self.show ? 8px : 2px);
+                animate y { duration: 140ms; easing: ease-out; }
                 width: 44px;
                 height: 44px;
                 border-radius: 22px;
-                background: Theme.bone;
+                background: pb.has-hover ? #FFFFFF : Theme.bone;
                 drop-shadow-blur: 12px;
                 drop-shadow-color: #00000080;
-                Icon { name: "play"; size: 20px; color: Theme.on-bone; }
+                Icon { name: root.playing && Player.playing ? "pause" : "play"; size: 20px; color: Theme.on-bone; }
+                pb := TouchArea {
+                    enabled: parent.show;
+                    clicked => { if (root.playing) { Player.toggle(); } else { Player.play-album(root.album); } }
+                }
             }
         }
         VerticalLayout {

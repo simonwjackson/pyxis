@@ -207,7 +207,7 @@ export component PlaylistScreen inherits Rectangle {
                 spacing: 0;
                 Rectangle { height: 1px; background: Theme.line; }
                 Rectangle { height: 8px; }
-                for t in More.bookmarks: TrackRow { track: t; wide: root.cw >= 640px; tint: Player.album.tint; }
+                for t[i] in More.bookmarks: TrackRow { track: t; wide: root.cw >= 640px; tint: Player.album.tint; play => { Player.play-tracks(Library.all[0], More.bookmarks, i); } }
             }
         }
     }

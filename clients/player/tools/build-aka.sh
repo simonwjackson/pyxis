@@ -20,7 +20,7 @@ PYXIS_UI_MAIN=$HOME/pyxis-ui/ui/main.slint SLINT_LIVE_PREVIEW=1 \
 	timeout 3600 nice -n 10 nix shell $pkgs -c cargo build --features slint/live-preview -j 6
 libs=$(nix build --no-link --print-out-paths nixpkgs#wayland nixpkgs#libxkbcommon nixpkgs#libGL nixpkgs#fontconfig.lib nixpkgs#freetype | sed 's|$|/lib|' | paste -sd:)
 mkdir -p ~/pyxis-ui/bin
-cp target/debug/pyxis-player ~/pyxis-ui/bin/pyxis-player.bin
+cp target/debug/pyxis-player ~/pyxis-ui/bin/pyxis-player.new && mv -f ~/pyxis-ui/bin/pyxis-player.new ~/pyxis-ui/bin/pyxis-player.bin
 cat > ~/pyxis-ui/bin/pyxis-player <<WRAP
 #!/usr/bin/env bash
 # Libraries winit and femtovg open at run time.

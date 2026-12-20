@@ -1,7 +1,7 @@
 // App state: where you are, and what is sounding. The Rust app (src/main.rs) drives
 // playback: the clock, next and previous, the queue. A real client fills these from
 // session.list and the realtime `sessions` topic.
-import { Album, Avail } from "types.slint";
+import { Album, Avail, Track } from "types.slint";
 import { Library, Mock } from "fixtures.slint";
 
 export struct QueueItem {
@@ -71,8 +71,12 @@ export global Player {
     callback seek(float);
     callback queue-move(int, int);
     callback play-queue-item(int);
+    // Replace the queue with these tracks of this album and start at index `start`.
+    callback play-tracks(Album, [Track], int);
+    callback play-album(Album);
 
     public function toggle() { self.playing = !self.playing; }
+    public pure function is-current(a: Album) -> bool { return self.active && a.id == self.album.id; }
 
     public pure function clock(ms: int) -> string {
         if (ms < 0) { return "–:––"; }

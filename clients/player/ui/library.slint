@@ -154,7 +154,7 @@ export component LibraryScreen inherits Rectangle {
                 padding-right: root.pad;
                 spacing: 0;
                 Text { text: "Tracks you bookmarked, newest first"; font-size: Theme.t-sm; color: Theme.ash; height: 36px; }
-                for t in More.bookmarks: TrackRow { track: t; wide: root.cw >= 640px; tint: Player.album.tint; }
+                for t[i] in More.bookmarks: TrackRow { track: t; wide: root.cw >= 640px; tint: Player.album.tint; play => { Player.play-tracks(Library.all[0], More.bookmarks, i); } }
             }
             if root.empty && LibraryView.tab == "albums": Rectangle {
                 height: max(320px, root.ch - 120px);

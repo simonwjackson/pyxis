@@ -12,19 +12,23 @@ slint::include_modules!();
 /// One queued track: the album it comes from (a library id) and how it plays.
 #[derive(Clone)]
 struct Queued {
-    album: &'static str,
-    title: &'static str,
+    album: Album,
+    title: SharedString,
+    artist: SharedString,
     n: i32,
     ms: i32,
     avail: Avail,
-    place: &'static str,
+    place: SharedString,
 }
 
-fn q(album: &'static str, n: i32, title: &'static str, ms: i32, avail: Avail, place: &'static str) -> Queued {
-    Queued { album, title, n, ms, avail, place }
+/// A fixture queue entry, resolved against the library when the app starts.
+struct Seed(&'static str, i32, &'static str, i32, Avail, &'static str);
+
+fn q(album: &'static str, n: i32, title: &'static str, ms: i32, avail: Avail, place: &'static str) -> Seed {
+    Seed(album, n, title, ms, avail, place)
 }
 
-fn fake_queue() -> Vec<Queued> {
+fn fake_queue() -> Vec<Seed> {
     use Avail::*;
     vec![
         q("sunbather", 1, "Dream House", 554_000, Local, "FLAC 24/96"),
@@ -56,31 +60,57 @@ fn find_album(app: &AppWindow, id: &str) -> Option<Album> {
     app.global::<Library>().get_all().iter().find(|a| a.id == id)
 }
 
+fn resolve(app: &AppWindow, seeds: Vec<Seed>) -> Vec<Queued> {
+    seeds
+        .into_iter()
+        .filter_map(|Seed(id, n, title, ms, avail, place)| {
+            let album = find_album(app, id)?;
+            Some(Queued { artist: album.artist.clone(), album, title: title.into(), n, ms, avail, place: place.into() })
+        })
+        .collect()
+}
+
+/// "4:28" or "1:02:03" to milliseconds.
+fn parse_clock(s: &str) -> i32 {
+    s.split(':').filter_map(|p| p.trim().parse::<i32>().ok()).fold(0, |acc, p| acc * 60 + p) * 1000
+}
+
+fn from_tracks(album: &Album, tracks: &ModelRc<Track>) -> Vec<Queued> {
+    tracks
+        .iter()
+        .map(|t| Queued {
+            album: album.clone(),
+            artist: if t.artist.is_empty() { album.artist.clone() } else { t.artist.clone() },
+            title: t.title.clone(),
+            n: t.n,
+            ms: if t.secs > 0 { t.secs * 1000 } else { parse_clock(&t.duration) },
+            avail: t.avail,
+            place: t.r#where.clone(),
+        })
+        .collect()
+}
+
 /// Push the current track and the rest of the queue into the UI.
 fn show(app: &AppWindow, pb: &Playback) {
     let player = app.global::<Player>();
-    let cur = &pb.queue[pb.cursor];
-    if let Some(album) = find_album(app, cur.album) {
-        player.set_album(album);
-    }
-    player.set_title(cur.title.into());
+    let Some(cur) = pb.queue.get(pb.cursor) else { return };
+    player.set_active(true);
+    player.set_album(cur.album.clone());
+    player.set_title(cur.title.clone());
     player.set_track_n(cur.n);
-    player.set_where(cur.place.into());
+    player.set_where(cur.place.clone());
     player.set_duration_ms(cur.ms);
 
     let next: Vec<QueueItem> = pb.queue[pb.cursor + 1..]
         .iter()
-        .filter_map(|t| {
-            let album = find_album(app, t.album)?;
-            Some(QueueItem {
-                title: t.title.into(),
-                artist: album.artist.clone(),
-                duration: clock(t.ms),
-                art: album.art.clone(),
-                tint: album.tint,
-                avail: t.avail,
-                r#where: t.place.into(),
-            })
+        .map(|t| QueueItem {
+            title: t.title.clone(),
+            artist: t.artist.clone(),
+            duration: clock(t.ms),
+            art: t.album.art.clone(),
+            tint: t.album.tint,
+            avail: t.avail,
+            r#where: t.place.clone(),
         })
         .collect();
     player.set_up_next(ModelRc::new(VecModel::from(next)));
@@ -99,7 +129,7 @@ fn step(pb: &mut Playback, forward: bool) {
 
 fn main() -> Result<(), slint::PlatformError> {
     let app = AppWindow::new()?;
-    let pb = Rc::new(RefCell::new(Playback { queue: fake_queue(), cursor: 2 }));
+    let pb = Rc::new(RefCell::new(Playback { queue: resolve(&app, fake_queue()), cursor: 2 }));
     show(&app, &pb.borrow());
     app.global::<Player>().set_position_ms(242_000);
 
@@ -164,6 +194,39 @@ fn main() -> Result<(), slint::PlatformError> {
         let player = app.global::<Player>();
         player.set_position_ms(0);
         player.set_playing(true);
+    });
+
+    let (w, p) = (app.as_weak(), pb.clone());
+    let start = move |app: &AppWindow, queue: Vec<Queued>, at: usize| {
+        if queue.is_empty() {
+            return;
+        }
+        {
+            let mut pb = p.borrow_mut();
+            pb.queue = queue;
+            pb.cursor = at.min(pb.queue.len() - 1);
+            if pb.queue[pb.cursor].avail == Avail::Unavailable {
+                step(&mut pb, true);
+            }
+        }
+        show(app, &p.borrow());
+        let player = app.global::<Player>();
+        player.set_position_ms(0);
+        player.set_playing(true);
+    };
+    let start = Rc::new(start);
+
+    let (w2, st) = (w.clone(), start.clone());
+    player.on_play_tracks(move |album, tracks, at| {
+        let app = w2.unwrap();
+        st(&app, from_tracks(&album, &tracks), at.max(0) as usize);
+    });
+
+    let (w2, st) = (w.clone(), start.clone());
+    player.on_play_album(move |album| {
+        let app = w2.unwrap();
+        let tracks = app.global::<Tracks>().invoke_for_album(album.id.clone());
+        st(&app, from_tracks(&album, &tracks), 0);
     });
 
     // The playback clock. A track that ends moves the queue on.
