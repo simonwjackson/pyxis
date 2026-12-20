@@ -46,6 +46,13 @@ pub enum Projection {
     Conflict(String),
 }
 
+/// The stable id of one alternative of an open conflict: the first 16 bytes of the
+/// BLAKE3 hash of its value, in hex. Equal values have one id on every core, so a person
+/// can read a conflict on one core and resolve it on another.
+pub fn alternative_id(value: &[u8]) -> String {
+    blake3::hash(value).to_hex()[..32].to_string()
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 pub struct DomainError(pub String);
@@ -91,6 +98,23 @@ pub trait Domain: Send + Sync + 'static {
             .iter()
             .map(|(key, heads)| self.project(account, key, heads))
             .collect()
+    }
+
+    /// Settle an open conflict of one key explicitly. `heads` are the key's authorized
+    /// heads (at least one); `choice` is the [`alternative_id`] a person chose. Return the
+    /// value the engine writes as a successor of every head, then projects. The result
+    /// must pass `validate`. Default: refuse, for a domain that never reports a conflict.
+    fn resolve(
+        &self,
+        _account: &AccountId,
+        _key: &str,
+        _heads: &[Head],
+        _choice: &str,
+    ) -> Result<Vec<u8>, DomainError> {
+        Err(DomainError::new(format!(
+            "domain {} has no conflicts to resolve",
+            self.name()
+        )))
     }
 
     /// How a value reads in a conflict listing. Default: UTF-8 text when it is, else

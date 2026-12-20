@@ -55,6 +55,12 @@ enum Request {
     Conflicts {
         account: String,
     },
+    Resolve {
+        account: String,
+        domain: String,
+        key: String,
+        choice: String,
+    },
     Readiness {
         account: String,
     },
@@ -101,6 +107,15 @@ async fn dispatch(engine: &Arc<Engine>, request: Request) -> Result<Value, Fault
         Request::Conflicts { account } => {
             let key = account_key(engine, &account)?;
             Ok(engine.conflicts(&key))
+        }
+        Request::Resolve {
+            account,
+            domain,
+            key,
+            choice,
+        } => {
+            let account = account_key(engine, &account)?;
+            blocking(engine, move |e| e.resolve(&account, &domain, &key, &choice)).await
         }
         Request::Readiness { account } => blocking(engine, move |e| e.readiness(&account)).await,
     }
@@ -248,6 +263,17 @@ pub enum FederationCommand {
         #[arg(long)]
         account: String,
     },
+    /// Settle one conflicting key by choosing one alternative id from `conflicts`.
+    Resolve {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        domain: String,
+        #[arg(long)]
+        key: String,
+        #[arg(long)]
+        choice: String,
+    },
     /// What would be lost if this core were switched off now.
     Readiness {
         #[arg(long)]
@@ -281,6 +307,14 @@ impl FederationCommand {
             }
             FederationCommand::Conflicts { account } => {
                 json!({ "op": "conflicts", "account": account })
+            }
+            FederationCommand::Resolve {
+                account,
+                domain,
+                key,
+                choice,
+            } => {
+                json!({ "op": "resolve", "account": account, "domain": domain, "key": key, "choice": choice })
             }
             FederationCommand::Readiness { account } => {
                 json!({ "op": "readiness", "account": account })

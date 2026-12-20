@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use crate::db::schema;
 use crate::db::store::AccountId;
 
-use super::engine::{authorized_heads, Engine, Fault};
+use super::engine::{carried, Engine, Fault};
 
 impl Engine {
     pub(crate) fn readiness(&self, local: &str) -> Result<Value, Fault> {
@@ -48,13 +48,7 @@ impl Engine {
                 .count();
             let unexported = exports
                 .iter()
-                .filter(|(domain, export)| {
-                    let records = binding.log.by_key(domain, &export.key);
-                    !records.iter().any(|r| r.value == export.value)
-                        && !authorized_heads(binding, &records)
-                            .iter()
-                            .any(|r| r.value == export.value)
-                })
+                .filter(|(domain, export)| !carried(binding, domain, export))
                 .count();
             Ok::<_, Fault>((
                 binding.account,

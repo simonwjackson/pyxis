@@ -16,11 +16,11 @@ use crate::db::store::{AccountId, Store};
 use crate::listen::ListenLog;
 
 use super::config::FederationConfig;
-use super::domain::{Domain, Head, Projection};
+use super::domain::{alternative_id, Domain, Export, Head, Projection};
 use super::identity::NodeKey;
 use super::listen_domain::ListenDomain;
 use super::membership::{self, DOMAIN as MEMBERSHIP};
-use super::records::{heads, AccountKey, Appended, NodeId, Record};
+use super::records::{heads, AccountKey, Appended, Basis, NodeId, Record, Version};
 use super::state::{Binding, State};
 
 pub type Fault = String;
@@ -240,8 +240,9 @@ impl Engine {
         })
     }
 
-    /// Write a record for every exported local value that no head and no stored
-    /// unauthorized record already carries.
+    /// Write a record for every exported local value that the log does not already carry
+    /// (see [`carried`]), then project the keys it wrote, so a local write that is
+    /// concurrent with a held head is merged or listed at once.
     pub(crate) fn export(&self, account: &AccountKey) -> Result<usize, Fault> {
         let Some(local) = self.read(|s| s.binding(account).map(|b| b.local.clone())) else {
             return Ok(0);
@@ -254,20 +255,14 @@ impl Engine {
         }
         let me = self.id();
         let node = self.node.clone();
-        self.commit(|state| {
+        let written = self.commit(|state| {
             let binding = state.binding_mut(account).ok_or("binding vanished")?;
             if !binding.roster.is_member(&me) {
-                return Ok(0);
+                return Ok(BTreeSet::new());
             }
-            let mut written = 0;
+            let mut written = BTreeSet::new();
             for (domain, export) in exports {
-                let records = binding.log.by_key(domain, &export.key);
-                let carried = records.iter().any(|r| {
-                    r.value == export.value && !binding.roster.authorized(&r.author, r.seq)
-                }) || authorized_heads(binding, &records)
-                    .iter()
-                    .any(|r| r.value == export.value);
-                if carried {
+                if carried(binding, domain, &export) {
                     continue;
                 }
                 binding.log.write(
@@ -278,9 +273,99 @@ impl Engine {
                     export.value,
                     &export.basis,
                 );
-                written += 1;
+                written.insert((domain.to_string(), export.key));
             }
             Ok(written)
+        })?;
+        if !written.is_empty() {
+            self.project(account, &written);
+        }
+        Ok(written.len())
+    }
+
+    /// Settle an open conflict of one key: the domain turns the chosen alternative into a
+    /// value, and this core writes it as a successor of every current head, then projects
+    /// the key. Refused when the heads changed since `heads_of` read them.
+    pub fn resolve(
+        &self,
+        account: &AccountKey,
+        domain_name: &str,
+        key: &str,
+        choice: &str,
+    ) -> Result<Value, Fault> {
+        let domain = self
+            .domain(domain_name)
+            .ok_or_else(|| format!("unknown domain '{domain_name}'"))?;
+        let Some(local) = self.read(|s| s.binding(account).map(|b| b.local.clone())) else {
+            return Err("unknown account".into());
+        };
+        let heads = self.heads_of(account, &domain, key);
+        if heads.is_empty() {
+            return Err(format!("no records for {domain_name} key '{key}'"));
+        }
+        let value = domain
+            .resolve(&AccountId::new(local), key, &heads, choice)
+            .map_err(|e| e.0)?;
+        domain.validate(key, &value).map_err(|e| e.0)?;
+        let parents: Vec<Version> = heads.iter().map(|h| h.version.clone()).collect();
+        let me = self.id();
+        let node = self.node.clone();
+        self.commit(|state| {
+            let binding = state.binding_mut(account).ok_or("binding vanished")?;
+            if !binding.roster.is_member(&me) {
+                return Err("this core is no longer a member of the account".into());
+            }
+            let records = binding.log.by_key(domain_name, key);
+            let mut now: Vec<&Version> = authorized_heads(binding, &records)
+                .into_iter()
+                .map(|r| &r.version)
+                .collect();
+            let mut then: Vec<&Version> = parents.iter().collect();
+            now.sort();
+            then.sort();
+            if now != then {
+                return Err("the conflict changed; read it again".into());
+            }
+            binding.log.write(
+                &node,
+                *account,
+                domain_name,
+                key,
+                value.clone(),
+                &Basis::Supersedes(parents.clone()),
+            );
+            Ok(())
+        })?;
+        let keys = BTreeSet::from([(domain_name.to_string(), key.to_string())]);
+        self.project(account, &keys);
+        Ok(json!({
+            "domain": domain_name,
+            "key": key,
+            "resolved": alternative_id(&value),
+        }))
+    }
+
+    /// The authorized heads of one key that the domain's own rule allows.
+    pub(crate) fn heads_of(
+        &self,
+        account: &AccountKey,
+        domain: &Arc<dyn Domain>,
+        key: &str,
+    ) -> Vec<Head> {
+        self.read(|s| {
+            let Some(binding) = s.binding(account) else {
+                return Vec::new();
+            };
+            let records = binding.log.by_key(domain.name(), key);
+            authorized_heads(binding, &records)
+                .into_iter()
+                .filter(|r| domain.authorize(&r.author, &r.key, &r.value))
+                .map(|r| Head {
+                    author: r.author,
+                    version: r.version.clone(),
+                    value: r.value.clone(),
+                })
+                .collect()
         })
     }
 
@@ -377,27 +462,11 @@ impl Engine {
         let local = AccountId::new(local);
         for domain in &self.domains {
             let name = domain.name();
-            let items: Vec<(String, Vec<Head>)> = self.read(|s| {
-                let Some(binding) = s.binding(account) else {
-                    return Vec::new();
-                };
-                keys.iter()
-                    .filter(|(d, _)| d == name)
-                    .map(|(_, key)| {
-                        let records = binding.log.by_key(name, key);
-                        let heads = authorized_heads(binding, &records)
-                            .into_iter()
-                            .filter(|r| domain.authorize(&r.author, &r.key, &r.value))
-                            .map(|r| Head {
-                                author: r.author,
-                                version: r.version.clone(),
-                                value: r.value.clone(),
-                            })
-                            .collect();
-                        (key.clone(), heads)
-                    })
-                    .collect()
-            });
+            let items: Vec<(String, Vec<Head>)> = keys
+                .iter()
+                .filter(|(d, _)| d == name)
+                .map(|(_, key)| (key.clone(), self.heads_of(account, domain, key)))
+                .collect();
             if items.is_empty() {
                 continue;
             }
@@ -483,16 +552,23 @@ impl Engine {
         self.project_all(account);
     }
 
-    /// Open conflicts of one account: concurrent different heads, projection conflicts,
-    /// post-removal records and equivocations.
+    /// Open conflicts of one account: keys whose projection reported a conflict (with
+    /// their different heads, each with its [`alternative_id`]), post-removal records and
+    /// equivocations. Different heads that the domain merged cleanly are not a conflict.
     pub fn conflicts(&self, account: &AccountKey) -> Value {
-        let projected: Vec<Value> = self
+        let open: BTreeMap<(String, String), String> = self
             .conflicts
             .lock()
             .expect("conflicts poisoned")
             .iter()
             .filter(|((acct, _, _), _)| acct == account)
-            .map(|((_, domain, key), reason)| json!({ "domain": domain, "key": key, "reason": reason }))
+            .map(|((_, domain, key), reason)| ((domain.clone(), key.clone()), reason.clone()))
+            .collect();
+        let projected: Vec<Value> = open
+            .iter()
+            .map(
+                |((domain, key), reason)| json!({ "domain": domain, "key": key, "reason": reason }),
+            )
             .collect();
         self.read(|s| {
             let Some(binding) = s.binding(account) else {
@@ -501,13 +577,20 @@ impl Engine {
             let mut heads_out = Vec::new();
             for domain in &self.domains {
                 for key in binding.log.keys(domain.name()) {
+                    if !open.contains_key(&(domain.name().to_string(), key.clone())) {
+                        continue;
+                    }
                     let records = binding.log.by_key(domain.name(), &key);
                     let heads = authorized_heads(binding, &records);
                     let distinct: BTreeSet<&[u8]> = heads.iter().map(|r| r.value.as_slice()).collect();
                     if distinct.len() > 1 {
                         let values: Vec<Value> = heads
                             .iter()
-                            .map(|r| json!({ "author": r.author.to_string(), "value": domain.describe(&r.value) }))
+                            .map(|r| json!({
+                                "id": alternative_id(&r.value),
+                                "author": r.author.to_string(),
+                                "value": domain.describe(&r.value),
+                            }))
                             .collect();
                         heads_out.push(json!({ "domain": domain.name(), "key": key, "heads": values }));
                     }
@@ -531,6 +614,27 @@ impl Engine {
                 "equivocations": equivocations,
             })
         })
+    }
+}
+
+/// Whether the log already carries an exported value. An independent value (an append) is
+/// carried by any record of its key, so a value that a resolution superseded is never
+/// written again. A successor value is carried only by a current authorized head. A value
+/// held only in a stored post-removal record is carried too, so a removed peer's write
+/// cannot be laundered by re-authoring it.
+pub(crate) fn carried(binding: &Binding, domain: &str, export: &Export) -> bool {
+    let records = binding.log.by_key(domain, &export.key);
+    if records
+        .iter()
+        .any(|r| r.value == export.value && !binding.roster.authorized(&r.author, r.seq))
+    {
+        return true;
+    }
+    match export.basis {
+        Basis::Independent => records.iter().any(|r| r.value == export.value),
+        Basis::Supersedes(_) => authorized_heads(binding, &records)
+            .iter()
+            .any(|r| r.value == export.value),
     }
 }
 

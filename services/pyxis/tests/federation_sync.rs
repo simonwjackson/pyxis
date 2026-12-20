@@ -128,6 +128,27 @@ async fn a_conflicting_listen_is_listed_on_both_cores_and_counted_once() {
     );
     let readiness = a.ok(json!({ "op": "readiness", "account": ACCOUNT })).await;
     assert_eq!(readiness["checks"][5]["ok"], false, "{readiness}");
+    // Each alternative has an id that is equal on both cores.
+    let listed = a.ok(json!({ "op": "conflicts", "account": ACCOUNT })).await;
+    let ids = |conflicts: &serde_json::Value| -> Vec<String> {
+        let mut ids: Vec<String> = conflicts["conflicts"][0]["heads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["id"].as_str().unwrap().to_string())
+            .collect();
+        ids.sort();
+        ids
+    };
+    let on_b = b.ok(json!({ "op": "conflicts", "account": ACCOUNT })).await;
+    assert_eq!(ids(&listed), ids(&on_b));
+    let choice = ids(&listed)[0].clone();
+    let resolved = a
+        .control(json!({ "op": "resolve", "account": ACCOUNT, "domain": "listen", "key": id, "choice": choice }))
+        .await;
+    // The default hook refuses: the listen domain gains its resolve in U71.
+    let error = resolved.expect_err("the listen domain has no resolve yet");
+    assert!(error.contains("no conflicts to resolve"), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

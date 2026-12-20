@@ -344,9 +344,15 @@ pub trait Domain: Send + Sync + 'static {
     /// Many keys at once (one imported batch, at most 256). Override to commit them in
     /// one store write; default: `project` per key.
     fn project_batch(&self, account: &AccountId, items: &[(String, Vec<Head>)]) -> Vec<Result<Projection, DomainError>>;
+    /// Settle an open conflict explicitly: turn the chosen alternative into the value the
+    /// engine writes as a successor of every head. Default: refuse (stage 2, see below).
+    fn resolve(&self, account: &AccountId, key: &str, heads: &[Head], choice: &str) -> Result<Vec<u8>, DomainError>;
     /// How a value reads in `conflicts`. Default: JSON if it parses, else text or size.
     fn describe(&self, value: &[u8]) -> serde_json::Value;
 }
+
+/// The id of one alternative: hex of the first 16 bytes of BLAKE3(value).
+pub fn alternative_id(value: &[u8]) -> String;
 
 pub struct Export { pub key: String, pub value: Vec<u8>, pub basis: Basis }
 pub enum Basis {
@@ -362,9 +368,23 @@ pub enum Projection { Applied, Unchanged, Conflict(String) }
 Rules for a domain:
 
 - Export is how a local write enters federation. The engine writes a new record only when
-  no authorized head, and no stored post-removal record, already carries the exported
-  value. So a value the projector wrote is never exported again as a local write, and a
-  removed peer's write cannot be laundered by re-authoring it.
+  the log does not already carry the exported value. An `Independent` value (an append) is
+  carried by any record of its key, so a value that a resolution superseded is never
+  written again. A `Supersedes` value is carried by a current authorized head. A value in
+  a stored post-removal record is always carried. So a value the projector wrote is never
+  exported again as a local write, and a removed peer's write cannot be laundered by
+  re-authoring it. After an export the engine projects every key it wrote, so a local
+  write that is concurrent with a held head is merged or listed at once.
+- Conflicts are what projection says. `conflicts` lists a key with different heads only
+  while its latest projection returned `Projection::Conflict`. A domain that merges
+  concurrent heads deterministically (an add-wins set) returns `Applied` or `Unchanged`
+  and the key is not listed. Each listed head carries its `alternative_id`.
+- Resolution (stage 2 trait change). `Engine::resolve(account, domain, key, choice)` reads
+  the authorized heads, calls `Domain::resolve`, checks the result with `validate`, and
+  writes it as `Supersedes(every head)` in one state commit that is refused when the heads
+  changed since the read. Then it projects the key. The default hook refuses, so a
+  domain without conflicts needs no code. `pyxis federation resolve --account --domain
+  --key --choice` and the public conflict RPC (stage 2 library) call it.
 - A deletion is an `Export` whose value is the domain's tombstone. The engine never
   infers deletion.
 - `project` must not block on the network and must not hold its own lock across calls.
