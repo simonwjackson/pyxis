@@ -94,19 +94,31 @@ everything provider-shaped lives at the edge behind a plugin protocol.
 
 ### Deferred to Follow-Up Work
 
-- **Open defects from the fault campaign (M21, seeds under generators 2 and 3).** The
-  campaign still fails on these; each replays with `just fedsim-replay <seed>`, which
-  prints the shrunk plan and every core's state. Not fixed in M21:
-  - Account settings diverge (seeds 248, 577). Shrunk to four steps: settings on c0,
-    settings on c2, one gossip, settings on c0. Afterwards one core shows c0's last
-    value; the other three show no settings row at all, c2 included, whose own write was
-    acknowledged. Suspect: the settings register projection (`library_rows.rs`).
-  - An acknowledged album tag disappears after an alias merge and a later edit (seeds
-    537, 677): a later removal's pre-read on the same core no longer shows the tag.
+- **Open defects from the fault campaign (M21, generator 3).** Federation stays off by
+  default (`PYXIS_FEDERATION` unset) until the campaign is clean. Each seed replays with
+  `just fedsim-replay <seed>`, which prints the shrunk plan and every core's state. The
+  campaign round of 2026-12-20 (D103–D108) fixed or explained the settings, tag-removal,
+  session-view, collision and listen-limit-B groups; these remain:
+  - Restore, owned by lanes (D120–D122 on `federation/lanes`): a core restored from an
+    older disk forks its log at positions its peers hold, and the forked records (album
+    tags, adds, bookmarks, a session summary) are lost or held apart. Seeds 537, 1318,
+    1597, 2046, 6533, 30540 pass with the lanes binary; 31367 (a session created after
+    the restore, never viewed by the others) still fails there on readiness and needs a
+    check after lanes lands.
+  - A restored origin's manifest outlives its bytes (seed 7190; same family as seed 557
+    below): peers list the track `atFetch` while the origin answers `notHeld`, so a track
+    listed as playable answers 502. Reporting is wrong; the bytes were already lost with
+    the rolled-back disk (limit C).
+  - Alias merges that settle on two album ids, or play bytes under a track the merge
+    retired (seeds 2061, 6262): unclassified.
+  - Media placement (D110–D114) is not in the generator yet: capability, reserve and
+    limit changes, pins and evictions draw no steps, so `permittedMediaReachesMembers`,
+    `withdrawalReachesCopies` and `providerFailureServesLocalCopy` failures are not
+    classified under placement.
   - A permitted copy never reaches one member after crashes and corrupted transfers
-    (seeds 168, 531, 736, 891), with the origin and other holders alive.
+    (seeds 168, 531, 736, 891 under generator 2), with the origin and other holders alive.
   - A retired core's readiness said ready while permitted bytes were held only by it
-    (seed 170).
+    (seed 170 under generator 2; `readyMeansNothingOnlyHere`).
   - A listen conflict whose only authorized head differs from the local payload is
     listed with no alternatives, so `account.conflict.resolve` cannot settle it.
   - Output sessions (limit E) are not simulated: they need an output plugin process.
