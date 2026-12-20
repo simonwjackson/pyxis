@@ -7,6 +7,7 @@ import { Cover, IconButton, PillButton, SectionHead } from "components.slint";
 import { FoundAlbum, Artist, FoundTrack, Avail } from "types.slint";
 import { Found } from "search-fixtures.slint";
 import { AvailLabel } from "album.slint";
+import { Nav, Player } from "state.slint";
 
 export component SearchBox inherits Rectangle {
     height: 48px;
@@ -72,7 +73,18 @@ component FoundAlbumCard inherits VerticalLayout {
     Rectangle {
         width: root.size;
         height: root.size;
-        Cover { art: root.album.art; has-art: root.album.has-art; tint: root.album.tint; }
+        Cover { art: root.album.art; has-art: root.album.has-art; tint: root.album.tint; opacity: fa.has-hover ? 0.88 : 1; }
+        fa := TouchArea {
+            clicked => {
+                Nav.open-album({
+                    id: root.album.id != "" ? root.album.id : root.album.title,
+                    title: root.album.title, artist: root.album.artist, year: root.album.year,
+                    art: root.album.art, has-art: root.album.has-art, tint: root.album.tint,
+                    tags: [], track-count: 8, length: "33 min",
+                    added: root.album.in-library ? "a while ago" : "",
+                });
+            }
+        }
     }
     VerticalLayout {
         spacing: 2px;
@@ -113,7 +125,12 @@ component ArtistCard inherits VerticalLayout {
     Rectangle {
         width: root.size;
         height: root.size;
-        Cover { art: root.artist.art; has-art: root.artist.has-art; tint: root.artist.tint; round: true; }
+        Cover { art: root.artist.art; has-art: root.artist.has-art; tint: root.artist.tint; round: true; opacity: pa.has-hover ? 0.88 : 1; }
+        pa := TouchArea {
+            clicked => {
+                Nav.open-artist({ id: "", title: "", artist: root.artist.name, art: root.artist.art, has-art: root.artist.has-art, tint: root.artist.tint });
+            }
+        }
     }
     VerticalLayout {
         spacing: 2px;
@@ -168,7 +185,18 @@ component SongRow inherits Rectangle {
         }
         IconButton { y: (parent.height - self.height) / 2; icon: "more"; size: 18px; }
     }
-    ta := TouchArea { }
+    ta := TouchArea {
+        z: -1;
+        clicked => {
+            if (!root.off) {
+                Player.context = "Search";
+                Player.play-tracks(
+                    { id: root.track.title, title: root.track.album != "" ? root.track.album : root.track.title, artist: root.track.artist, art: root.track.art, has-art: root.track.has-art, tint: root.track.tint },
+                    [{ n: 1, title: root.track.title, artist: root.track.artist, duration: root.track.duration, avail: root.track.avail, where: root.track.where }],
+                    0);
+            }
+        }
+    }
 }
 
 export component SearchScreen inherits Rectangle {
@@ -200,12 +228,33 @@ export component SearchScreen inherits Rectangle {
         col := VerticalLayout {
             padding-bottom: 32px;
             spacing: root.short ? 20px : 32px;
-            if Found.failed: HorizontalLayout {
+            if Found.query == "": VerticalLayout {
+                padding-left: root.pad;
+                padding-right: root.pad;
+                spacing: 4px;
+                Text { text: "Recent searches"; font-size: Theme.t-xl; font-weight: 700; color: Theme.bone; height: 40px; }
+                for q in ["american football", "deftones white pony", "tycho", "algernon cadwallader", "the postal service"]: Rectangle {
+                    height: 48px;
+                    max-width: 640px;
+                    border-radius: Theme.r-card;
+                    background: rq.has-hover ? Theme.raised : transparent;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 14px;
+                        Icon { name: "retry"; size: 18px; color: Theme.smoke; }
+                        Text { text: q; font-size: Theme.t-md; color: Theme.bone; vertical-alignment: center; horizontal-stretch: 1; }
+                        Icon { name: "right"; size: 18px; color: Theme.smoke; }
+                    }
+                    rq := TouchArea { clicked => { Found.query = q; } }
+                }
+            }
+            if Found.query != "" && Found.failed: HorizontalLayout {
                 padding-left: root.pad;
                 padding-right: root.pad;
                 FailureNote { max-width: 640px; }
             }
-            VerticalLayout {
+            if Found.query != "": VerticalLayout {
                 spacing: 14px;
                 SectionHead { padding-left: root.pad; padding-right: root.pad; title: "Albums"; }
                 Flickable {
@@ -220,7 +269,7 @@ export component SearchScreen inherits Rectangle {
                     }
                 }
             }
-            VerticalLayout {
+            if Found.query != "": VerticalLayout {
                 spacing: 14px;
                 SectionHead { padding-left: root.pad; padding-right: root.pad; title: "Artists"; }
                 Flickable {
@@ -235,7 +284,7 @@ export component SearchScreen inherits Rectangle {
                     }
                 }
             }
-            VerticalLayout {
+            if Found.query != "": VerticalLayout {
                 spacing: 6px;
                 padding-left: root.pad - 6px;
                 padding-right: root.pad;

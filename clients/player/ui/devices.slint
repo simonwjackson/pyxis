@@ -46,6 +46,7 @@ component SessionCard inherits Rectangle {
             }
             if root.current: HorizontalLayout {
                 spacing: 6px;
+                horizontal-stretch: 0;
                 Icon { name: "console"; size: 18px; color: root.tint; }
                 Text { text: "Controlling"; font-size: Theme.t-sm; font-weight: 600; color: root.tint; vertical-alignment: center; }
             }

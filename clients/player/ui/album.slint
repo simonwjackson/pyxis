@@ -136,7 +136,19 @@ component Actions inherits HorizontalLayout {
         clicked => { if (root.current) { Player.toggle(); } else { Player.context = root.album.title; Player.play-tracks(root.album, root.tracks, 0); } }
     }
     if root.roomy: PillButton { text: "Shuffle"; icon: "shuffle"; h: 44px; clicked => { Player.shuffle = true; Player.context = root.album.title; Player.play-tracks(root.album, root.tracks, 0); } }
-    if root.roomy: PillButton { text: "Start station"; icon: "station"; h: 44px; }
+    if root.album.added == "": PillButton {
+        property <bool> added;
+        text: self.added ? "In your library" : "Add to library";
+        icon: self.added ? "check" : "plus";
+        h: 44px;
+        clicked => { self.added = true; }
+    }
+    if root.roomy: PillButton {
+        text: "Start station";
+        icon: "station";
+        h: 44px;
+        clicked => { Player.context = root.album.title + " radio"; Player.play-tracks(root.album, root.tracks, 0); }
+    }
     if !root.roomy: IconButton { y: (parent.height - self.height) / 2; icon: "shuffle"; size: 22px; }
     IconButton {
         y: (parent.height - self.height) / 2;
@@ -314,7 +326,7 @@ export component AlbumScreen inherits Rectangle {
                 tint: root.album.tint;
                 playing: Player.active && root.album.id == Player.album.id && t.n == Player.track-n;
             }
-            Text {
+            if root.album.added != "": Text {
                 text: "Added to your library " + root.album.added;
                 font-size: Theme.t-sm;
                 color: Theme.smoke;
