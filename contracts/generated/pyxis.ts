@@ -652,6 +652,69 @@ export interface RpcPairingCode {
 	expiresAt: string;
 }
 
+export interface RpcSleepTimer {
+	id: string;
+	deadline: string;
+	fadeSeconds: number;
+}
+
+export enum RpcTransport {
+	Stopped = "stopped",
+	Playing = "playing",
+	Paused = "paused",
+	Ended = "ended",
+}
+
+export interface RpcSession {
+	sleepTimer?: RpcSleepTimer;
+	repeat: RpcRepeatMode;
+	shuffle: boolean;
+	/**
+	 * Occurrence ordinals in effective queue order. Ascending order restores the original
+	 * queue, even when the same track occurs more than once. Absent implies 0..queue.len.
+	 */
+	queueOrder?: number[];
+	id: string;
+	name: string;
+	hostDeviceId: string;
+	queue: string[];
+	cursor?: number;
+	currentTrackId?: string;
+	streamPath?: string;
+	transport: RpcTransport;
+	positionMs: number;
+	durationMs?: number;
+	volume: number;
+	output?: RpcOutputBinding;
+	reachable: boolean;
+	revision: number;
+	updatedAt: string;
+}
+
+/** How this core sees the host core of a view. */
+export enum RpcPeerHost {
+	/**
+	 * A sync round with the host core completed in the last few intervals. A takeover
+	 * can complete; it is not a promise.
+	 */
+	Reachable = "reachable",
+	/** No recent round. A takeover waits for the host's durable release. */
+	Unreachable = "unreachable",
+	/**
+	 * The host core was removed from the account. A takeover is refused; continue
+	 * from the view instead.
+	 */
+	Removed = "removed",
+}
+
+/** A read-only view of a session that another core hosts. */
+export interface RpcPeerSession {
+	session: RpcSession;
+	/** The host core's federation node id. */
+	hostCore: string;
+	host: RpcPeerHost;
+}
+
 export interface RpcPlayableCandidate {
 	candidateId: string;
 }
@@ -718,45 +781,6 @@ export interface RpcSearchTrack {
 	artworkUrl?: string;
 	sourcePluginId: string;
 	playableFormat: RpcPlayableFormat;
-}
-
-export interface RpcSleepTimer {
-	id: string;
-	deadline: string;
-	fadeSeconds: number;
-}
-
-export enum RpcTransport {
-	Stopped = "stopped",
-	Playing = "playing",
-	Paused = "paused",
-	Ended = "ended",
-}
-
-export interface RpcSession {
-	sleepTimer?: RpcSleepTimer;
-	repeat: RpcRepeatMode;
-	shuffle: boolean;
-	/**
-	 * Occurrence ordinals in effective queue order. Ascending order restores the original
-	 * queue, even when the same track occurs more than once. Absent implies 0..queue.len.
-	 */
-	queueOrder?: number[];
-	id: string;
-	name: string;
-	hostDeviceId: string;
-	queue: string[];
-	cursor?: number;
-	currentTrackId?: string;
-	streamPath?: string;
-	transport: RpcTransport;
-	positionMs: number;
-	durationMs?: number;
-	volume: number;
-	output?: RpcOutputBinding;
-	reachable: boolean;
-	revision: number;
-	updatedAt: string;
 }
 
 export type RpcSessionCommand =
@@ -962,6 +986,17 @@ export interface SessionCommandRequest {
 	/** Idempotency key for a host command replayed from an offline outbox. */
 	commandId?: string;
 	command: RpcSessionCommand;
+}
+
+/**
+ * Start a new session on this core from a peer's session view: a copy of its queue,
+ * cursor and position, hosted by the calling device. The peer keeps its own session.
+ */
+export interface SessionContinueRequest {
+	/** The view to copy from: a session listed by `session.peers.list`. */
+	sessionId: string;
+	/** Name of the new session. Default: the view's name. */
+	name?: string;
 }
 
 export interface SessionCreateRequest {
@@ -1290,6 +1325,9 @@ export type RpcRequest =
 	| { _tag: "session.command.run", payload: SessionCommandRequest }
 	| { _tag: "session.command.send", payload: SessionCommandRequest }
 	| { _tag: "session.handoff", payload: SessionHandoffRequest }
+	| { _tag: "session.handoff.cancel", payload: SessionHandoffRequest }
+	| { _tag: "session.continue", payload: SessionContinueRequest }
+	| { _tag: "session.peers.list", payload: EmptyRequest }
 	| { _tag: "source.search.suggest", payload: SourceSuggestRequest }
 	| { _tag: "source.artist.discography", payload: SourceEntityPageRequest }
 	| { _tag: "source.track.related", payload: SourceEntityPageRequest }
@@ -1349,6 +1387,9 @@ export type RpcResponse =
 	| { _tag: "session.command.run", outcome: SessionCommandOutcome }
 	| { _tag: "session.command.send", outcome: SessionCommandSendOutcome }
 	| { _tag: "session.handoff", outcome: SessionHandoffOutcome }
+	| { _tag: "session.handoff.cancel", outcome: SessionHandoffCancelOutcome }
+	| { _tag: "session.continue", outcome: SessionContinueOutcome }
+	| { _tag: "session.peers.list", outcome: SessionPeersListOutcome }
 	| { _tag: "source.search.suggest", outcome: SourceReadOutcome<SourcePage<string>> }
 	| { _tag: "source.artist.discography", outcome: SourceReadOutcome<SourcePage<RpcSourceAlbumSummary>> }
 	| { _tag: "source.track.related", outcome: SourceReadOutcome<SourcePage<RpcSearchTrack>> }
@@ -1418,9 +1459,31 @@ export type SessionCommandSendOutcome =
 	| { status: "hostOnly", value?: undefined }
 	| { status: "unavailable", value: RpcFailure };
 
+export type SessionContinueOutcome =
+	/** The new session, hosted here by the caller's device. */
+	| { status: "ready", value: RpcSession }
+	/** No view with that id: a session this core hosts, or none at all. */
+	| { status: "unknownSession", value?: undefined }
+	| { status: "notDevice", value?: undefined }
+	| { status: "unavailable", value: RpcFailure };
+
 export type SessionCreateOutcome =
 	| { status: "ready", value: RpcSession }
 	| { status: "notDevice", value?: undefined }
+	| { status: "unavailable", value: RpcFailure };
+
+/** Cancel this core's waiting `session.handoff` of `sessionId` into `targetSessionId`. */
+export type SessionHandoffCancelOutcome =
+	/**
+	 * Durably cancelled. This core never accepts that release; a host that released
+	 * before it saw the cancel puts the playback back into its own session.
+	 */
+	| { status: "cancelled", value?: undefined }
+	/** Too late: the target already holds the playback. */
+	| { status: "accepted", value: RpcSession }
+	/** No request is waiting for that pair. */
+	| { status: "nothingPending", value?: undefined }
+	| { status: "unknownSession", value?: undefined }
 	| { status: "unavailable", value: RpcFailure };
 
 export type SessionHandoffOutcome =
@@ -1452,10 +1515,19 @@ export type SessionHandoffOutcome =
 	 * first (another handoff raised the session's epoch). Never sent without federation.
 	 */
 	| { status: "superseded", value?: undefined }
+	/**
+	 * Federation only: the source session's host core was removed from the account, so
+	 * it can never release. Continue from the view instead (`session.continue`).
+	 */
+	| { status: "hostRemoved", value?: undefined }
 	| { status: "unavailable", value: RpcFailure };
 
 export type SessionListOutcome =
 	| { status: "ready", value: RpcSession[] }
+	| { status: "unavailable", value: RpcFailure };
+
+export type SessionPeersListOutcome =
+	| { status: "ready", value: RpcPeerSession[] }
 	| { status: "unavailable", value: RpcFailure };
 
 export type SessionRetireOutcome =

@@ -205,15 +205,24 @@ unavailable, never hidden.
   | `handoff/<request id>` | `HandoffRequest`: source host and session, the epoch the target saw, target host and session, attempt. The id is the hash of the value | the target core |
   | `release/<request id>` | `Release`: `released` with the carried playback (queue, order, cursor, position, transport, modes, sleep timer) and epoch + 1, or `refused` with a reason | the source host |
   | `accept/<request id>` | `Accept`: the target holds the playback | the target core |
+  | `cancel/<request id>` | `Cancel`: the target gave the request up and never accepts it | the target core |
 
-  Not replicated: position in the summary (it changes every second), volume, receipts,
-  fade state, stream digests, reachability.
+  The summary carries the position exactly while the session is not playing and 0 while
+  it plays (a live position would make a record every second, D67). Not replicated:
+  volume, receipts, fade state, stream digests, reachability.
 - A peer record means a read-only view (D61). A view lives only in the book, never in
   ProseQL, so no command, sleep timer, expiry or output path on the viewing core can act
   on it. `session.list` with `includeUnreachable` lists views with `reachable: false`;
   `session.state.get` returns them. `session.command.send` against a view answers
-  `unreachable` and applies nothing; `session.command.run` answers `notHost`;
-  `session.retire` answers `unreachable`. Commands are not forwarded across cores in this
+  `unreachable` and applies nothing; `session.retire` answers `unreachable`.
+  `session.command.run` against a view (a client rebound to this core with commands it
+  queued while it hosted the session) answers `unavailable` with the retryable code
+  `session.hostedElsewhere` while the host is a member, so the worker keeps them queued,
+  and `rejected` with `session.hostRemoved` once the host's removal is durable.
+  `session.peers.list` lists every view with its host core and how this core sees it:
+  `reachable` (a sync round with it completed in the last 5 intervals, at least 2 s),
+  `unreachable`, or `removed`. Reachability is shown and used to filter takeover
+  candidates, never to decide ownership. Commands are not forwarded across cores in this
   stage (Deferred): a console uses the core that hosts the session.
 - Merge: host-authoritative. A summary key has one writer, so two heads mean two cores
   claim one session; projection applies neither and lists the key (`Domain::resolve`
@@ -235,6 +244,25 @@ unavailable, never hidden.
      `unknownSession`), then the next call is a new request.
   A local handoff on the host raises the source epoch too. No step counts a timeout as a
   release; a request waits in `pending` until the host answers (limit A).
+- Ways forward when the host is cut off or gone (D68, D69), `sessions/settle.rs`. None
+  makes this core a host of the other core's session.
+  - `session.handoff.cancel` cancels a waiting request durably (`cancelled`); this core
+    never accepts that release afterwards and exports `cancel/<id>`. A host that sees the
+    cancel before it decides refuses (`cancelled`). A host that released first puts the
+    playback back into its own session, paused, at a new epoch, when that session is
+    still empty at the release epoch; otherwise it keeps the playback in its book and lists
+    it (stranded). A cancel after the accept answers `accepted` with the target.
+  - `session.continue` creates a new session hosted by the calling device, seeded with a
+    copy of the view's queue, cursor and position, paused. It cancels this core's waiting
+    takeovers of that view. The view stays a view, and the old host keeps its session; when
+    it returns, each core lists both sessions once.
+  - Removal settles views. After every membership change and at start the engine calls
+    `Domain::membership` with the nodes that durable membership records remove (stage 3
+    trait change). Their views are marked `removed`; this core's waiting takeovers from
+    them are refused (`hostRemoved`), a new one is refused at once, a host refuses a
+    request from a removed target, and queued host commands against such a view are
+    rejected (`session.hostRemoved`). A timeout or an unreachable peer never does any of
+    this. A release that a removed host made before its removal is still accepted.
 - Crashes: every transition writes the book first and ProseQL second. `Sessions::recover`
   runs before the core serves and applies each intent whose session still has the
   revision the intent names, so a crash between the two writes neither leaves a released
@@ -254,9 +282,11 @@ unavailable, never hidden.
   peer's view holds the same plugin and target. A view of an output session is never
   driven here and never moved by handoff (`outputUnsupported`). Two cores that host one
   speaker after a partition are listed as a conflict on both (limit E).
-- Recovery: a core switched off for good leaves its views on the peers read-only for
-  ever; their playback cannot be taken over, because the host never released it (limit
-  A). `readiness` counts what a switch-off would lose.
+- Recovery: a core switched off for good leaves its views on the peers read-only; their
+  playback cannot be taken over, because the host never released it (limit A). The way
+  forward needs no repair: cancel the waiting takeover, continue from the view, and
+  remove the core (`pyxis federation remove`) so every peer settles its views and queued
+  commands explicitly. `readiness` counts what a switch-off would lose.
 ### Stage 4: media (not built)
 
 Bytes replicate only through a mirror that checks, per file, that the account permits
@@ -272,7 +302,7 @@ The worker (`clients/app/src/worker`) has two outbox kinds:
 | Kind | Server authority | Federation effect |
 |---|---|---|
 | `listen.append` | `listen.events.append` on the paired core | The core commits, then exports a record. The client never talks to a peer |
-| `session.command` | `session.command.run` on the paired core, for a session it hosts or routes | Settled as `Removed` only on an explicit retirement (the `session.retired` marker), never because a session list or the core lacks it (D66) |
+| `session.command` | `session.command.run` on the paired core, for a session it hosts or routes | Settled as `Removed` only on an explicit retirement (the `session.retired` marker), never because a session list or the core lacks it (D66). Against another core's session it waits (`session.hostedElsewhere`, that session only) until the host's removal rejects it (`session.hostRemoved`, D69) |
 
 Evidence a federation stage must respect:
 
@@ -431,6 +461,9 @@ pub trait Domain: Send + Sync + 'static {
     /// engine writes as a successor of every head. Default: refuse (stage 2, see below).
     fn resolve(&self, account: &AccountId, key: &str, heads: &[Head], choice: &str) -> Result<Vec<u8>, DomainError>;
     /// How a value reads in `conflicts`. Default: JSON if it parses, else text or size.
+    /// Membership changed or the engine opened: the nodes with an effective, durable
+    /// removal (stage 3 trait change, sessions). Default: nothing.
+    fn membership(&self, account: &AccountId, removed: &[NodeId]);
     fn describe(&self, value: &[u8]) -> serde_json::Value;
 }
 
@@ -532,7 +565,11 @@ records listens; X keeps playing S. Reproduced by
 adds an album, edits its tags and plays that album's track in its own session, and X
 keeps S; after the heal Y
 holds the queue and X is empty. If X never returns, S can never be taken over: its view
-on Y stays read-only. Two targets that ask during the partition get one release and one
+on Y stays read-only, and the way forward is to cancel, continue from the view and
+remove X (`a_removal_that_reaches_a_stale_peer_late_settles_its_views`,
+`continuing_from_a_cut_off_host_leaves_its_session_whole`,
+`a_takeover_cancelled_while_the_host_is_cut_off_never_moves_the_queue` in
+`federation_sessions_settle.rs`). Two targets that ask during the partition get one release and one
 `superseded` (`two_cores_take_one_session_during_a_partition_and_exactly_one_wins`).
 
 **B. A partitioned peer cannot learn a revocation, and delivered copies cannot be

@@ -107,18 +107,24 @@ everything provider-shaped lives at the edge behind a plugin protocol.
   in 1 of 15 runs; joins are now serialized and every dial and Hello is bounded, and 15 of
   15 runs then passed in 5.45 s.
 - **Federation stage 3 limits (M19).** Console commands are not forwarded across cores: a
-  command against a peer view answers `unreachable`; a forwarding channel to the host core
-  is future work. A pending cross-core handoff cannot be cancelled and never times out.
-  Push handoff (the source names a peer's session as target) is refused. Views of a host
-  that is switched off for good stay listed and read-only; a person cannot drop them yet
-  (a `forget` operation, or hiding views of removed members, is future work). Two cores
+  command against a peer view answers `unreachable`, and a console uses the core that
+  hosts the session. Why: forwarding needs a new authenticated request channel beside
+  `sync.rs` with its own delivery semantics; a forwarded command is only meaningful while
+  the host core is reachable, and a command that waits in a channel and applies minutes
+  later is exactly what `session.command.send` refuses to do on one core. Its explicit
+  failure meets the rule now; forwarding is future work with its own unit. A pending
+  handoff never times out (only `session.handoff.cancel`, `session.continue` or the host's
+  removal ends it). Push handoff (the source names a peer's session as target) is refused.
+  Views of a removed host stay listed (marked `removed`) as the record of what it held; a
+  `forget` operation is future work. A release returned into a source session that moved
+  on stays in the book as stranded and listed; no operation hands it out yet. Two cores
   that host one speaker after a partition stay a listed conflict until a person retires
   one; the conflict listing of the other core clears only when that key is projected
   again. `RpcSession` cannot tell a view from an unreachable local session (no host-core
-  field in `pyxis-rpc-v4`). A command queued in a worker for a session retired while the
-  worker missed the `session.retired` event stays queued with a visible reason; a durable
-  retirement read on the core would let it settle. The session book is rewritten whole
-  per transition and never compacted.
+  field in `pyxis-rpc-v4`); `session.peers.list` can. A command queued in a worker for a
+  session retired while the worker missed the `session.retired` event stays queued with a
+  visible reason; a durable retirement read on the core would let it settle. The session
+  book is rewritten whole per transition and never compacted.
 - **D5 holds per core only (M17).** "Append-only merges trivially" is true inside one core
   because the store refuses a second payload for an id. Across cores the same event id can
   carry two payloads; D48 adds the conflict rule.
@@ -398,7 +404,9 @@ Settled. Do not re-open without the user asking.
 | D64 | Retirement and the 30-day expiry stay host-local. The host writes the tombstone before it deletes the row and exports it as the summary's last value; a peer drops its view only on that tombstone and publishes `session.retired` | Absence must never delete (D51). Cost: views of a host that is switched off for good stay listed on its peers |
 | D65 | One host core per output target. `output.session.create` is refused (`session.outputHeldByPeer`) while a peer's view holds the same plugin and target. Two cores that host one speaker after a partition are listed as a conflict on both and neither is stopped automatically. Output sessions are never moved by handoff | The speaker is local hardware; stopping one session automatically can silence the music that is playing. Cost: during a partition two cores can drive one speaker (limit E) until a person retires one |
 | D66 | The worker settles a queued session command as `Removed` only when the explicit retirement marker exists (from `session.retired`). A session absent from a list, or `unknownSession` from the core, defers that session's commands with a visible reason and lets other sessions' commands drain | A stale core's list, or another core's, proves nothing (D51). Cost: a command for a session retired while the worker missed the retirement event stays queued and visible until a person clears it |
-| D67 | A host summary leaves out position, and a view carries a core-local revision | Position changes every second and would grow the never-compacted log; revisions are never compared across cores. Cost: a view shows queue, cursor and transport, not live position |
+| D67 | A host summary leaves out the live position (0 while playing, exact otherwise, D68), and a view carries a core-local revision | Position changes every second and would grow the never-compacted log; revisions are never compared across cores. Cost: a view shows queue, cursor and transport, not live position |
+| D68 | A target may cancel its waiting takeover (`session.handoff.cancel`). The cancel is durable and exported; the target never accepts after it. A host that sees the cancel first refuses; a host that released first puts the playback back, paused and at a new epoch, into its own session when that session is still empty at the release epoch, else keeps it stranded and listed. `session.continue` creates a new session hosted by the calling device from a copy of a view's queue, cursor and position, and cancels the waiting takeovers of that view. Summaries carry position while not playing | When the host is gone for good, the user needs a way forward that is not repair, and a copy under a new id can never make a second host of the old session. Cost: a continued session starts the current track from the top when the host was playing, and a stranded return needs a person |
+| D69 | Removal settles views. `Domain::membership` (stage 3 trait change) tells a domain which nodes durable membership removes, after every membership change and at start. Views of a removed core are marked `removed`; takeovers to or from it are refused `hostRemoved`; queued host commands against its sessions are rejected `session.hostRemoved`, and wait (`session.hostedElsewhere`, retryable) while it is a member. `session.peers.list` shows each view's host as `reachable`, `unreachable` or `removed`; reachability comes from recent sync hellos and only filters listings | Only durable evidence may settle anything; a timeout or a silent peer may be a host that still plays. Cost: a removed core that was in fact still playing keeps doing so, and the account no longer hears about it |
 
 ---
 
@@ -564,7 +572,7 @@ milestone below answers a question the user can only answer by using the thing.
 | M16 | **YouTube Music reaches further** (after M14, before M10) | U63, U57, U58, U59, U60, U61, U62, U64 | Do albums stay single, does the plugin back off politely, and can radio start from an album, a playlist or an artist? |
 | M17 | **Peers keep the account when a core is switched off** (stage 1: listen journal) | U65, U66, U67, U68 | Can I pair three cores, stop the first for good, and still have every listen counted once on the others? |
 | M18 | **The library follows the account to every core** (stage 2: library and client sync) | U69, U70, U71, U72 | Can I add, tag, remove and arrange albums and playlists on any core, see one library everywhere, read and settle every conflict, and switch my client to a surviving core without losing a listen or a pin? |
-| M19 | **A session has one host, everywhere** (stage 3: sessions) | U73, U74, U75 | Can I see every session from any core, hand playback from one core to another without it ever playing twice, and keep using a core while the other is cut off? |
+| M19 | **A session has one host, everywhere** (stage 3: sessions) | U73, U74, U75, U75a | Can I see every session from any core, hand playback from one core to another without it ever playing twice, and keep using a core while the other is cut off? |
 
 Notes on sequencing:
 
@@ -2531,6 +2539,30 @@ command; a resumed settlement against such a list keeps it; an explicit retireme
 removes it; other sessions' commands still drain.
 
 **Verification:** `bun test clients/app/src/worker` on aka.
+
+### U75a. Ways forward from a host that is gone: cancel, continue, removal
+
+**Goal:** `session.handoff.cancel` with a durable `cancel/<id>` record and a host that
+returns a release made before it saw the cancel (D68); `session.continue` (a new local
+session from a copy of a view, D68); `Domain::membership` and views settled only by
+durable removal, with `hostRemoved` refusals and `session.hostRemoved` rejections of
+queued host commands (D69); `session.peers.list` with each view's host state, and worker
+takeover candidates that leave out views of unreachable or removed hosts. Contract
+payloads in `rpc/contract_sessions.rs`; `contract.rs` gains only variants and tags.
+
+**Test scenarios:** a cancel that reaches the host first is refused and nothing moves; a
+release made before the cancel goes back into the source, once; a returned release into a
+session that moved on stays listed; a cancel after the accept reports the target;
+continuing copies queue, cursor and position into a new session and the host, back from a
+partition, still owns its session with each id listed once; removal marks views, refuses
+takeovers to and from the removed core, and survives later summaries; a removal that
+reaches a stale peer late settles its view and its waiting takeover (real process); a
+cancelled takeover during a partition never moves the queue (real process); queued host
+commands wait for another core and are rejected once it is removed; takeover candidates
+include another core's session only while its host answers.
+
+**Verification:** `cargo test -p pyxis --lib`, `--test federation_sessions_settle`,
+`bun run --cwd clients/app vitest run` on aka.
 
 ### Later federation stages (not scheduled)
 

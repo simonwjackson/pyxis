@@ -129,6 +129,12 @@ fn note_peer(
     held: &BTreeMap<NodeId, u64>,
     addrs: Vec<SocketAddr>,
 ) {
+    // A completed hello: the peer counts as reachable for a few intervals. Session
+    // listings show it; nothing decides ownership from it (D69).
+    if let Some(sessions) = engine.sessions.get() {
+        let window = (engine.config.interval * 5).max(std::time::Duration::from_secs(2));
+        sessions.note_contact(&peer.to_string(), std::time::Instant::now() + window);
+    }
     engine.with_hints(|state| {
         if !addrs.is_empty() {
             state

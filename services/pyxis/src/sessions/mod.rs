@@ -14,7 +14,10 @@ pub mod machine;
 mod output;
 pub mod queue;
 pub mod remote;
+pub mod settle;
 pub mod sleep;
+#[cfg(test)]
+pub(crate) mod test_cores;
 use sleep::SleepTimer;
 pub mod retirement;
 
@@ -292,6 +295,9 @@ pub struct Sessions {
     /// This core's federation node id, set when federation starts. Peer views are
     /// listed only while it is set.
     node: Arc<OnceLock<String>>,
+    /// Until when each peer core counts as reachable, from its last completed sync hello.
+    /// Display and filtering only; it never decides ownership (D69).
+    contacts: Arc<RwLock<HashMap<String, std::time::Instant>>>,
 }
 
 impl Sessions {
@@ -309,6 +315,7 @@ impl Sessions {
             mutation: Arc::new(Mutex::new(())),
             book: Arc::default(),
             node: Arc::default(),
+            contacts: Arc::default(),
         }
     }
 

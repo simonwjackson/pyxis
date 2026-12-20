@@ -21,6 +21,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
+pub use super::contract_sessions::{
+    RpcPeerHost, RpcPeerSession, SessionContinueOutcome, SessionContinueRequest,
+    SessionHandoffCancelOutcome, SessionPeersListOutcome,
+};
 use crate::plugins::protocol::{PluginRequestEnvelope, PluginResponseEnvelope, PluginValue};
 
 /// What a station can be started from.
@@ -1213,6 +1217,9 @@ pub enum SessionHandoffOutcome {
     /// Federation only: the source host refused this request because the playback moved
     /// first (another handoff raised the session's epoch). Never sent without federation.
     Superseded,
+    /// Federation only: the source session's host core was removed from the account, so
+    /// it can never release. Continue from the view instead (`session.continue`).
+    HostRemoved,
     Unavailable(RpcFailure),
 }
 
@@ -2200,6 +2207,12 @@ pub enum RpcRequest {
     SessionCommandSend(SessionCommandRequest),
     #[serde(rename = "session.handoff")]
     SessionHandoff(SessionHandoffRequest),
+    #[serde(rename = "session.handoff.cancel")]
+    SessionHandoffCancel(SessionHandoffRequest),
+    #[serde(rename = "session.continue")]
+    SessionContinue(SessionContinueRequest),
+    #[serde(rename = "session.peers.list")]
+    SessionPeersList(EmptyRequest),
     #[serde(rename = "source.search.suggest")]
     SourceSearchSuggest(SourceSuggestRequest),
     #[serde(rename = "source.artist.discography")]
@@ -2332,6 +2345,12 @@ pub enum RpcResponse {
     SessionCommandSend(SessionCommandSendOutcome),
     #[serde(rename = "session.handoff")]
     SessionHandoff(SessionHandoffOutcome),
+    #[serde(rename = "session.handoff.cancel")]
+    SessionHandoffCancel(SessionHandoffCancelOutcome),
+    #[serde(rename = "session.continue")]
+    SessionContinue(SessionContinueOutcome),
+    #[serde(rename = "session.peers.list")]
+    SessionPeersList(SessionPeersListOutcome),
     #[serde(rename = "source.search.suggest")]
     SourceSearchSuggest(SourceReadOutcome<SourcePage<String>>),
     #[serde(rename = "source.artist.discography")]
@@ -2410,7 +2429,7 @@ pub enum RpcResponse {
 }
 
 impl RpcRequest {
-    pub const KNOWN_TAGS: [&'static str; 57] = [
+    pub const KNOWN_TAGS: [&'static str; 60] = [
         "system.status.get",
         "auth.device.claim",
         "auth.device.pair",
@@ -2433,6 +2452,9 @@ impl RpcRequest {
         "session.command.run",
         "session.command.send",
         "session.handoff",
+        "session.handoff.cancel",
+        "session.continue",
+        "session.peers.list",
         "source.search.suggest",
         "source.artist.discography",
         "source.track.related",
@@ -2498,6 +2520,9 @@ impl RpcRequest {
             RpcRequest::SessionCommandRun(_) => "session.command.run",
             RpcRequest::SessionCommandSend(_) => "session.command.send",
             RpcRequest::SessionHandoff(_) => "session.handoff",
+            RpcRequest::SessionHandoffCancel(_) => "session.handoff.cancel",
+            RpcRequest::SessionContinue(_) => "session.continue",
+            RpcRequest::SessionPeersList(_) => "session.peers.list",
             RpcRequest::SourceSearchSuggest(_) => "source.search.suggest",
             RpcRequest::SourceArtistDiscography(_) => "source.artist.discography",
             RpcRequest::SourceTrackRelated(_) => "source.track.related",
@@ -2563,13 +2588,17 @@ impl RpcRequest {
             RpcRequest::SessionRetire(_) => Some("session:control"),
             RpcRequest::AccountList(_) | RpcRequest::PluginList(_) => Some("account:read"),
             RpcRequest::OutputTargetsList(_) => Some("session:read"),
-            RpcRequest::SessionList(_) | RpcRequest::SessionStateGet(_) => Some("session:read"),
+            RpcRequest::SessionList(_)
+            | RpcRequest::SessionStateGet(_)
+            | RpcRequest::SessionPeersList(_) => Some("session:read"),
             RpcRequest::OutputSessionCreate(_)
             | RpcRequest::OutputGroupSet(_)
             | RpcRequest::SessionCreate(_)
             | RpcRequest::SessionCommandRun(_)
             | RpcRequest::SessionCommandSend(_)
-            | RpcRequest::SessionHandoff(_) => Some("session:control"),
+            | RpcRequest::SessionHandoff(_)
+            | RpcRequest::SessionHandoffCancel(_)
+            | RpcRequest::SessionContinue(_) => Some("session:control"),
             RpcRequest::SourceSearchRun(_) => Some("source:read"),
             // --- library.tracks.get (U40) ---
             RpcRequest::LibraryTracksGet(_) => Some("library:read"),
@@ -2619,7 +2648,7 @@ impl RpcRequest {
 }
 
 impl RpcResponse {
-    pub const KNOWN_OPERATION_TAGS: [&'static str; 57] = RpcRequest::KNOWN_TAGS;
+    pub const KNOWN_OPERATION_TAGS: [&'static str; 60] = RpcRequest::KNOWN_TAGS;
 
     pub fn tag(&self) -> &'static str {
         match self {
@@ -2645,6 +2674,9 @@ impl RpcResponse {
             RpcResponse::SessionCommandRun(_) => "session.command.run",
             RpcResponse::SessionCommandSend(_) => "session.command.send",
             RpcResponse::SessionHandoff(_) => "session.handoff",
+            RpcResponse::SessionHandoffCancel(_) => "session.handoff.cancel",
+            RpcResponse::SessionContinue(_) => "session.continue",
+            RpcResponse::SessionPeersList(_) => "session.peers.list",
             RpcResponse::SourceSearchSuggest(_) => "source.search.suggest",
             RpcResponse::SourceArtistDiscography(_) => "source.artist.discography",
             RpcResponse::SourceTrackRelated(_) => "source.track.related",

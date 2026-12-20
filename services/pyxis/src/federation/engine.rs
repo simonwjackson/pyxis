@@ -167,6 +167,7 @@ impl Engine {
         // durable records that this pass applies.
         for account in engine.accounts() {
             engine.project_all(&account);
+            engine.tell_membership(&account);
         }
         Ok(engine)
     }
@@ -596,6 +597,21 @@ impl Engine {
             });
         // Re-project: a membership change can authorize or deauthorize stored records.
         self.project_all(account);
+        self.tell_membership(account);
+    }
+
+    /// Tell every domain which nodes membership removed from the account. The evidence
+    /// is the durable log, so this runs after a membership import and again at open.
+    pub(crate) fn tell_membership(&self, account: &AccountKey) {
+        let Some((local, removed)) = self.read(|s| {
+            s.binding(account)
+                .map(|b| (AccountId::new(&b.local), b.roster.removed()))
+        }) else {
+            return;
+        };
+        for domain in &self.domains {
+            domain.membership(&local, &removed);
+        }
     }
 
     /// Open conflicts of one account: keys whose projection reported a conflict (with

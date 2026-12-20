@@ -6,6 +6,8 @@ import * as Option from "effect/Option"
 import { describe, expect, onTestFinished, test } from "vitest"
 import {
   RPC_CONTRACT_ID,
+  RpcPeerHost,
+  type RpcPeerSession,
   RpcRepeatMode,
   type RpcResponse,
   type RpcSession,
@@ -51,7 +53,11 @@ async function pairedWorker() {
 
 // A loopback peer for the two requests lean-back sends. Session membership can change
 // between list calls without changing the worker's local store.
-async function sessionEndpoint(seed: RpcSession[] = [], handoffOutcome?: SessionHandoffOutcome) {
+async function sessionEndpoint(
+  seed: RpcSession[] = [],
+  handoffOutcome?: SessionHandoffOutcome,
+  peers: RpcPeerSession[] = [],
+) {
   const sessions = new Map(seed.map((row) => [row.id, row]))
   const handoffs: SessionHandoffRequest[] = []
   const server = createServer(async (request, response) => {
@@ -79,6 +85,20 @@ async function sessionEndpoint(seed: RpcSession[] = [], handoffOutcome?: Session
               (row) => operation.payload.includeUnreachable || row.reachable,
             ),
           },
+        }
+      } else if (operation._tag === "session.peers.list") {
+        reply = { _tag: operation._tag, outcome: { status: "ready", value: peers } }
+      } else if (operation._tag === "session.continue") {
+        const view = peers.find((peer) => peer.session.id === operation.payload.sessionId)
+        reply = {
+          _tag: operation._tag,
+          outcome:
+            view === undefined
+              ? { status: "unknownSession" }
+              : {
+                  status: "ready",
+                  value: { ...view.session, id: `copy-${view.session.id}`, hostDeviceId: deviceId },
+                },
         }
       } else if (operation._tag === "session.handoff" && handoffOutcome !== undefined) {
         handoffs.push(operation.payload)
@@ -200,5 +220,29 @@ describe("lean-back host API", () => {
       status: "targetBusy",
     })
     expect(endpoint.handoffs).toEqual([payload])
+  })
+
+  test("another core's session is a takeover candidate only while its host core answers", async () => {
+    const worker = await pairedWorker()
+    const view = (id: string, host: RpcPeerHost): RpcPeerSession => ({
+      session: session(id, { hostDeviceId: `${id}-device`, reachable: false }),
+      hostCore: `${id}-core`,
+      host,
+    })
+    const near = view("near", RpcPeerHost.Reachable)
+    const cutOff = view("cut-off", RpcPeerHost.Unreachable)
+    const removed = view("removed", RpcPeerHost.Removed)
+    const endpoint = await sessionEndpoint([], undefined, [near, cutOff, removed])
+    const host = createLeanBackClient(worker, endpoint.rpc)
+
+    expect(await host.takeoverCandidates()).toEqual([near.session])
+    expect(await host.continueCandidates()).toEqual([cutOff, removed])
+    expect(await host.continueFrom("removed")).toMatchObject({
+      status: "ready",
+      value: { id: "copy-removed", hostDeviceId: deviceId, queue: ["first", "second"] },
+    })
+    // A view stored by sync is never resumed as this device's own session.
+    await worker.putSession(cutOff.session)
+    expect(await host.resumeForDevice()).toEqual(Option.none())
   })
 })

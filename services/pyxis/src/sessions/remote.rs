@@ -70,6 +70,11 @@ impl Sessions {
         if view.summary.output.is_some() || record.output_ref.is_some() {
             return Ok((RemoteHandoff::OutputUnsupported, Vec::new()));
         }
+        // A removed host can never release durably again (its later records are evidence
+        // only), so a takeover from it is refused at once (D69).
+        if view.host_removed {
+            return Ok((RemoteHandoff::Refused(Refusal::HostRemoved), Vec::new()));
+        }
         let ours =
             |r: &Request| r.request.source_session == source && r.request.target_session == target;
         let open = self
@@ -77,7 +82,13 @@ impl Sessions {
                 d.account(account).and_then(|b| {
                     b.requests
                         .values()
-                        .filter(|r| ours(r) && !matches!(r.state, Outgoing::Reported { .. }))
+                        .filter(|r| {
+                            ours(r)
+                                && !matches!(
+                                    r.state,
+                                    Outgoing::Reported { .. } | Outgoing::Cancelled
+                                )
+                        })
                         .max_by_key(|r| (r.request.epoch, r.request.attempt))
                         .cloned()
                 })
@@ -135,6 +146,7 @@ impl Sessions {
         let id = open.request.id();
         match open.state {
             Outgoing::Pending => Ok((RemoteHandoff::Pending, Vec::new())),
+            Outgoing::Cancelled => Ok((RemoteHandoff::Refused(Refusal::Cancelled), Vec::new())),
             Outgoing::Accepted { .. } => {
                 let target = self
                     .store
@@ -184,10 +196,11 @@ impl Sessions {
                     b.is_some_and(|b| b.decisions.contains_key(&id)),
                     b.map_or(0, |b| b.epoch(&request.source_session)),
                     b.is_some_and(|b| b.retired.contains_key(&request.source_session)),
+                    b.is_some_and(|b| b.removed_hosts.contains(&request.target_host)),
                 )
             })
             .ok_or_else(|| SessionError::Book("federation never started here".into()))?;
-        let (decided, epoch, retired) = book;
+        let (decided, epoch, retired, target_removed) = book;
         if decided {
             return Ok((Projected::Unchanged, Vec::new()));
         }
@@ -197,6 +210,7 @@ impl Sessions {
         let refusal = match &record {
             None if retired => Some(Refusal::Retired),
             None => Some(Refusal::UnknownSession),
+            Some(_) if target_removed => Some(Refusal::HostRemoved),
             Some(r) if r.output_ref.is_some() => Some(Refusal::OutputUnsupported),
             Some(_) if epoch != request.epoch => Some(Refusal::Superseded),
             Some(r) if !self.device_is_reachable(&r.host_device_id) => {
@@ -220,6 +234,7 @@ impl Sessions {
                 let decision = Decision {
                     release: release(epoch, ReleaseOutcome::Refused { reason }),
                     accepted: false,
+                    returned: None,
                 };
                 self.commit_book(|d| {
                     d.account_mut(account.as_str())
@@ -237,6 +252,7 @@ impl Sessions {
                 },
             ),
             accepted: false,
+            returned: None,
         };
         let intent = Intent {
             account: account.as_str().to_string(),

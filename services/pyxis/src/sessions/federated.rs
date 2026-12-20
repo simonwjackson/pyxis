@@ -10,7 +10,7 @@
 //! transport.
 
 use super::book::{Accept, Book, BookData, Carried, HandoffRequest, Intent, IntentAction};
-use super::book::{Outgoing, Release, Summary, View};
+use super::book::{Cancel, Outgoing, Release, Returned, Summary, View};
 use super::{handoff, output_binding, Session, SessionError, SessionRecord, Sessions};
 use crate::accounts::AuthContext;
 use crate::db::schema;
@@ -42,6 +42,7 @@ pub struct Exported {
     pub requests: Vec<HandoffRequest>,
     pub releases: Vec<Release>,
     pub accepts: Vec<Accept>,
+    pub cancels: Vec<Cancel>,
 }
 
 /// The playback a release takes out of a session, with its sleep timer.
@@ -262,6 +263,11 @@ impl Sessions {
                     output: output_binding(row),
                     queue: row.queue.clone(),
                     cursor: row.cursor,
+                    position_ms: if row.transport == super::Transport::Playing {
+                        0
+                    } else {
+                        row.position_ms
+                    },
                     transport: row.transport,
                     repeat: row.repeat,
                     shuffle: row.shuffle,
@@ -278,6 +284,11 @@ impl Sessions {
                         target_host: request.request.target_host.clone(),
                         target_session: request.request.target_session.clone(),
                         epoch,
+                    });
+                }
+                if request.state == Outgoing::Cancelled {
+                    out.cancels.push(Cancel {
+                        request: request.request.clone(),
                     });
                 }
             }
@@ -323,7 +334,9 @@ impl Sessions {
         };
         let timestamp = self.timestamp();
         let changed = self.commit_book(|data| {
-            let views = &mut data.account_mut(account.as_str()).views;
+            let book = data.account_mut(account.as_str());
+            let removed = book.removed_hosts.contains(&summary.host);
+            let views = &mut book.views;
             if summary.retired {
                 return views.remove(&summary.session).map(|_| None);
             }
@@ -337,6 +350,7 @@ impl Sessions {
                         summary: summary.clone(),
                         revision,
                         updated_at: timestamp,
+                        host_removed: removed,
                     };
                     views.insert(summary.session.clone(), view.clone());
                     Some(Some(view))
@@ -427,6 +441,7 @@ impl Sessions {
                         .values()
                         .filter(|d| {
                             !d.accepted
+                                && d.returned != Some(Returned::Restored)
                                 && matches!(
                                     d.release.outcome,
                                     super::book::ReleaseOutcome::Released { .. }
@@ -458,13 +473,14 @@ pub(super) fn tombstone(host: &str, id: &str, epoch: u64) -> Summary {
         output: None,
         queue: Vec::new(),
         cursor: None,
+        position_ms: 0,
         transport: super::Transport::Stopped,
         repeat: super::Repeat::Off,
         shuffle: false,
     }
 }
 
-fn view_session(view: &View) -> Session {
+pub(super) fn view_session(view: &View) -> Session {
     let summary = &view.summary;
     Session {
         sleep_timer: None,
@@ -480,7 +496,7 @@ fn view_session(view: &View) -> Session {
         queue: summary.queue.clone(),
         cursor: summary.cursor,
         transport: summary.transport,
-        position_ms: 0,
+        position_ms: summary.position_ms,
         duration_ms: None,
         volume: 100,
         output: summary.output.clone(),

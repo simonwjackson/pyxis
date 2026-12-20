@@ -761,6 +761,9 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
                 }
             }
         }
+        RpcRequest::SessionHandoffCancel(request) => peer_sessions::cancel(state, auth, &request),
+        RpcRequest::SessionContinue(request) => peer_sessions::continue_from(state, auth, &request),
+        RpcRequest::SessionPeersList(_) => peer_sessions::peers(state, auth),
         RpcRequest::SessionHandoff(request) => {
             let Some(auth) = auth else {
                 return auth_required();

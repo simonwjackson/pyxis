@@ -20,7 +20,7 @@
 //! playing and never loses an accepted one. The values that cross the wire are the
 //! canonical JSON of the public types here; their field order is fixed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -62,6 +62,9 @@ pub struct Summary {
     pub output: Option<OutputBinding>,
     pub queue: Vec<String>,
     pub cursor: Option<usize>,
+    /// Exact while the session is not playing; 0 while it plays, because a live position
+    /// would make a record every second (D67). A continued session starts there.
+    pub position_ms: u64,
     pub transport: Transport,
     pub repeat: Repeat,
     pub shuffle: bool,
@@ -99,6 +102,10 @@ pub enum Refusal {
     UnknownSession,
     Retired,
     OutputUnsupported,
+    /// The target cancelled the request before the source host decided.
+    Cancelled,
+    /// The other core was removed from the account (durable membership evidence).
+    HostRemoved,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +128,15 @@ pub struct Release {
     /// refusal.
     pub epoch: u64,
     pub outcome: ReleaseOutcome,
+}
+
+/// The target's durable cancel of a request. Written only while the target has not
+/// accepted, and the target never accepts after it, so a release that the source host
+/// made before it saw the cancel is returned to the source session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Cancel {
+    pub request: HandoffRequest,
 }
 
 /// The target's durable note that it holds the released playback.
@@ -148,6 +164,8 @@ pub enum Outgoing {
     Accepted {
         epoch: u64,
     },
+    /// Cancelled by a person on this core. Never accepted afterwards.
+    Cancelled,
     Refused {
         reason: Refusal,
     },
@@ -170,6 +188,19 @@ pub struct Decision {
     pub release: Release,
     /// The target's accept record arrived. Readiness only.
     pub accepted: bool,
+    /// What happened to a release whose target cancelled it.
+    #[serde(default)]
+    pub returned: Option<Returned>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Returned {
+    /// The carried playback went back into the source session.
+    Restored,
+    /// The source session was busy, retired or moved on: the playback stays in this
+    /// decision, listed as unresolved.
+    Stranded,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,6 +211,9 @@ pub struct View {
     /// cores.
     pub revision: u64,
     pub updated_at: String,
+    /// The host was removed from the account (durable membership evidence, D69).
+    #[serde(default)]
+    pub host_removed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,6 +252,9 @@ pub struct AccountBook {
     pub requests: BTreeMap<String, Request>,
     #[serde(default)]
     pub views: BTreeMap<String, View>,
+    /// Nodes with an effective removal from the account, as membership last said.
+    #[serde(default)]
+    pub removed_hosts: BTreeSet<String>,
 }
 
 impl AccountBook {

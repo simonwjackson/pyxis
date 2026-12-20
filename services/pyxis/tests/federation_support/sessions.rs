@@ -147,6 +147,40 @@ impl Core {
         outcome["status"].as_str().unwrap().to_string()
     }
 
+    /// `session.handoff.cancel`; returns the outcome status.
+    pub async fn cancel_handoff(&self, account: &str, source: &str, target: &str) -> String {
+        let outcome = self
+            .session_rpc(
+                account,
+                "session.handoff.cancel",
+                json!({ "sessionId": source, "targetSessionId": target }),
+            )
+            .await;
+        outcome["status"].as_str().unwrap().to_string()
+    }
+
+    /// `session.continue`; returns the new session id.
+    pub async fn continue_from(&self, account: &str, view: &str) -> String {
+        let outcome = self
+            .session_rpc(account, "session.continue", json!({ "sessionId": view }))
+            .await;
+        assert_eq!(outcome["status"], "ready", "{outcome}");
+        outcome["value"]["id"].as_str().unwrap().to_string()
+    }
+
+    /// How this core sees the host of the view `session`: `reachable`, `unreachable`,
+    /// `removed`, or `None` when it holds no such view.
+    pub async fn peer_host(&self, account: &str, session: &str) -> Option<String> {
+        let listed = self
+            .session_rpc(account, "session.peers.list", json!({}))
+            .await;
+        listed["value"]
+            .as_array()?
+            .iter()
+            .find(|p| p["session"]["id"] == session)
+            .map(|p| p["host"].as_str().unwrap().to_string())
+    }
+
     /// Records this core holds for the federated account bound to `account`.
     pub async fn records(&self, account: &str) -> u64 {
         let status = self.ok(json!({ "op": "status" })).await;

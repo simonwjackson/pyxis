@@ -8,6 +8,8 @@
 //! - `release/<request id>`: the source host's one durable answer, a release with the
 //!   carried playback and the raised epoch, or a refusal. Author: the source host.
 //! - `accept/<request id>`: the target holds the released playback. Author: the target.
+//! - `cancel/<request id>`: the target gave up the request and will never accept it.
+//!   Author: the target.
 //!
 //! A record by any other author is ignored (`authorize`), so a peer's view of a session
 //! can only come from its host, and only the host can release it. Projection never
@@ -19,7 +21,7 @@ use std::sync::Arc;
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::db::store::AccountId;
-use crate::sessions::book::{Accept, HandoffRequest, Release, Summary};
+use crate::sessions::book::{Accept, Cancel, HandoffRequest, Release, Summary};
 use crate::sessions::federated::Projected;
 use crate::sessions::{SessionError, SessionEvents, Sessions};
 
@@ -57,6 +59,7 @@ enum Value {
     Request(HandoffRequest),
     Release(Release),
     Accept(Accept),
+    Cancel(Cancel),
 }
 
 fn canonical<T: Serialize>(value: &T) -> Vec<u8> {
@@ -104,6 +107,12 @@ fn decode(key: &str, bytes: &[u8]) -> Result<Value, DomainError> {
             let accept: Accept = parse(bytes)?;
             node(&accept.target_host)?;
             (accept.request == id).then_some(Value::Accept(accept))
+        }
+        "cancel" => {
+            let cancel: Cancel = parse(bytes)?;
+            node(&cancel.request.source_host)?;
+            node(&cancel.request.target_host)?;
+            (cancel.request.id() == id).then_some(Value::Cancel(cancel))
         }
         _ => return Err(DomainError::new("unknown session key kind")),
     };
@@ -153,6 +162,13 @@ impl Domain for SessionDomain {
                 basis: Basis::Independent,
             });
         }
+        for cancel in exported.cancels {
+            out.push(Export {
+                key: format!("cancel/{}", cancel.request.id()),
+                value: canonical(&cancel),
+                basis: Basis::Independent,
+            });
+        }
         Ok(out)
     }
 
@@ -168,6 +184,7 @@ impl Domain for SessionDomain {
             Ok(Value::Request(r)) => r.target_host == author,
             Ok(Value::Release(r)) => r.source_host == author,
             Ok(Value::Accept(a)) => a.target_host == author,
+            Ok(Value::Cancel(c)) => c.request.target_host == author,
             Err(_) => false,
         }
     }
@@ -201,6 +218,7 @@ impl Domain for SessionDomain {
                 .sessions
                 .note_accept(account, &accept)
                 .map(|p| (p, Vec::new())),
+            Value::Cancel(cancel) => self.sessions.note_cancel(account, me, &cancel),
         }
         .map_err(failure)?;
         for effect in effects {
@@ -211,6 +229,16 @@ impl Domain for SessionDomain {
             Projected::Unchanged => Projection::Unchanged,
             Projected::Conflict(reason) => Projection::Conflict(reason),
         })
+    }
+
+    /// Removal is durable membership evidence: mark the removed cores' views and refuse
+    /// takeovers to or from them (D69).
+    fn membership(&self, account: &AccountId, removed: &[NodeId]) {
+        let removed = removed.iter().map(ToString::to_string).collect();
+        match self.sessions.settle_removed(account, &removed) {
+            Ok(effects) => effects.into_iter().for_each(|e| self.events.apply(e)),
+            Err(error) => tracing::warn!(%error, "session views of removed cores not settled"),
+        }
     }
 
     /// Two summaries of one session by two cores: keep the chosen one. The resolution is

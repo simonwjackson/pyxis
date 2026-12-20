@@ -1,7 +1,10 @@
 import * as Option from "effect/Option"
 import {
+  RpcPeerHost,
+  type RpcPeerSession,
   type RpcSession,
   RpcTransport,
+  type SessionContinueOutcome,
   type SessionHandoffOutcome,
   type SessionHandoffRequest,
 } from "../../../../contracts/generated/pyxis"
@@ -11,8 +14,19 @@ import type { WorkerClient } from "./client"
 
 export interface LeanBackClient {
   resumeForDevice(): Promise<Option.Option<RpcSession>>
+  /// Sessions this device can take over now: other devices' active sessions on this core,
+  /// and active sessions of other cores whose host core answered recently. A session whose
+  /// host core is unreachable or removed is never a candidate (D69).
   takeoverCandidates(): Promise<readonly RpcSession[]>
+  /// Sessions of other cores whose host core is unreachable or removed. They cannot be
+  /// taken over; `continueFrom` starts a new local session with a copy of one.
+  continueCandidates(): Promise<readonly RpcPeerSession[]>
+  continueFrom(sessionId: string, name?: string): Promise<SessionContinueOutcome>
   handoff(request: SessionHandoffRequest): Promise<SessionHandoffOutcome>
+}
+
+function active(session: RpcSession): boolean {
+  return session.transport === RpcTransport.Playing || session.transport === RpcTransport.Paused
 }
 
 function compareResumePriority(left: RpcSession, right: RpcSession): number {
@@ -56,13 +70,32 @@ export function createLeanBackClient(
         const { message, retryable, code } = outcome.value
         throw new RpcError(message, retryable, code)
       }
-      return outcome.value.filter(
+      const local = outcome.value.filter(
         (session) =>
           session.hostDeviceId !== deviceId &&
           session.output === undefined &&
           session.reachable &&
-          (session.transport === RpcTransport.Playing || session.transport === RpcTransport.Paused),
+          active(session),
       )
+      const remote = (await peerSessions(call, bearerToken))
+        .filter((peer) => peer.host === RpcPeerHost.Reachable)
+        .map((peer) => peer.session)
+        .filter((session) => session.output === undefined && active(session))
+      return [...local, ...remote]
+    },
+    async continueCandidates() {
+      const { call, bearerToken } = await authenticatedRpc()
+      return (await peerSessions(call, bearerToken)).filter(
+        (peer) => peer.host !== RpcPeerHost.Reachable,
+      )
+    },
+    async continueFrom(sessionId, name) {
+      const { call, bearerToken } = await authenticatedRpc()
+      const { outcome } = await call<"session.continue">(bearerToken, {
+        _tag: "session.continue",
+        payload: name === undefined ? { sessionId } : { sessionId, name },
+      })
+      return outcome
     },
     async handoff(payload) {
       const { call, bearerToken } = await authenticatedRpc()
@@ -73,4 +106,19 @@ export function createLeanBackClient(
       return outcome
     },
   }
+}
+
+async function peerSessions(
+  call: ReturnType<typeof createSupportRpc>,
+  bearerToken: string,
+): Promise<readonly RpcPeerSession[]> {
+  const { outcome } = await call<"session.peers.list">(bearerToken, {
+    _tag: "session.peers.list",
+    payload: {},
+  })
+  if (outcome.status !== "ready") {
+    const { message, retryable, code } = outcome.value
+    throw new RpcError(message, retryable, code)
+  }
+  return outcome.value
 }

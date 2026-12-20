@@ -391,6 +391,54 @@
           "properties": {
             "_tag": {
               "type": "string",
+              "const": "session.handoff.cancel"
+            },
+            "payload": {
+              "$ref": "#/$defs/SessionHandoffRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.continue"
+            },
+            "payload": {
+              "$ref": "#/$defs/SessionContinueRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.peers.list"
+            },
+            "payload": {
+              "$ref": "#/$defs/EmptyRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
               "const": "source.search.suggest"
             },
             "payload": {
@@ -1647,6 +1695,27 @@
       "required": [
         "sessionId",
         "targetSessionId"
+      ]
+    },
+    "SessionContinueRequest": {
+      "description": "Start a new session on this core from a peer's session view: a copy of its queue,\ncursor and position, hosted by the calling device. The peer keeps its own session.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "description": "The view to copy from: a session listed by `session.peers.list`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name of the new session. Default: the view's name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sessionId"
       ]
     },
     "SourceSuggestRequest": {
@@ -3233,6 +3302,54 @@
             },
             "outcome": {
               "$ref": "#/$defs/SessionHandoffOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.handoff.cancel"
+            },
+            "outcome": {
+              "$ref": "#/$defs/SessionHandoffCancelOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.continue"
+            },
+            "outcome": {
+              "$ref": "#/$defs/SessionContinueOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.peers.list"
+            },
+            "outcome": {
+              "$ref": "#/$defs/SessionPeersListOutcome"
             }
           },
           "required": [
@@ -5555,6 +5672,19 @@
           ]
         },
         {
+          "description": "Federation only: the source session's host core was removed from the account, so\nit can never release. Continue from the view instead (`session.continue`).",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "hostRemoved"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "status": {
@@ -5569,6 +5699,225 @@
             "status",
             "value"
           ]
+        }
+      ]
+    },
+    "SessionHandoffCancelOutcome": {
+      "description": "Cancel this core's waiting `session.handoff` of `sessionId` into `targetSessionId`.",
+      "oneOf": [
+        {
+          "description": "Durably cancelled. This core never accepts that release; a host that released\nbefore it saw the cancel puts the playback back into its own session.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "cancelled"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "description": "Too late: the target already holds the playback.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "accepted"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcSession"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "No request is waiting for that pair.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "nothingPending"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unknownSession"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "SessionContinueOutcome": {
+      "oneOf": [
+        {
+          "description": "The new session, hosted here by the caller's device.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcSession"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "No view with that id: a session this core hosts, or none at all.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unknownSession"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "notDevice"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "SessionPeersListOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RpcPeerSession"
+              }
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RpcPeerSession": {
+      "description": "A read-only view of a session that another core hosts.",
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/RpcSession"
+        },
+        "hostCore": {
+          "description": "The host core's federation node id.",
+          "type": "string"
+        },
+        "host": {
+          "$ref": "#/$defs/RpcPeerHost"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "session",
+        "hostCore",
+        "host"
+      ]
+    },
+    "RpcPeerHost": {
+      "description": "How this core sees the host core of a view.",
+      "oneOf": [
+        {
+          "description": "A sync round with the host core completed in the last few intervals. A takeover\ncan complete; it is not a promise.",
+          "type": "string",
+          "const": "reachable"
+        },
+        {
+          "description": "No recent round. A takeover waits for the host's durable release.",
+          "type": "string",
+          "const": "unreachable"
+        },
+        {
+          "description": "The host core was removed from the account. A takeover is refused; continue\nfrom the view instead.",
+          "type": "string",
+          "const": "removed"
         }
       ]
     },

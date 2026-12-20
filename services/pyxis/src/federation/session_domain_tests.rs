@@ -41,6 +41,7 @@ fn summary(host: &NodeId, session: &str) -> Summary {
         output: None,
         queue: vec!["t1".into()],
         cursor: Some(0),
+        position_ms: 0,
         transport: Transport::Playing,
         repeat: Repeat::Off,
         shuffle: false,
