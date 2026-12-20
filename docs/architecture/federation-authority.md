@@ -442,6 +442,13 @@ A local account that was bound to another federated account can only rejoin that
 One join attempt runs at a time per core, and every dial is bounded (5 s), so a core that
 was down cannot hold a join or a round open.
 
+Every dial (records, pairing, media) goes through `network::connect`. A dial that times
+out closes every connection this core holds to that peer, in both directions
+(`federation/links.rs`). Reason: iroh 1.4.1 sends a new connection's handshake only to the
+one path it last selected for that node id, and keeps that path while any connection to
+the node id lives; a restarted peer has a new IPv6 port, so without the close every dial
+to it went to the dead port for as long as the peer kept a connection open to this core.
+
 A matching id, name, address or earlier device claim never grants anything. A second use
 of a ticket, an expired ticket, a wrong code or a refused request writes no membership.
 

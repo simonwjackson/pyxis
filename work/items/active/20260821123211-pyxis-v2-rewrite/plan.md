@@ -102,16 +102,20 @@ everything provider-shaped lives at the edge behind a plugin protocol.
   `contract.rs` split first. Export rereads each bound account's whole journal once per
   interval (no store change feed yet). Peer summaries for `readiness` live in memory until
   the next state commit, so readiness after a restart reports unsent writes until one round
-  has run. Inferred, not root-caused: when a pairing stream is in flight to a core that is
-  killed, iroh 1.4.1 dials to that core's restarted process timed out for more than 20 s
-  in 1 of 15 runs; joins are now serialized and every dial and Hello is bounded, and 15 of
-  15 runs then passed in 5.45 s.
-- **Media mirror limits (M20).** With iroh 1.4.1, after an origin is killed while a peer's
-  media stream to it is open, the peer's dials to the restarted origin timed out for more
-  than 45 s in 3 of 4 runs (`a_copy_resumes_soon_after_its_origin_restarts_mid_transfer`,
-  ignored). The restarted core can dial out, so records still sync; only copies from it
-  wait. Serializing dials per peer did not help. Inferred, not root-caused in iroh. Other
-  limits: held and released records are never compacted; a manifest is exported for every
+  has run. The redial stall after a restart (1 of 15 pairing runs) has its cause found and
+  a workaround in M20; see "iroh redial stall" below.
+- **iroh redial stall (M20, cause found, worked around).** iroh 1.4.1 keeps one
+  `selected_path` per remote node id and sends every new connection's handshake to it only;
+  it clears it only when the last connection to that node id closes. A restarted peer gets
+  a new IPv6 ephemeral port, and while any connection to its node id lives (a lingering one
+  to the dead process until idle timeout, or the restarted peer's own dial-in, which never
+  ends), every dial goes to the dead port. Seen in iroh traces (`sending datagram to
+  selected path` to the old port for 180 s). Workaround in `federation/links.rs`: a dial that
+  times out closes every connection to that peer, both directions, so iroh clears the path.
+  `a_copy_resumes_soon_after_its_origin_restarts_mid_transfer`: 3 of 4 red before, 20 of 20
+  green after, under a parallel release build. Upstream fix belongs in iroh (revalidate
+  `selected_path` when its connection closes, or send Initials to all known paths).
+- **Media mirror limits (M20).** Other limits: held and released records are never compacted; a manifest is exported for every
   permitted original whether or not its track is in the library; a copy waits for its
   track to reach this core's library before a listing shows it, but `/stream` serves it
   at once; provider-ranking versus local copies is Simon's open question (D75).

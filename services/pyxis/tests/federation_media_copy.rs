@@ -178,7 +178,12 @@ async fn a_copy_plays_at_once_while_a_better_version_never_arrives_then_is_repla
     a.signal("STOP");
     for _ in 0..8 {
         let played = play(&b, ACCOUNT, "own", None).await;
-        assert_eq!(played.status, 200);
+        assert_eq!(
+            played.status,
+            200,
+            "{}",
+            String::from_utf8_lossy(&played.body)
+        );
         assert_eq!(played.body, mp3, "the verified copy plays");
         assert!(
             played.elapsed < Duration::from_secs(2),
@@ -292,15 +297,12 @@ async fn two_accounts_with_colliding_track_ids_never_share_bytes_or_ranges() {
     assert_ne!(seen[0], seen[1]);
 }
 
-/// Known limit, kept as a reproducer: with iroh 1.4.1, after an origin is killed while a
-/// peer's media stream to it is open, the peer's dials to the origin's restarted process
-/// time out for longer than this test waits: 3 of 4 runs on aka, 2026-12-20 (and 6 of 6 runs
-/// of an earlier variant that restarted the origin twice). The restarted origin can still
-/// dial out, so record sync keeps working; only the copy waits. Serializing dials per peer
-/// did not help (4 of 5 runs of that variant still failed). Inferred, not root-caused in
-/// iroh.
+/// Regression test for the iroh 1.4.1 redial stall (`federation/links.rs`). An origin is
+/// killed while a peer's media stream to it is open and restarts on a new IPv6 port. Before
+/// the workaround the peer's iroh kept sending every new handshake to the dead port, and
+/// this failed 3 of 4 runs (never within 180 s); with it, 20 of 20 runs copied within 22 s
+/// under a parallel release build on aka (2026-12-20).
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "iroh 1.4.1 redial limit after a restart mid-stream; see plan Deferred (M20)"]
 async fn a_copy_resumes_soon_after_its_origin_restarts_mid_transfer() {
     let mut a = Core::with_env("a", &[("PYXIS_FEDERATION_MEDIA_SEND_DELAY_MS", "500")]);
     let mut b = Core::new("b");

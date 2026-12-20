@@ -94,16 +94,27 @@ pub async fn dial(engine: &Engine, peer: NodeId, alpn: &[u8]) -> Result<Connecti
 }
 
 /// Every outgoing connection goes through here, so no dial can hold a round or a join
-/// poll longer than [`DIAL_TIMEOUT`] when the peer is down.
+/// poll longer than [`DIAL_TIMEOUT`] when the peer is down. A dial that times out closes
+/// every connection to that peer, so iroh forgets a path to a process that is gone (see
+/// `links`): the next dial then reaches a restarted peer.
 pub async fn connect(
     endpoint: &Endpoint,
     target: EndpointAddr,
     alpn: &[u8],
 ) -> Result<Connection, String> {
-    tokio::time::timeout(DIAL_TIMEOUT, endpoint.connect(target, alpn))
-        .await
-        .map_err(|_| "dial timed out".to_string())?
-        .map_err(|e| format!("dial: {e}"))
+    let peer = target.id;
+    match tokio::time::timeout(DIAL_TIMEOUT, endpoint.connect(target, alpn)).await {
+        Ok(Ok(connection)) => {
+            super::links::track(endpoint.id(), &connection);
+            Ok(connection)
+        }
+        Ok(Err(error)) => Err(format!("dial: {error}")),
+        Err(_) => {
+            let closed = super::links::close_all(endpoint.id(), peer, b"redial");
+            tracing::debug!(%peer, closed, "dial timed out; closed this peer's connections");
+            Err("dial timed out".to_string())
+        }
+    }
 }
 
 pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
@@ -140,6 +151,7 @@ pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
                 tasks.spawn(async move {
                     let _permit = permit;
                     let Ok(connection) = incoming_connection.await else { return };
+                    super::links::track(engine.id(), &connection);
                     if connection.alpn() == PAIR_ALPN {
                         let Ok(_slot) = pairing.try_acquire_owned() else { return };
                         let _ = tokio::time::timeout(PAIR_TIMEOUT, super::pairing::serve(&engine, connection)).await;
