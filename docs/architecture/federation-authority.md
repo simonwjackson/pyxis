@@ -664,6 +664,14 @@ idempotent: a record at or below the held `seq` is skipped; a different record a
 Rounds run every interval in both directions, are bounded in records and bytes, and run
 on background tasks. QUIC flow control and bounded frames give backpressure.
 
+After every start a core authors no record for a binding (no export, resolve, admit or
+remove) until one member it had at that start has sent its summary, and until it holds
+as much of its own log as that member reported: a core whose disk is an older copy
+first takes back its own newer records, then writes after them (D100). Local writes,
+reads and playback never wait; only their records do, and readiness counts them as
+unsent. Members admitted since the start never block. Limit G is the case one member
+does not cover.
+
 ### Membership
 
 Membership is itself a domain. Key: member node id. Values:
@@ -937,6 +945,22 @@ speaker. After the heal both cores list the pair as a conflict. Neither is stopp
 automatically, because stopping one may silence the music that is actually playing; a
 person retires one. Without a partition the second core is refused
 (`session.outputHeldByPeer`). Nothing else waits.
+
+**G. A core restarted from an older copy of its disk can fork its log when the first
+member it hears missed its newest records.** Counterexample (campaign seed 589 under
+`pyxis-fedsim-gen-1`, kept as the plan `restored_disk_hears_a_stale_member_first` in
+`federation/simulation/regressions.rs`): cores A, B and C. A copy of A's disk is taken.
+A writes record r at its seq n + 1, which reaches C only. A's disk is replaced by the
+copy and A restarts; it hears B first, and B never received r, so B's summary says A
+holds n and A may author (D100). A records listen L at seq n + 1. C holds r at that
+position, A and B hold L there; the summaries match in length, so no side sends the
+other its version and no core lists an equivocation. C never gets L, and A and B never
+get r. The operation that must wait: A's records after the restart, until A has heard
+every member that may hold newer records of A, which A cannot identify. Pyxis waits for
+one member, because waiting for every member stops survivors that restart from
+replicating to each other while a gone member is not yet removed. Everything else works:
+A serves, records and plays locally, and every other core's records replicate normally.
+Restore a core's disk only with its node key removed, so it pairs again as a new node.
 
 ## Readiness before retiring a core
 

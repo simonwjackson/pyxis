@@ -128,6 +128,11 @@ pub struct Engine {
     pub(crate) joining: tokio::sync::Mutex<()>,
     /// The session service, for readiness. Set right after open.
     pub(crate) sessions: OnceLock<Sessions>,
+    /// Per account, since this process opened: the members whose summary of this core's
+    /// own log arrived, and the most of that log any of them said it holds (D100).
+    pub(crate) heard: Mutex<BTreeMap<AccountKey, (BTreeSet<NodeId>, u64)>>,
+    /// Per account, the other members this core had when this process opened (D100).
+    at_open: BTreeMap<AccountKey, BTreeSet<NodeId>>,
 }
 
 /// What an import did.
@@ -191,6 +196,21 @@ impl Engine {
         let node = NodeKey::load_or_create(&dir).map_err(|e| format!("node key: {e}"))?;
         let domains = domains(node.id());
         let state = State::load(&dir).map_err(|e| format!("federation state: {e}"))?;
+        let me = node.id();
+        let at_open = state
+            .bindings
+            .iter()
+            .map(|b| {
+                let others = b
+                    .roster
+                    .members()
+                    .into_iter()
+                    .map(|m| m.id)
+                    .filter(|id| *id != me)
+                    .collect();
+                (b.account, others)
+            })
+            .collect();
         let engine = Engine {
             config,
             dir,
@@ -208,6 +228,8 @@ impl Engine {
             wake: tokio::sync::Notify::new(),
             joining: tokio::sync::Mutex::new(()),
             sessions: OnceLock::new(),
+            heard: Mutex::default(),
+            at_open,
         };
         // Projection after commit: a crash between an import and its projection leaves
         // durable records that this pass applies.
@@ -333,6 +355,42 @@ impl Engine {
         })
     }
 
+    /// A member's summary arrived: it holds `of_me` of this core's own log (D100).
+    pub(crate) fn note_own_log(&self, account: AccountKey, peer: NodeId, of_me: u64) {
+        let mut heard = self.heard.lock().expect("heard poisoned");
+        let entry = heard.entry(account).or_default();
+        entry.0.insert(peer);
+        entry.1 = entry.1.max(of_me);
+    }
+
+    /// Whether this core may author a record for `binding` now (D100). After every start it
+    /// waits until one member it already had at that start (and still has) has sent its
+    /// summary, and until it holds as much of its own log as any member reported. Waiting
+    /// for every member would stop survivors from replicating while a gone member is not
+    /// yet removed; the member it did not wait for is limit G. Members
+    /// admitted since the start hold nothing of this core's older log, so they never block. A core restarted from an older copy of
+    /// its disk would otherwise write new records at positions its peers already hold
+    /// with other content: an equivocation each side keeps only as evidence, so both
+    /// writes are lost on the other side. Local writes never wait; only their records do.
+    pub(crate) fn may_author(&self, binding: &Binding) -> Result<(), Fault> {
+        let me = self.id();
+        let earlier = self.at_open.get(&binding.account);
+        let others: BTreeSet<NodeId> = binding
+            .roster
+            .members()
+            .into_iter()
+            .map(|m| m.id)
+            .filter(|id| *id != me && earlier.is_some_and(|e| e.contains(id)))
+            .collect();
+        let heard = self.heard.lock().expect("heard poisoned");
+        let (seen, reported) = heard.get(&binding.account).cloned().unwrap_or_default();
+        let own = binding.log.held().get(&me).copied().unwrap_or_default();
+        if (others.is_empty() || !seen.is_disjoint(&others)) && own >= reported {
+            return Ok(());
+        }
+        Err("this core has not yet heard a member since it started; it writes no record until one sync round (D100)".into())
+    }
+
     /// Write a record for every exported local value that the log does not already carry
     /// (see [`carried`]), then project the keys it wrote, so a local write that is
     /// concurrent with a held head is merged or listed at once.
@@ -354,7 +412,7 @@ impl Engine {
         let node = self.node.clone();
         let written = self.commit(|state| {
             let binding = state.binding_mut(account).ok_or("binding vanished")?;
-            if !binding.roster.is_member(&me) {
+            if !binding.roster.is_member(&me) || self.may_author(binding).is_err() {
                 return Ok(BTreeSet::new());
             }
             let mut written = BTreeSet::new();
@@ -412,6 +470,7 @@ impl Engine {
             if !binding.roster.is_member(&me) {
                 return Err("this core is no longer a member of the account".into());
             }
+            self.may_author(binding)?;
             let records = binding.log.by_key(domain_name, key);
             let mut now: Vec<&Version> = authorized_heads(binding, &records)
                 .into_iter()
