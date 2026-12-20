@@ -108,3 +108,17 @@ describe("the trial's store reader", () => {
     })
   })
 })
+
+describe("the trial's readiness expectation", () => {
+  test("counts ready files by the permission the store recorded, not by kind", async () => {
+    const { permissions } = await import("./readiness")
+    const store = parseStore(`mediaFiles:
+  a: { id: a, status: ready, provenance: providerDownload, replication: replicate }
+  b: { id: b, status: ready, provenance: providerDownload, replication: localOnly }
+  c: { id: c, status: ready, provenance: operatorImport }
+  d: { id: d, status: released, provenance: operatorImport, replication: replicate }
+  e: { id: e, status: ready, provenance: operatorImport, replication: replicate, withdrawn: true }
+`)
+    expect(permissions(store)).toEqual({ replicate: 1, localOnly: 3 })
+  })
+})

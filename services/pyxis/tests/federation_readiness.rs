@@ -7,7 +7,8 @@ mod media_mirror_support;
 use federation_support::*;
 use media_mirror_support::*;
 use pyxis::db::store::{AccountId, Store};
-use pyxis::media::{Fidelity, Media, PluginCandidateInput};
+use pyxis::media::provenance::{default_replication, Replication};
+use pyxis::media::{Fidelity, Media, PluginCandidateInput, Provenance};
 use serde_json::Value;
 
 /// Poll readiness until `holds` is true, then return that report.
@@ -71,30 +72,44 @@ async fn a_core_is_ready_when_nothing_blocks_and_it_names_what_stays_behind() {
         core.claim().await;
     }
     pair(&a, ACCOUNT, &b, ACCOUNT).await;
-    eventually("b copies the permitted original", || async {
+    // Whether a Soulseek download may be copied is the one policy's answer, not this test's.
+    let soulseek_copies = default_replication(&Provenance::ProviderDownload {
+        plugin_id: "soulseek".into(),
+    }) == Replication::Replicate;
+    eventually("b copies every permitted original", || async {
         has_copy(&b, ACCOUNT, "own").await
+            && (!soulseek_copies || has_copy(&b, ACCOUNT, "soulseek").await)
     })
     .await;
 
     let report = readiness_until(&a, "a answers ready", |r| r["ready"] == true).await;
     assert_eq!(report["blockers"], serde_json::json!([]), "{report}");
     // What a switch-off costs, by reason, with counts and bytes.
-    assert_eq!(
-        consequence(&report, "excludedByPermission")["count"],
-        1,
-        "{report}"
-    );
-    assert_eq!(consequence(&report, "excludedByPermission")["bytes"], 2048);
     assert_eq!(consequence(&report, "providerOnly")["count"], 1, "{report}");
     assert_eq!(consequence(&report, "missing")["count"], 1, "{report}");
-    // Files that never leave this core, named by where they came from.
-    let soulseek = &report["consequences"]["filesStayingBehind"]["soulseek"];
-    assert_eq!(soulseek["files"], 1, "{report}");
-    assert_eq!(soulseek["bytes"], 2048);
-    // Every blocker and every consequence is said in words.
     let said = report["summary"].to_string();
-    assert!(said.contains("Soulseek"), "{report}");
     assert!(said.contains("provider"), "{report}");
+    let staying = &report["consequences"]["filesStayingBehind"];
+    if soulseek_copies {
+        // A permitted download blocked until b held it; nothing stays behind.
+        assert_eq!(
+            consequence(&report, "excludedByPermission")["count"],
+            0,
+            "{report}"
+        );
+        assert_eq!(staying, &serde_json::json!({}), "{report}");
+    } else {
+        assert_eq!(
+            consequence(&report, "excludedByPermission")["count"],
+            1,
+            "{report}"
+        );
+        assert_eq!(consequence(&report, "excludedByPermission")["bytes"], 2048);
+        // Files that never leave this core, named by where they came from.
+        assert_eq!(staying["soulseek"]["files"], 1, "{report}");
+        assert_eq!(staying["soulseek"]["bytes"], 2048);
+        assert!(said.contains("Soulseek"), "{report}");
+    }
     // The old checks stay, each marked whether it blocks.
     let tracks = check(&report, "excludedOrUnavailableTracks");
     assert_eq!(tracks["ok"], false);
@@ -121,4 +136,50 @@ async fn an_unsent_write_blocks_and_is_named() {
     .await;
     assert_eq!(report["ready"], false);
     assert!(report["summary"].to_string().contains("write"), "{report}");
+}
+
+/// Readiness reads each file's permission, never its kind: turning one Soulseek download's
+/// permission around (an operator grant or a forbid, whichever the policy did not choose)
+/// turns it from a file that stays behind into one a peer must hold, or back.
+#[tokio::test(flavor = "multi_thread")]
+async fn readiness_follows_a_files_permission_not_its_kind() {
+    let (mut a, mut b) = (Core::new("a"), Core::new("b"));
+    let downloaded = vec![9u8; 3072];
+    let ids = seed(
+        &a,
+        ACCOUNT,
+        &["soulseek"],
+        &[Seed::soulseek("soulseek", &downloaded)],
+    );
+    for core in [&mut a, &mut b] {
+        core.start().await;
+        core.claim().await;
+    }
+    pair(&a, ACCOUNT, &b, ACCOUNT).await;
+    let copies_by_policy = default_replication(&Provenance::ProviderDownload {
+        plugin_id: "soulseek".into(),
+    }) == Replication::Replicate;
+    // The opposite of the policy, for this one file.
+    let permit = !copies_by_policy;
+    a.ok(serde_json::json!({
+        "op": "mediaPermit", "account": ACCOUNT, "file": ids[0], "permit": permit,
+    }))
+    .await;
+    if permit {
+        eventually("b copies the granted download", || async {
+            has_copy(&b, ACCOUNT, "soulseek").await
+        })
+        .await;
+    }
+    let report = readiness_until(&a, "a answers ready", |r| r["ready"] == true).await;
+    let staying = report["consequences"]["filesStayingBehind"]["soulseek"]["files"].clone();
+    if permit {
+        assert_eq!(
+            staying,
+            Value::Null,
+            "a granted download stays behind: {report}"
+        );
+    } else {
+        assert_eq!(staying, 1, "a forbidden download is not listed: {report}");
+    }
 }

@@ -6,8 +6,10 @@ import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { eventually, sleep } from "../core"
 import { type Binaries, freshCopy, trialCore } from "./copies"
+import { type Collections, loadStore } from "./store"
 
 const FED = (port: number): Record<string, string> => ({
+  PYXIS_LOG: process.env.TRIAL_CORE_LOG ?? "info",
   PYXIS_FEDERATION: "on",
   PYXIS_FEDERATION_RELAY: "disabled",
   PYXIS_FEDERATION_BIND: `127.0.0.1:${port}`,
@@ -19,11 +21,11 @@ interface Args {
   readonly source: string
   readonly work: string
   readonly bins: Binaries
-  readonly expectedSoulseek: number
+
   readonly log: (line: string) => void
 }
 
-export async function readinessAfterSync({ source, work, bins, expectedSoulseek, log }: Args) {
+export async function readinessAfterSync({ source, work, bins, log }: Args) {
   log("readiness: pair an upgraded copy with an empty peer and sync")
   const data = freshCopy(source, work, "readiness-copy")
   const peerData = join(work, "readiness-peer", "data")
@@ -81,7 +83,17 @@ export async function readinessAfterSync({ source, work, bins, expectedSoulseek,
       filesStayingBehind?: Record<string, { files: number; bytes: number }>
       tracks?: Record<string, { count: number; bytes: number }>
     }
-    const soulseek = consequences?.filesStayingBehind?.soulseek
+    // What the policy decided for each file, as the upgraded store recorded it: never
+    // a kind assumed here. Permitted files must be on the peer; the rest stay behind.
+    const permission = permissions(loadStore(data))
+    const staying = Object.values(consequences?.filesStayingBehind ?? {}).reduce(
+      (n, f) => n + f.files,
+      0,
+    )
+    const reasons = Object.entries(consequences?.tracks ?? {})
+      .filter(([, r]) => r.count > 0)
+      .map(([name]) => name)
+      .sort()
     const albumsOnPeer = claimed
       ? (
           (await peer.rpc("library.albums.list", {}, claimed.bearerToken)).value as
@@ -96,8 +108,21 @@ export async function readinessAfterSync({ source, work, bins, expectedSoulseek,
       blockers: report.blockers,
       consequences,
       summary: report.summary,
-      soulseekStayingBehind: soulseek ?? null,
-      soulseekMatchesEvidence: soulseek?.files === expectedSoulseek,
+      permission,
+      checks: {
+        ready: report.ready === true,
+        peerHoldsEveryPermittedFile:
+          peerFiles.filter((f) => f.provenance === "mirror" && f.playable).length ===
+          permission.replicate,
+        localOnlyFilesListedAsStaying: staying === permission.localOnly,
+        onlyUnavoidableReasons: reasons.every(
+          (r) =>
+            r === "providerOnly" ||
+            r === "missing" ||
+            (r === "excludedByPermission" && permission.localOnly > 0),
+        ),
+      },
+      reasons,
       peer: {
         mirrorCopies: peerFiles.filter((f) => f.provenance === "mirror" && f.playable).length,
         albums: albumsOnPeer,
@@ -107,4 +132,16 @@ export async function readinessAfterSync({ source, work, bins, expectedSoulseek,
     await copy.stop()
     await peer.stop()
   }
+}
+
+/// Ready media rows by recorded permission (`replication`; absent reads as local only).
+export function permissions(store: Collections): { replicate: number; localOnly: number } {
+  let replicate = 0
+  let localOnly = 0
+  for (const row of Object.values(store.mediaFiles ?? {})) {
+    if (row.status !== "ready") continue
+    if (row.replication === "replicate" && row.withdrawn !== true) replicate += 1
+    else localOnly += 1
+  }
+  return { replicate, localOnly }
 }

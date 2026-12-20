@@ -27,6 +27,8 @@ const { values } = parseArgs({
     out: { type: "string" },
     sample: { type: "string", default: "12" },
     keep: { type: "boolean", default: false },
+    // Comma list of steps to run (deployed, migrate, kill9, readiness, rollback); all by default.
+    only: { type: "string", default: "" },
   },
 })
 
@@ -207,20 +209,23 @@ async function killPoints(points: number[]) {
   save()
 }
 
-const baseline = await deployedOpen()
-await migrate("migrate-federation-off", {}, false, baseline)
-await migrate("migrate-federation-on", FED_ON, true, baseline)
-await killPoints([30, 150, 600, 1200, 1400, 1600, 1800, 2000, 2200, 2500])
-evidence.readinessAfterSync = await readinessAfterSync({
-  source,
-  work,
-  bins,
-  expectedSoulseek: pre.inventory.provenanceExpected.providerDownload,
-  log,
-})
+const only = new Set((values.only ?? "").split(",").filter(Boolean))
+const wants = (step: string) => only.size === 0 || only.has(step)
+const baseline = wants("deployed") || wants("migrate") ? await deployedOpen() : pre.store
+if (wants("migrate")) await migrate("migrate-federation-off", {}, false, baseline)
+if (wants("migrate")) await migrate("migrate-federation-on", FED_ON, true, baseline)
+if (wants("kill9")) await killPoints([30, 150, 600, 1200, 1400, 1600, 1800, 2000, 2200, 2500])
+if (wants("readiness"))
+  evidence.readinessAfterSync = await readinessAfterSync({
+    source,
+    work,
+    bins,
+    log,
+  })
 save()
 if (!values.keep) rmSync(join(work, "readiness-peer"), { recursive: true, force: true })
-evidence.rollback = await rollback({ source, work, bins, pre: pre.store, log })
+if (wants("rollback"))
+  evidence.rollback = await rollback({ source, work, bins, pre: pre.store, log })
 evidence.finishedAt = new Date().toISOString()
 save()
 if (!values.keep) {

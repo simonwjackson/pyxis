@@ -894,7 +894,7 @@ Consequences (nothing is lost from the account, but something changes):
 | Field | Meaning |
 |---|---|
 | `tracks.<reason>` | Library tracks (those a live album links, D85) that no other member can play, by reason, with a count and this core's bytes of them: `excludedByPermission` (bytes here that may not be copied), `providerOnly` (only provider streams; another core plays them with its own plugin or not at all), `missing` (nothing playable anywhere), `notCopied` (a permitted copy not made yet; its bytes are also a blocker) |
-| `filesStayingBehind.<origin>` | Ready files that may never be copied, by origin, with files and bytes: `soulseek` (provider downloads, D79), `unknown`, an operator's forbidden `operatorImport` |
+| `filesStayingBehind.<origin>` | Ready files whose permission does not allow a copy, by origin, with files and bytes (`soulseek`, `unknown`, `operatorImport`, `mirror`). The permission is each file's own: the one policy (`media::provenance::default_replication`) sets it, an operator grant changes it; readiness never decides by kind. Permitted files are never here: until a peer holds them they are the `unreplicatedPermittedBytes` blocker |
 | `sessionsToContinueFromViews` | Paused or stopped sessions hosted here that hold a queue; every peer holds their summary and continues them with `session.continue` |
 | `conflictsListedOnlyHere` | Projection-only listings (an id held by another local account) and equivocation evidence; the records stay on the peers |
 

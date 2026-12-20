@@ -11,7 +11,7 @@
 //! - **Consequences** never block. They say what a switch-off costs although nothing is
 //!   lost from the account: library tracks no other member can play, by reason
 //!   (`excludedByPermission`, `providerOnly`, `missing`), with counts and this core's bytes;
-//!   files that may never be copied, by origin (Soulseek by name); paused sessions that a
+//!   files whose permission allows no copy, by origin (Soulseek by name); paused sessions that a
 //!   peer continues from its view; conflicts listed only on this core.
 //!
 //! `summary` says every blocker and every consequence in words. `checks` keeps the earlier
@@ -283,12 +283,15 @@ fn summary(
         .flatten()
     {
         let name = match origin.as_str() {
-            "soulseek" => "Soulseek downloads, which are never copied (D79)".to_string(),
-            "unknown" => "files of unknown provenance, which are never copied".to_string(),
-            other => format!("{other} files that may not be copied"),
+            // Names the origin only. Whether a file may be copied is its own permission,
+            // set by the one policy (`media::provenance::default_replication`) or by an
+            // operator grant, never by its kind here.
+            "soulseek" => "Soulseek downloads".to_string(),
+            "unknown" => "files of unknown provenance".to_string(),
+            other => format!("{other} files"),
         };
         out.push(format!(
-            "consequence: {} {name} stay behind ({} bytes)",
+            "consequence: {} {name} stay behind: their permission does not allow a copy ({} bytes)",
             files["files"].as_u64().unwrap_or(0),
             files["bytes"].as_u64().unwrap_or(0),
         ));
