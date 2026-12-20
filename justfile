@@ -99,3 +99,13 @@ federation-relay out="target/federation-matrix/relay.json":
 federation-trial snapshot deployed work out:
     cargo build --release --bin pyxis
     tools/federation-matrix/trial {{snapshot}} {{deployed}} target/release/pyxis {{work}} {{out}}
+
+# The minimal reproducer of each partition limit (docs/architecture/federation-authority.md).
+federation-limits:
+    cargo test --release -p pyxis --test federation_sessions -- --exact a_takeover_from_an_unreachable_host_waits_while_both_cores_keep_working
+    cargo test --release -p pyxis --test federation_revocation -- --exact a_stale_member_keeps_a_removed_peers_write_that_the_remover_rejects an_admission_by_a_removed_member_is_never_accepted a_write_on_a_destroyed_disk_is_lost_and_readiness_said_so
+    cargo test --release -p pyxis --test federation_sync -- --exact a_conflicting_listen_is_listed_on_both_cores_and_counted_once
+    cargo test --release -p pyxis --lib -- one_speaker_has_one_host_core_and_two_are_listed_not_settled_silently
+    cargo test --release -p pyxis --test federation_devices -- --exact two_partitioned_survivors_both_continue_a_device_and_list_it
+    cargo test --release -p pyxis --test federation_media_revocation -- --exact a_holder_that_has_not_heard_a_removal_still_serves_the_removed_peer a_removed_peer_gets_no_bytes_on_a_live_or_a_fresh_connection an_origin_is_not_ready_while_its_only_other_copy_is_released_or_partial
+    cargo test --release -p pyxis --test federation_media -- --exact only_permitted_files_are_announced_and_readiness_counts_what_no_peer_holds
