@@ -101,6 +101,14 @@ impl World {
                     self.oracle.limit("collision.listedNotImported");
                 } else if by_removed {
                     self.oracle.limit("B.removedCoresWriteKeptByStaleMember");
+                } else if self
+                    .post_removal_on(a, m, &id, &acks.iter().map(|x| x.core).collect())
+                    .await
+                {
+                    // Limit B exactly as documented: the writer was removed, and this member
+                    // holds the write as post-removal evidence (a survivor removed a gone
+                    // core before it held all of its writes).
+                    self.oracle.limit("B.removalCutAWriteAnotherMemberHeld");
                 } else if held.is_empty()
                     && self.lost_with_disk(
                         a,
@@ -634,5 +642,36 @@ impl World {
             .gone
             .get(&core)
             .is_none_or(|&gone| removed < gone)
+    }
+}
+
+impl World {
+    /// Member `m` lists a post-removal record of `key` by one of `writers`, all removed.
+    async fn post_removal_on(
+        &self,
+        a: usize,
+        m: usize,
+        key: &str,
+        writers: &BTreeSet<usize>,
+    ) -> bool {
+        if writers
+            .iter()
+            .any(|c| !self.oracle.ever_removed[a].contains(c))
+        {
+            return false;
+        }
+        let nodes: BTreeSet<String> = writers.iter().map(|&c| self.node(c).to_string()).collect();
+        let local = self.accounts[a].local[&m].clone();
+        let Ok(listed) = self.cores[m]
+            .operate(json!({ "op": "conflicts", "account": local }))
+            .await
+        else {
+            return false;
+        };
+        listed["postRemoval"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|r| r["key"] == key && r["author"].as_str().is_some_and(|x| nodes.contains(x)))
     }
 }
