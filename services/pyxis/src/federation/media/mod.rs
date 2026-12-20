@@ -1,0 +1,210 @@
+//! The media mirror (M20, D70–D79): signed manifests, held and released evidence, and the
+//! byte channel that copies permitted files between members.
+//!
+//! - [`values`]: the four record values and their canonical form.
+//! - [`plan`]: what those records say from this core's point of view (pure).
+//! - [`readiness`]: the two readiness checks that media owns.
+//!
+//! The domain exports, for every media file row of a bound account:
+//! - an original whose provenance and permission allow it, while ready: a manifest and a
+//!   held record;
+//! - an original whose grant was taken back: a withdrawal and a released record;
+//! - an announced original whose bytes are gone: a released record;
+//! - a mirror copy: a held record, and a released record once its bytes are gone.
+//!
+//! Projection changes no local state; the mirror pass applies the plan. A manifest key
+//! with two values is a conflict. It has no resolution: a resolving core would become the
+//! author of a manifest for bytes it never made, so the default `resolve` refuses (D72).
+
+mod operator;
+pub mod plan;
+mod readiness;
+pub mod values;
+
+use std::collections::BTreeSet;
+
+use crate::db::store::AccountId;
+use crate::media::{HeldFile, Media, MediaFileStatus, Provenance, Replication};
+
+use super::domain::{Basis, Domain, DomainError, Export, Head, Projection};
+use super::engine::Engine;
+use super::records::{AccountKey, NodeId, Record};
+use values::{Held, Manifest, Released, Value, Withdrawal, PERMISSION_REPLICATE};
+
+pub const DOMAIN: &str = "media";
+
+pub struct MediaMirror {
+    pub(crate) media: Media,
+}
+
+impl MediaMirror {
+    pub fn new(media: Media) -> Self {
+        MediaMirror { media }
+    }
+}
+
+fn manifest(file: &HeldFile, track: &str) -> Manifest {
+    Manifest {
+        track: track.into(),
+        version: file.id.clone(),
+        bytes: file.bytes,
+        digest: file.checksum.clone(),
+        format: file.format.clone(),
+        lossless: file.fidelity.lossless,
+        bitrate_kbps: file.fidelity.bitrate_kbps,
+        sample_rate_hz: file.fidelity.sample_rate_hz,
+        provenance: file.provenance.kind().unwrap_or("unknown").into(),
+        permission: PERMISSION_REPLICATE.into(),
+    }
+}
+
+/// The values one file row exports (see the module comment).
+pub(crate) fn exports_of(file: &HeldFile) -> Vec<Value> {
+    let Some(track) = file.track_id.clone() else {
+        return Vec::new();
+    };
+    let ready = file.status == MediaFileStatus::Ready;
+    let released = || {
+        Value::Released(Released {
+            file: file.id.clone(),
+        })
+    };
+    match &file.provenance {
+        Provenance::Mirror { origin } => {
+            let Some(version) = file.mirror_version.clone() else {
+                return Vec::new();
+            };
+            let held = Value::Held(Held {
+                file: file.id.clone(),
+                track,
+                version,
+                origin: Some(origin.clone()),
+                digest: file.checksum.clone(),
+                bytes: file.bytes,
+            });
+            if ready {
+                vec![held]
+            } else {
+                vec![held, released()]
+            }
+        }
+        provenance if provenance.is_original() => {
+            if file.withdrawn {
+                return vec![
+                    Value::Withdrawal(Withdrawal {
+                        track,
+                        version: file.id.clone(),
+                    }),
+                    released(),
+                ];
+            }
+            if !crate::media::provenance::offerable(provenance, file.replication) {
+                return Vec::new();
+            }
+            if !ready {
+                return vec![released()];
+            }
+            vec![
+                Value::Manifest(manifest(file, &track)),
+                Value::Held(Held {
+                    file: file.id.clone(),
+                    track,
+                    version: file.id.clone(),
+                    origin: None,
+                    digest: file.checksum.clone(),
+                    bytes: file.bytes,
+                }),
+            ]
+        }
+        _ => Vec::new(),
+    }
+}
+
+impl Domain for MediaMirror {
+    fn name(&self) -> &'static str {
+        DOMAIN
+    }
+
+    fn export(&self, account: &AccountId) -> Result<Vec<Export>, DomainError> {
+        let files = self
+            .media
+            .held_files(account)
+            .map_err(|e| DomainError::new(e.to_string()))?;
+        Ok(files
+            .iter()
+            .flat_map(exports_of)
+            .map(|value| Export {
+                key: value.key(),
+                value: value.encode(),
+                basis: Basis::Independent,
+            })
+            .collect())
+    }
+
+    fn validate(&self, key: &str, value: &[u8]) -> Result<(), DomainError> {
+        Value::decode(key, value)
+            .map(|_| ())
+            .map_err(DomainError::new)
+    }
+
+    fn project(
+        &self,
+        _account: &AccountId,
+        key: &str,
+        heads: &[Head],
+    ) -> Result<Projection, DomainError> {
+        let values: BTreeSet<&[u8]> = heads.iter().map(|h| h.value.as_slice()).collect();
+        if key.starts_with("m/") && values.len() > 1 {
+            return Ok(Projection::Conflict(format!(
+                "{key}: two signed manifests for one media version; nothing copies it"
+            )));
+        }
+        Ok(Projection::Unchanged)
+    }
+}
+
+impl Engine {
+    pub(crate) fn mirror(&self) -> Option<&std::sync::Arc<MediaMirror>> {
+        self.media.as_ref()
+    }
+
+    /// Every media key of one account with its authorized heads, and the current members.
+    pub(crate) fn media_heads(
+        &self,
+        account: &AccountKey,
+    ) -> (Vec<(String, Vec<Record>)>, BTreeSet<NodeId>) {
+        self.read(|s| {
+            let Some(binding) = s.binding(account) else {
+                return (Vec::new(), BTreeSet::new());
+            };
+            let members = binding.roster.members().into_iter().map(|m| m.id).collect();
+            let heads = binding
+                .log
+                .keys(DOMAIN)
+                .into_iter()
+                .map(|key| {
+                    let records = binding.log.by_key(DOMAIN, &key);
+                    let heads = super::engine::authorized_heads(binding, &records)
+                        .into_iter()
+                        .cloned()
+                        .collect();
+                    (key, heads)
+                })
+                .collect();
+            (heads, members)
+        })
+    }
+}
+
+/// Whether a file is this core's offerable original: the version it offers as origin.
+pub(crate) fn own_offer(file: &HeldFile) -> bool {
+    file.provenance.is_original()
+        && file.replication == Replication::Replicate
+        && !file.withdrawn
+        && file.status == MediaFileStatus::Ready
+        && file.track_id.is_some()
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

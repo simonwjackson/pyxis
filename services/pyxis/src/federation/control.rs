@@ -64,6 +64,14 @@ enum Request {
     Readiness {
         account: String,
     },
+    Media {
+        account: String,
+    },
+    MediaPermit {
+        account: String,
+        file: String,
+        permit: bool,
+    },
 }
 
 fn account_key(engine: &Engine, local: &str) -> Result<AccountKey, Fault> {
@@ -118,6 +126,12 @@ async fn dispatch(engine: &Arc<Engine>, request: Request) -> Result<Value, Fault
             blocking(engine, move |e| e.resolve(&account, &domain, &key, &choice)).await
         }
         Request::Readiness { account } => blocking(engine, move |e| e.readiness(&account)).await,
+        Request::Media { account } => blocking(engine, move |e| e.media_status(&account)).await,
+        Request::MediaPermit {
+            account,
+            file,
+            permit,
+        } => blocking(engine, move |e| e.media_permit(&account, &file, permit)).await,
     }
 }
 
@@ -279,6 +293,20 @@ pub enum FederationCommand {
         #[arg(long)]
         account: String,
     },
+    /// Media files with provenance and permission, and what the mirror wants and copies.
+    Media {
+        #[arg(long)]
+        account: String,
+    },
+    /// Grant (default) or take back (`--forbid`) copy permission for one original file.
+    MediaPermit {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        file: String,
+        #[arg(long)]
+        forbid: bool,
+    },
 }
 
 impl FederationCommand {
@@ -318,6 +346,16 @@ impl FederationCommand {
             }
             FederationCommand::Readiness { account } => {
                 json!({ "op": "readiness", "account": account })
+            }
+            FederationCommand::Media { account } => {
+                json!({ "op": "media", "account": account })
+            }
+            FederationCommand::MediaPermit {
+                account,
+                file,
+                forbid,
+            } => {
+                json!({ "op": "mediaPermit", "account": account, "file": file, "permit": !forbid })
             }
         }
     }

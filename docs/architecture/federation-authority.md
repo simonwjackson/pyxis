@@ -87,7 +87,7 @@ Never replicated, never sent to a peer, never copied when a core is retired.
 | `settings` with `scope = account` | `settings` | 2 |
 | `stations` | `library` | 2 |
 | `sessions` (summary and handoff only) | `sessions` | 3 |
-| permitted media bytes | `media` mirror | 4 |
+| permitted media bytes | `media` mirror | M20, built |
 
 ## Authority per collection
 
@@ -233,6 +233,37 @@ sealed tokens and cursors, and artwork (no artwork is a media file). A file that
 been announced (permission `replicate`, or withdrawn) keeps a `released` row when its
 bytes go (eviction, replacement, withdrawal), so the mirror can sign that the copy is gone.
 Mirror copies are pinned and outside the fidelity-upgrade budget.
+
+**Records (U77, D71, D72).** Domain `media`. Every key is written once per author and
+never edited, so every export is `Independent`.
+
+| Key | Value | Author | Says |
+|---|---|---|---|
+| `m/<version>/<track>` | manifest: track, version, bytes, blake3 digest, format, fidelity, provenance kind, permission | the origin | "I offer this version" |
+| `w/<version>/<track>` | withdrawal: track, version | the origin | "I no longer permit copies" |
+| `h/<file>` | held: file, track, version, origin (absent for the origin's own), digest, bytes | each holder | "I published a verified copy" |
+| `x/<file>` | released: file | each holder | "that copy is gone from me" |
+
+- Writer: the media domain export, from `mediaFiles` rows (see `federation/media/mod.rs`).
+- Account key: binding plus the key above. The version is the origin's media file id.
+- Proof: the manifest record itself. Its signature binds account, key, author (the
+  origin) and value. A holder stores the record JSON with its copy and serves it unchanged.
+  A relay cannot re-sign it as the origin.
+- Offer: a manifest whose only head is by its author, with permission `replicate` and a
+  provenance kind an origin may own (`operatorImport`, `providerDownload`, `unknown`).
+  Anything else is forbidden and nobody copies it.
+- Current: per (origin, track), the best non-withdrawn offer by fidelity, then version id.
+  Others are stale; a receiver refuses their bytes and replaces a stale copy once the
+  current one is published.
+- Holder: a current member with an unreleased held record whose digest matches the offer.
+- Deletion: none inferred. A withdrawal by the origin makes holders drop their copies; an
+  evicted, quarantined or replaced copy is released explicitly.
+- Conflict: two values on one manifest key (two signed manifests for one version).
+  Projection reports it, nothing copies it, and `resolve` refuses: a resolving core would
+  author a manifest for bytes it never made. Removing the offending member ends it.
+- Operator: `pyxis federation media --account` lists rows with provenance, permission and
+  status, and what the mirror wants; `media-permit --account --file [--forbid]` grants or
+  takes back permission for one original.
 
 ## Client outboxes and snapshots
 
@@ -461,7 +492,8 @@ the worked example.
 `pyxis federation --state-dir <dir> <command>` talks to the running core:
 `status`, `invite --account`, `join --account --ticket [--label]`, `join-status --account`,
 `admit --account --code`, `refuse --account --code`, `remove --account --node`,
-`conflicts --account`, `readiness --account`. `--account` is always the local account id
+`conflicts --account`, `readiness --account`, `media --account`,
+`media-permit --account --file [--forbid]`. `--account` is always the local account id
 on that core.
 
 ## Partition limits
@@ -509,8 +541,8 @@ person resolves it later (no resolve operation exists yet).
 | Check | Stage 1 meaning |
 |---|---|
 | Unsent writes | Every record this core holds is covered by the last durable summary of at least one other current member, and every local listen is exported |
-| Unreplicated permitted bytes | Media is not federated yet: reported as `notFederated`, which is not ready |
-| Excluded or unavailable tracks | Library is not federated yet: `notFederated` |
+| Unreplicated permitted bytes | Judged as if this core were gone (D76): bytes and versions of every permitted version on this core (its offered originals, its copies of current offers) that no other current member holds by an unreleased held record for the signed digest. This core never counts, as holder or origin; a manifest on a peer or a partial file proves nothing |
+| Excluded or unavailable tracks | Each library track that no other member holds a copy of, by reason: `notCopied`, `excludedByPermission`, `providerOnly`, `missing`; counts and the first 100 track ids |
 | Unresolved sessions | Count of sessions hosted on this core for the account; sessions are not federated: any session is not ready |
 | Conflicts | Count of open conflicts and post-removal records; any is not ready |
 

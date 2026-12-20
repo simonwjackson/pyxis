@@ -13,6 +13,7 @@
 //! - [`state`]: the crash-safe federation state file.
 //! - [`domain`]: the [`domain::Domain`] trait a replicated domain implements.
 //! - [`listen_domain`]: the first domain, the listen journal.
+//! - [`media`]: the media mirror: signed manifests and the byte channel (M20).
 //! - [`engine`]: the background loop: export, rounds, joins, projection.
 //! - [`pairing`], [`sync`], [`network`], [`wire`]: the peer protocol over iroh.
 //! - [`control`]: the operator socket and the `pyxis federation` CLI.
@@ -29,6 +30,7 @@ pub mod guard;
 pub mod identity;
 pub mod library_domain;
 pub mod listen_domain;
+pub mod media;
 pub mod membership;
 mod network;
 mod pairing;

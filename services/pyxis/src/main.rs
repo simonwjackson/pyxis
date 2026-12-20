@@ -140,6 +140,7 @@ async fn main() -> anyhow::Result<()> {
             store.clone(),
             state.listen.clone(),
             state.library.clone(),
+            state.media.clone(),
         )),
         Ok(None) => None,
         Err(error) => {

@@ -14,12 +14,14 @@ use tokio_util::sync::CancellationToken;
 
 use crate::db::store::{AccountId, Store};
 use crate::listen::ListenLog;
+use crate::media::Media;
 
 use super::config::FederationConfig;
 use super::domain::{alternative_id, Domain, Export, Head, Projection};
 use super::identity::NodeKey;
 use super::library_domain::LibraryDomain;
 use super::listen_domain::ListenDomain;
+use super::media::MediaMirror;
 use super::membership::{self, DOMAIN as MEMBERSHIP};
 use super::records::{heads, AccountKey, Appended, Basis, NodeId, Record, Version};
 use super::state::{Binding, State};
@@ -50,21 +52,27 @@ impl Federation {
         store: Store,
         listen: ListenLog,
         library: Library,
+        media: Media,
     ) -> Federation {
         let stop = CancellationToken::new();
         let slot: Arc<OnceLock<Arc<Engine>>> = Arc::default();
         let (task_stop, task_slot) = (stop.clone(), slot.clone());
         tokio::spawn(async move {
+            let mirror = Arc::new(MediaMirror::new(media));
+            let registered = mirror.clone();
             // A domain that names this core (the library's own-ancestor fold) needs the
             // node id, which exists once the key is loaded.
             let domains = move |me: NodeId| -> Vec<Arc<dyn Domain>> {
                 vec![
                     Arc::new(ListenDomain::new(listen)),
                     Arc::new(LibraryDomain::new(library, me)),
+                    registered,
                 ]
             };
-            let opened =
-                tokio::task::spawn_blocking(move || Engine::open(config, store, domains)).await;
+            let opened = tokio::task::spawn_blocking(move || {
+                Engine::open(config, store, domains, Some(mirror))
+            })
+            .await;
             let engine = match opened {
                 Ok(Ok(engine)) => Arc::new(engine),
                 Ok(Err(error)) => return tracing::error!(%error, "federation did not start"),
@@ -96,6 +104,8 @@ pub struct Engine {
     pub(crate) store: Store,
     state: Mutex<State>,
     domains: Vec<Arc<dyn Domain>>,
+    /// The media mirror, which owns the byte channel beside the record sync (M20).
+    pub(crate) media: Option<Arc<MediaMirror>>,
     /// Projection conflicts from the latest pass, per (account, domain, key).
     conflicts: Mutex<BTreeMap<(AccountKey, String, String), String>>,
     /// Live rounds per (peer, account), cancelled when the peer loses membership.
@@ -123,6 +133,7 @@ impl Engine {
         config: FederationConfig,
         store: Store,
         domains: impl FnOnce(NodeId) -> Vec<Arc<dyn Domain>>,
+        media: Option<Arc<MediaMirror>>,
     ) -> Result<Engine, Fault> {
         let state_dir = store.state_dir().to_path_buf();
         let dir = state_dir.join("federation");
@@ -137,6 +148,7 @@ impl Engine {
             store,
             state: Mutex::new(state),
             domains,
+            media,
             conflicts: Mutex::default(),
             live: Mutex::default(),
             live_ids: Default::default(),

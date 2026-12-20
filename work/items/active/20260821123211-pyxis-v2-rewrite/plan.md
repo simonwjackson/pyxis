@@ -379,6 +379,9 @@ Settled. Do not re-open without the user asking.
 | D55 | Album identity: the federated key of an album is derived from its upstream source reference (plugin id, external id), else from its normalized title, artist and year, the rule `find_existing` already applies on one core. Concurrent live values of one key merge into the smallest album id; every other album id is an alias, and each aliased track maps by position to the canonical track. Every core writes a `libraryRetired` row per removed or aliased id (with its successor); `get_track` follows it. A removal is a `Removed` value plus tombstone rows committed with the delete, never an absence | Two cores that add the same upstream album, offline or before pairing, must end with one album, and listens or playlists that name the other ids must still resolve. Cost: the losing core rewrites its album, link and candidate rows; an album without a source reference whose title is corrected becomes a new identity |
 | D56 | Album tags are an add-wins observed-remove set with a compact causal context (dots are a per-core random origin and a counter), merged without a conflict. Other album facts merge from the canonical value and are a listed conflict when concurrent values disagree. A removal concurrent with an edit loses: the album stays on every core, the conflict is listed, and `resolve` can choose the removal | Concurrent tag edits must keep both; deleting what a peer edited unseen would lose that edit. Every core shows the same value. Cost: a remove can be undone by a concurrent edit until a person resolves it, and a concurrent artwork refresh and track fix on one album is a conflict even when the fields differ |
 | D70 | Every media file and candidate records its provenance and a replication permission. Policy, in `media/provenance.rs` only: operator imports replicate; provider downloads, unknown (pre-D70) rows and provider streams stay local; mirror copies relay under their origin's proof. An operator changes one file with `pyxis federation media-permit`; taking back a grant marks the file withdrawn so the mirror signs a withdrawal. A file that may have been announced keeps a `released` row when its bytes go | Copy only what may be copied, and never copy v2 data of unknown origin by default. The authority doc already named operator imports as the user's own files. Cost: existing libraries copy nothing until the operator grants files; the media file and candidate schemas gain optional fields |
+| D71 | A media manifest is the value of a `media` domain record authored by the origin: track, version (the origin's media file id), length, blake3 digest, format, fidelity, provenance kind and permission. The record signature binds them to the account and the origin. The whole signed record is the proof: a holder stores it with its copy and serves it unchanged, so a receiver verifies a copy while the origin is gone. Only the origin writes a manifest; a relay never re-signs | One signature scheme, already domain-separated, already relayed unchanged by sync. Comics `mirror/proof.rs` signs a separate proof only because its catalog is not a signed log. Cost: a proof is a whole record (about 1 KiB) per copy |
+| D72 | Media keys are written once per author and never edited: `m/<version>/<track>` manifest and `w/<version>/<track>` withdrawal by the origin, `h/<file>` held and `x/<file>` released by each holder. Per (origin, track) the current version is the best non-withdrawn permitted manifest by fidelity, then version id; the others are stale. Two values on one manifest key are a conflict that nothing copies and `resolve` refuses (a resolver would author a manifest for bytes it never made) | Independent immutable keys need no head versions and no clock, and give every core the same answer. The ranking follows VISION quality first. Cost: a broken or hostile origin's conflicting manifests stay listed until it is removed |
+| D76 | Readiness judges media as if this core were gone. A version counts as copied only while another current member has an unreleased held record for the digest its origin signed; this core never counts, as holder or as origin. Each library track that no other member holds is listed as `notCopied`, `excludedByPermission`, `providerOnly` or `missing` | A manifest on a peer, a partial file or a released copy keeps nothing playable. Main-agent review of the first draft. Cost: provider-only tracks always count, because another core's plugins are not evidence this core can read |
 | D79 | Soulseek (provider) downloads are never copied by default, and stage 2 has no switch to change that; only a per-file operator grant (D70) makes one copyable | User goal: Soulseek downloads copy only when policy permits, default no. A per-core switch would copy third-party peer-to-peer files to other cores with no person deciding per file. Cost: a core that holds only Soulseek upgrades leaves them behind when it is retired, and readiness says so |
 
 ---
@@ -2487,6 +2490,24 @@ retry; a copy that does not match its manifest is never published.
 
 **Verification:** `tests/media_provenance.rs`, the media unit tests, and the existing media,
 fidelity-upgrade, import, stream and playable-format tests.
+
+### U77. Signed manifests, held evidence and media readiness
+
+**Goal:** the `media` domain (D71, D72) exports manifests and held records for permitted
+originals, withdrawals for taken-back grants, held and released records for copies; a
+pure plan says what is offered, current, stale, forbidden, withdrawn, conflicting and
+held; readiness gains `unreplicatedPermittedBytes` and `excludedOrUnavailableTracks`
+(D76). Operator commands `pyxis federation media` and `media-permit`.
+
+**Test scenarios:** exports per provenance and state, with no path in a value; canonical
+validation; forbidden permission or provenance; stale and withdrawn versions; a withdrawal
+by a non-origin; conflicting manifests; holders only while unreleased, current and a
+member; retiring an origin whose only other copy is partial or released loses the track;
+a mirror never counts itself; every unavailable reason; real processes announce only the
+permitted file.
+
+**Verification:** `federation::media` unit tests, `tests/federation_media.rs`, and the
+stage-1 federation tests.
 
 ### Later federation stages (not scheduled)
 
