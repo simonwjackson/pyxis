@@ -167,14 +167,25 @@ pub struct Accounts {
     store: Store,
     settings_mutation: std::sync::Arc<std::sync::Mutex<()>>,
     pairings: PairingRegistry,
+    /// Basis capture for the account settings register (D54, D57).
+    replica: crate::replica::Replica,
 }
 
 impl Accounts {
     pub fn open(store: Store) -> Result<Self, AccountError> {
+        Self::open_with_replica(store.clone(), crate::replica::Replica::new(store))
+    }
+
+    /// Share one replica (and its lock) with the library and the matcher.
+    pub fn open_with_replica(
+        store: Store,
+        replica: crate::replica::Replica,
+    ) -> Result<Self, AccountError> {
         let accounts = Accounts {
             store,
             settings_mutation: Default::default(),
             pairings: PairingRegistry::standard(),
+            replica,
         };
         accounts.ensure_default()?;
         Ok(accounts)

@@ -2,7 +2,10 @@ use serde::{Deserialize, Serialize};
 use ulid::Ulid;
 
 use super::{now, AlbumPage, Library, LibraryError};
-use crate::db::{schema, store::AccountId};
+use crate::db::{
+    schema,
+    store::{AccountId, Store},
+};
 use crate::rpc::contract::{
     tag_expression::RpcTagExpression, AlbumsQueryRequest, RpcAlbumSort, RpcShelf,
     ShelfAlbumsListRequest, ShelfSaveRequest,
@@ -10,14 +13,31 @@ use crate::rpc::contract::{
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ShelfRecord {
-    id: String,
-    name: String,
-    tag_expression: RpcTagExpression,
-    sort: RpcAlbumSort,
-    revision: u32,
-    updated_by: String,
-    updated_at: String,
+pub(super) struct ShelfRecord {
+    pub id: String,
+    pub name: String,
+    pub tag_expression: RpcTagExpression,
+    pub sort: RpcAlbumSort,
+    pub revision: u32,
+    pub updated_by: String,
+    pub updated_at: String,
+}
+
+pub(super) fn shelf_key(id: &str) -> String {
+    format!("{}{id}", super::rows::SHELF_PREFIX)
+}
+
+/// The replicated value of a shelf row (D57).
+pub(super) fn shelf_value(record: &ShelfRecord) -> Vec<u8> {
+    super::rows::bytes(&super::rows::Register::Live(
+        serde_json::to_value(super::rows::ShelfFact {
+            name: record.name.clone(),
+            tag_expression: serde_json::to_value(&record.tag_expression)
+                .expect("tag expression serializes"),
+            sort: serde_json::to_value(record.sort).expect("sort serializes"),
+        })
+        .expect("shelf serializes"),
+    ))
 }
 
 impl From<ShelfRecord> for RpcShelf {
@@ -94,8 +114,15 @@ impl Library {
             updated_at: now(),
             updated_by: updated_by.into(),
         };
-        self.store
-            .put(schema::SHELVES, account, &record.id, &record)?;
+        let _replica = self.replica.lock();
+        let mut writes = vec![Store::write(schema::SHELVES, record.id.clone(), &record)?];
+        writes.extend(self.capture_row(
+            account,
+            &shelf_key(&record.id),
+            &shelf_value(&record),
+            updated_by,
+        )?);
+        self.store.put_mixed_batch(account, &writes)?;
         Ok(record.into())
     }
     pub(crate) fn remove_shelf(
@@ -106,7 +133,14 @@ impl Library {
     ) -> Result<(), LibraryError> {
         let _guard = self.mutation.lock().expect("library mutation poisoned");
         self.checked_shelf(account, id, expected)?;
-        self.store.delete(schema::SHELVES, account, id)?;
+        let _replica = self.replica.lock();
+        let removed = super::rows::bytes(&super::rows::Register::Removed);
+        let writes: Vec<_> = self
+            .capture_row(account, &shelf_key(id), &removed, "library")?
+            .into_iter()
+            .collect();
+        self.store
+            .apply(account, &writes, &[(schema::SHELVES.into(), id.into())])?;
         Ok(())
     }
     pub(crate) fn list_shelves(&self, account: &AccountId) -> Result<Vec<RpcShelf>, LibraryError> {

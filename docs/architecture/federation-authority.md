@@ -182,10 +182,38 @@ covers the whole captured basis. Lock order: library mutation, then the replica 
   core is not projected; the key is listed as a conflict without naming that account.
 - Recovery: re-adding a removed album is a new edit whose captured basis is the removal.
 
-**`shelves`, `playlists`, `bookmarks`, `feedback`, `stations`, `matchOverrides`,
-`settings` (account scope)** follow the same register rule. A station or source ref is
-playable only on a core that has the named plugin; elsewhere it is reported as
+**`playlists`** (key `playlist/<id>`, D57)
+- Writer: `library.playlist.create`, `library.playlist.tracks.add`; the projector.
+- Value: title, the tracks it was created with, and each append as `{commandId, position,
+  trackIds}`, where `position` is the track count its author saw before it.
+- Merge: appends are a grow-only set by command id. Order: creation tracks, then appends by
+  (position, command id), a linear extension of causal order that is equal on every core.
+  Deliberate repeats (inside one append or across appends) are kept. One command id with
+  different tracks is a listed conflict.
+- Receipts: the projector writes a `playlistCommandReceipts` row for every append it did
+  not apply itself, so a client that replays a command on another core gets the original
+  answer and the tracks are appended once.
+- Deletion: none (no playlist removal exists).
+
+**`bookmarks`** (key `bookmark/<track id>`): present or absent. A present value wins over
+a concurrent absent one; the earliest creation time is kept. No conflict.
+
+**`shelves`** (`shelf/<id>`), **`matchOverrides`** (`override/<hash of the pair>`, the
+value keeps the pair; removal is the decision `removed`), **`settings`** with
+`scope = account` (`settings/account`, the source priority order): plain registers.
+Concurrent different values are a listed conflict; a live value beats a concurrent
+removal; every core shows the smallest live value until a person resolves. A projection
+advances the local revision, so a client holding the old revision gets a conflict rather
+than overwriting a peer's order. Settings and overrides share the library's replica lock.
+
+**`feedback`, `stations`**: no writer exists in the core (`stations.rs` keeps no rows), so
+nothing replicates. A later writer must add a register key here. A station or source ref
+is playable only on a core that has the named plugin; elsewhere it is reported as
 unavailable, never hidden.
+
+First export: a row that existed before federation (no basis, no pending row) is exported
+once as `Supersedes([])`; its key is held from projection until then. Limit: a playlist
+created before federation has no replicated receipts for its older commands.
 
 ### Stage 3: sessions (not built)
 

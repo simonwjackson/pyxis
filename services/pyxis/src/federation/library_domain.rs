@@ -16,8 +16,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::db::store::AccountId;
 use crate::library::fact::{self, AlbumValue, ALBUM_PREFIX};
 use crate::library::replicated::{decode, AlbumProjection};
+use crate::library::rows;
 use crate::library::{Library, LibraryError};
-use crate::replica::value_hash;
+
+use super::library_rows::{is_library_key, resolve_row};
+use crate::replica::{value_hash, Replica};
 
 use super::domain::{
     alternative_id, Basis, Domain, DomainError, Export, Head, NodeId, Projection, Version,
@@ -49,6 +52,62 @@ impl LibraryDomain {
         LibraryDomain { library, me }
     }
 
+    pub(super) fn library(&self) -> &Library {
+        &self.library
+    }
+
+    /// The pending-row rule shared by every library key (D54). `None`: hold the key, do
+    /// not touch rows (an unexported local edit, or a local row never exported). `Some`:
+    /// merge, and commit these deletes (a settled pending row) with the projection.
+    /// Call with the library mutation and replica locks held.
+    pub(super) fn hold(
+        &self,
+        account: &AccountId,
+        key: &str,
+        heads: &[Head],
+        local_row: bool,
+    ) -> Result<Option<Vec<(String, String)>>, DomainError> {
+        let replica = self.library.replica();
+        let Some(pending) = replica.pending(account, key).map_err(failure)? else {
+            if local_row && replica.basis(account, key).map_err(failure)?.is_none() {
+                return Ok(None);
+            }
+            return Ok(Some(Vec::new()));
+        };
+        let own: Vec<&Head> = heads.iter().filter(|h| h.author == self.me).collect();
+        let wanted = value_hash(&pending.value);
+        if own.iter().any(|h| value_hash(&h.value) == wanted) {
+            return Ok(Some(vec![Replica::pending_delete(account, key)]));
+        }
+        // Fold only heads this node wrote whose value is an earlier value of this run.
+        let mut basis = parse_versions(&pending.basis)?;
+        let before = basis.len();
+        for head in own
+            .iter()
+            .filter(|h| pending.chain.contains(&value_hash(&h.value)))
+        {
+            if !basis.contains(&head.version) {
+                basis.push(head.version.clone());
+            }
+        }
+        if basis.len() != before {
+            let write = replica
+                .pending_write(
+                    account,
+                    key,
+                    &versions_text(&basis),
+                    &pending.value,
+                    pending.chain,
+                    "federation",
+                )
+                .map_err(failure)?;
+            self.library
+                .commit_writes(account, &[write])
+                .map_err(failure)?;
+        }
+        Ok(None)
+    }
+
     fn project_album(
         &self,
         account: &AccountId,
@@ -57,48 +116,10 @@ impl LibraryDomain {
         keys: &BTreeMap<String, Vec<String>>,
     ) -> Result<Projection, DomainError> {
         let _library = self.library.mutation();
-        let replica = self.library.replica();
-        let _replica = replica.lock();
-        let mut settle = Vec::new();
-        if let Some(pending) = replica.pending(account, key).map_err(failure)? {
-            let own: Vec<&Head> = heads.iter().filter(|h| h.author == self.me).collect();
-            let wanted = value_hash(&pending.value);
-            if own.iter().any(|h| value_hash(&h.value) == wanted) {
-                settle.push(crate::replica::Replica::pending_delete(account, key));
-            } else {
-                let mut basis = parse_versions(&pending.basis)?;
-                let before = basis.len();
-                for head in own
-                    .iter()
-                    .filter(|h| pending.chain.contains(&value_hash(&h.value)))
-                {
-                    if !basis.contains(&head.version) {
-                        basis.push(head.version.clone());
-                    }
-                }
-                if basis.len() != before {
-                    let write = replica
-                        .pending_write(
-                            account,
-                            key,
-                            &versions_text(&basis),
-                            &pending.value,
-                            pending.chain,
-                            "federation",
-                        )
-                        .map_err(failure)?;
-                    self.library
-                        .commit_writes(account, &[write])
-                        .map_err(failure)?;
-                }
-                // The local edit is exported first; its projection merges.
-                return Ok(Projection::Unchanged);
-            }
-        } else if replica.basis(account, key).map_err(failure)?.is_none() && keys.contains_key(key)
-        {
-            // A local album that was never exported: export it before merging.
+        let _replica = self.library.replica().lock();
+        let Some(settle) = self.hold(account, key, heads, keys.contains_key(key))? else {
             return Ok(Projection::Unchanged);
-        }
+        };
         let values: Vec<AlbumValue> = heads.iter().filter_map(|h| decode(&h.value)).collect();
         let Some(merged) = fact::merge(&values) else {
             self.library
@@ -143,7 +164,7 @@ impl Domain for LibraryDomain {
             .all_pending(account)
             .map_err(failure)?
         {
-            if !pending.key.starts_with(ALBUM_PREFIX) {
+            if !is_library_key(&pending.key) {
                 continue;
             }
             out.push(Export {
@@ -152,7 +173,9 @@ impl Domain for LibraryDomain {
                 basis: Basis::Supersedes(parse_versions(&pending.basis)?),
             });
         }
-        for (key, value) in self.library.unreplicated_albums(account).map_err(failure)? {
+        let mut first = self.library.unreplicated_albums(account).map_err(failure)?;
+        first.extend(self.unreplicated_rows(account)?);
+        for (key, value) in first {
             out.push(Export {
                 key,
                 value,
@@ -164,7 +187,7 @@ impl Domain for LibraryDomain {
 
     fn validate(&self, key: &str, value: &[u8]) -> Result<(), DomainError> {
         if !key.starts_with(ALBUM_PREFIX) {
-            return Err(DomainError::new("unknown library key"));
+            return rows::check(key, value).map_err(DomainError::new);
         }
         let decoded =
             decode(value).ok_or_else(|| DomainError::new("album value does not decode"))?;
@@ -180,8 +203,8 @@ impl Domain for LibraryDomain {
         key: &str,
         heads: &[Head],
     ) -> Result<Projection, DomainError> {
-        let keys = self.library.album_keys(account).map_err(failure)?;
-        self.project_album(account, key, heads, &keys)
+        self.project_batch(account, &[(key.to_string(), heads.to_vec())])
+            .remove(0)
     }
 
     fn project_batch(
@@ -195,16 +218,20 @@ impl Domain for LibraryDomain {
         };
         items
             .iter()
-            .map(|(key, heads)| self.project_album(account, key, heads, &keys))
+            .map(|(key, heads)| {
+                if key.starts_with(ALBUM_PREFIX) {
+                    self.project_album(account, key, heads, &keys)
+                } else {
+                    self.project_row(account, key, heads)
+                }
+            })
             .collect()
     }
 
-    /// Choosing a removal removes the album; choosing a live value keeps its facts and
-    /// the merged tags and aliases of every head.
     fn resolve(
         &self,
         _account: &AccountId,
-        _key: &str,
+        key: &str,
         heads: &[Head],
         choice: &str,
     ) -> Result<Vec<u8>, DomainError> {
@@ -212,40 +239,48 @@ impl Domain for LibraryDomain {
             .iter()
             .find(|h| alternative_id(&h.value) == choice)
             .ok_or_else(|| DomainError::new("no such alternative"))?;
-        let values: Vec<AlbumValue> = heads.iter().filter_map(|h| decode(&h.value)).collect();
-        let picked =
-            decode(&chosen.value).ok_or_else(|| DomainError::new("value does not decode"))?;
-        let merged = fact::merge(&values).ok_or_else(|| DomainError::new("nothing to resolve"))?;
-        let value = match (picked, merged.value) {
-            (AlbumValue::Removed { .. }, AlbumValue::Live(all)) => {
-                AlbumValue::Removed { ids: all.ids() }
-            }
-            (removed @ AlbumValue::Removed { .. }, _) => removed,
-            (AlbumValue::Live(chosen), AlbumValue::Live(mut all)) => {
-                all.title = chosen.title;
-                all.artist = chosen.artist;
-                all.year = chosen.year;
-                all.artwork_url = chosen.artwork_url;
-                all.source = chosen.source;
-                if all.tracks.len() == chosen.tracks.len() {
-                    for (kept, picked) in all.tracks.iter_mut().zip(chosen.tracks) {
-                        *kept = fact::TrackFact {
-                            id: kept.id.clone(),
-                            ..picked
-                        };
-                    }
-                } else {
-                    let ids: BTreeSet<String> =
-                        chosen.tracks.iter().map(|t| t.id.clone()).collect();
-                    all.track_aliases.retain(|(old, _)| !ids.contains(old));
-                    all.tracks = chosen.tracks;
-                }
-                AlbumValue::Live(all)
-            }
-            (AlbumValue::Live(fact), AlbumValue::Removed { .. }) => AlbumValue::Live(fact),
-        };
-        Ok(fact::canonical(&value))
+        if key.starts_with(ALBUM_PREFIX) {
+            resolve_album(heads, chosen)
+        } else {
+            Ok(resolve_row(key, heads, chosen))
+        }
     }
+}
+
+/// Choosing a removal removes the album; choosing a live value keeps its facts and the
+/// merged tags and aliases of every head.
+fn resolve_album(heads: &[Head], chosen: &Head) -> Result<Vec<u8>, DomainError> {
+    let values: Vec<AlbumValue> = heads.iter().filter_map(|h| decode(&h.value)).collect();
+    let picked = decode(&chosen.value).ok_or_else(|| DomainError::new("value does not decode"))?;
+    let merged = fact::merge(&values).ok_or_else(|| DomainError::new("nothing to resolve"))?;
+    let value = match (picked, merged.value) {
+        (AlbumValue::Removed { .. }, AlbumValue::Live(all)) => {
+            AlbumValue::Removed { ids: all.ids() }
+        }
+        (removed @ AlbumValue::Removed { .. }, _) => removed,
+        (AlbumValue::Live(chosen), AlbumValue::Live(mut all)) => {
+            all.title = chosen.title;
+            all.artist = chosen.artist;
+            all.year = chosen.year;
+            all.artwork_url = chosen.artwork_url;
+            all.source = chosen.source;
+            if all.tracks.len() == chosen.tracks.len() {
+                for (kept, picked) in all.tracks.iter_mut().zip(chosen.tracks) {
+                    *kept = fact::TrackFact {
+                        id: kept.id.clone(),
+                        ..picked
+                    };
+                }
+            } else {
+                let ids: BTreeSet<String> = chosen.tracks.iter().map(|t| t.id.clone()).collect();
+                all.track_aliases.retain(|(old, _)| !ids.contains(old));
+                all.tracks = chosen.tracks;
+            }
+            AlbumValue::Live(all)
+        }
+        (AlbumValue::Live(fact), AlbumValue::Removed { .. }) => AlbumValue::Live(fact),
+    };
+    Ok(fact::canonical(&value))
 }
 
 impl From<LibraryError> for DomainError {

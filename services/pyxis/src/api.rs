@@ -82,10 +82,12 @@ impl AppState {
         lan_base_url: Option<String>,
     ) -> anyhow::Result<Self> {
         let stream = StreamService::open(store.state_dir())?;
-        let accounts = Accounts::open(store.clone())?;
-        let library = Library::open(store.clone());
+        // One replica lock for every register writer: library, settings and overrides.
+        let replica = crate::replica::Replica::new(store.clone());
+        let accounts = Accounts::open_with_replica(store.clone(), replica.clone())?;
+        let library = Library::open_with_replica(replica.clone(), store.clone());
         let listen = ListenLog::open(store.clone());
-        let matcher = Matcher::open(store.clone());
+        let matcher = Matcher::open_with_replica(store.clone(), replica);
         let media = Media::open(store.clone())?;
         let plugin_credentials = CredentialVault::open(store.clone())?;
         let output_stream_tokens = plugin_credentials.output_stream_tokens();

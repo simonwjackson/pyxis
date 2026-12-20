@@ -40,6 +40,13 @@ impl Matcher {
         }
     }
 
+    /// Share one replica (and its lock) with the library and the accounts.
+    pub fn open_with_replica(store: Store, replica: crate::replica::Replica) -> Self {
+        Matcher {
+            overrides: Overrides::with_replica(store, replica),
+        }
+    }
+
     pub fn decide(
         &self,
         account: &AccountId,

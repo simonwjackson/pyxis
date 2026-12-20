@@ -8,6 +8,8 @@ mod artwork;
 pub mod fact;
 mod query;
 pub mod replicated;
+pub mod rows;
+mod rows_store;
 mod shelves;
 mod tracks;
 
@@ -677,6 +679,8 @@ impl Library {
         updated_by: &str,
     ) -> Result<Bookmark, LibraryError> {
         let id = bookmark_id(account, track_id);
+        let _guard = self.mutation.lock().expect("library mutation poisoned");
+        let _replica = self.replica.lock();
         if let Some(existing) = self
             .store
             .get::<BookmarkRecord>(schema::BOOKMARKS, account, &id)?
@@ -691,9 +695,11 @@ impl Library {
             created_at: timestamp.clone(),
             revision: 1,
             updated_by: updated_by.into(),
-            updated_at: timestamp,
+            updated_at: timestamp.clone(),
         };
-        self.store.put(schema::BOOKMARKS, account, &id, &record)?;
+        let mut writes = vec![Store::write(schema::BOOKMARKS, id, &record)?];
+        writes.extend(self.capture_bookmark(account, track_id, Some(timestamp), updated_by)?);
+        self.store.put_mixed_batch(account, &writes)?;
         Ok(bookmark(record))
     }
 
@@ -702,9 +708,23 @@ impl Library {
         account: &AccountId,
         track_id: &str,
     ) -> Result<bool, LibraryError> {
-        Ok(self
+        let id = bookmark_id(account, track_id);
+        let _guard = self.mutation.lock().expect("library mutation poisoned");
+        let _replica = self.replica.lock();
+        if self
             .store
-            .delete(schema::BOOKMARKS, account, &bookmark_id(account, track_id))?)
+            .get::<BookmarkRecord>(schema::BOOKMARKS, account, &id)?
+            .is_none()
+        {
+            return Ok(false);
+        }
+        let writes: Vec<_> = self
+            .capture_bookmark(account, track_id, None, "library")?
+            .into_iter()
+            .collect();
+        self.store
+            .apply(account, &writes, &[(schema::BOOKMARKS.into(), id)])?;
+        Ok(true)
     }
 
     pub fn list_bookmarks(&self, account: &AccountId) -> Result<Vec<Bookmark>, LibraryError> {
@@ -732,7 +752,21 @@ impl Library {
             updated_by: updated_by.into(),
             updated_at: now(),
         };
-        self.store.put(schema::PLAYLISTS, account, &id, &record)?;
+        let _guard = self.mutation.lock().expect("library mutation poisoned");
+        let _replica = self.replica.lock();
+        let fact = rows::PlaylistFact {
+            title: record.title.clone(),
+            initial: record.track_ids.clone(),
+            appends: Vec::new(),
+        };
+        let mut writes = vec![Store::write(schema::PLAYLISTS, id.clone(), &record)?];
+        writes.extend(self.capture_row(
+            account,
+            &playlist_key(&id),
+            &rows::bytes(&fact),
+            updated_by,
+        )?);
+        self.store.put_mixed_batch(account, &writes)?;
         Ok(playlist(record))
     }
 
@@ -756,10 +790,7 @@ impl Library {
             ));
         }
         let _guard = self.mutation.lock().expect("library mutation poisoned");
-        let id = short_hash(&format!(
-            "playlist-command\0{}\0{command_id}",
-            account.as_str()
-        ));
+        let id = playlist_receipt_id(account, command_id);
         let fingerprint =
             serde_json::to_string(&(playlist_id, &track_ids)).expect("playlist content serializes");
         if let Some(receipt) = self.store.get::<PlaylistCommandReceipt>(
@@ -787,7 +818,20 @@ impl Library {
                 ));
             }
         }
-        record.track_ids.extend(track_ids);
+        let _replica = self.replica.lock();
+        let mut fact = self.playlist_base(account, &record)?;
+        fact.append(rows::Append {
+            command_id: command_id.into(),
+            position: record.track_ids.len() as u64,
+            track_ids: track_ids.clone(),
+        });
+        let pending = self.capture_row(
+            account,
+            &playlist_key(playlist_id),
+            &rows::bytes(&fact),
+            updated_by,
+        )?;
+        record.track_ids = fact.order();
         record.revision += 1;
         record.updated_by = updated_by.into();
         record.updated_at = now();
@@ -801,13 +845,12 @@ impl Library {
             updated_by: updated_by.into(),
             updated_at: record.updated_at.clone(),
         };
-        self.store.put_mixed_batch(
-            account,
-            &[
-                Store::write(schema::PLAYLISTS, playlist_id, &record)?,
-                Store::write(schema::PLAYLIST_COMMAND_RECEIPTS, id, &receipt)?,
-            ],
-        )?;
+        let mut writes = vec![
+            Store::write(schema::PLAYLISTS, playlist_id, &record)?,
+            Store::write(schema::PLAYLIST_COMMAND_RECEIPTS, id, &receipt)?,
+        ];
+        writes.extend(pending);
+        self.store.put_mixed_batch(account, &writes)?;
         Ok(Some(playlist(record)))
     }
 
@@ -933,6 +976,17 @@ fn source_reference_id(account: &AccountId, plugin_id: &str, external_id: &str) 
         "album-source\0{}\0{plugin_id}\0{external_id}",
         account.as_str()
     ))
+}
+
+fn playlist_receipt_id(account: &AccountId, command_id: &str) -> String {
+    short_hash(&format!(
+        "playlist-command\0{}\0{command_id}",
+        account.as_str()
+    ))
+}
+
+fn playlist_key(id: &str) -> String {
+    format!("{}{id}", rows::PLAYLIST_PREFIX)
 }
 
 fn bookmark_id(account: &AccountId, track_id: &str) -> String {
