@@ -278,8 +278,36 @@ pub(super) fn a_cut_album_and_manifest_are_listed() -> Plan {
     )
 }
 
+/// D105, from seed 2779 (generator 3): c0 removes c2, c2 (not yet told) creates a session,
+/// and c2 pairs again. Its session summary was written past the removal's cut, and its own
+/// unauthorized record counted as carrying the summary, so c2 never wrote it again and no
+/// member ever had a view of the session of a current member.
+pub(super) fn a_repaired_core_writes_its_cut_session_again() -> Plan {
+    plan(
+        2779,
+        3,
+        vec![
+            Step::Remove {
+                core: 0,
+                account: 0,
+                target: 2,
+            },
+            Step::SessionCreate { client: 5 },
+            Step::RetireCore { core: 2 },
+            Step::Repair {
+                core: 2,
+                account: 0,
+            },
+        ],
+    )
+}
+
 pub(super) fn all() -> Vec<(&'static str, Plan)> {
     vec![
+        (
+            "a_repaired_core_writes_its_cut_session_again",
+            a_repaired_core_writes_its_cut_session_again(),
+        ),
         (
             "B:a_cut_album_and_manifest_are_listed",
             a_cut_album_and_manifest_are_listed(),

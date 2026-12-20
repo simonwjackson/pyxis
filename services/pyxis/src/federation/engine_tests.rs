@@ -98,3 +98,78 @@ fn an_own_latest_export_never_replaces_another_authors_concurrent_head() {
         "A's newer value replaces only A's own"
     );
 }
+
+/// From campaign seed 2779 (generator 3): B is removed below a session summary it wrote
+/// after its removal's cut, then pairs again. Its own latest record of that key is
+/// post-removal, so it carries nothing: B must write the summary again, or no member ever
+/// sees B's session although B is a member again (D105, as D101 for the other bases).
+#[test]
+fn an_own_latest_record_cut_by_a_removal_carries_nothing() {
+    let (_a_dir, a) = key();
+    let (_b_dir, b) = key();
+    let nonce = Bytes::<32>::random();
+    let account = AccountKey::derive(&a.id(), &nonce.0);
+    let mut log = Log::default();
+    let founder = admission("a", 1, vec![], &log);
+    log.write(
+        &a,
+        account,
+        MEMBERSHIP,
+        &a.id().to_string(),
+        founder.encode(),
+        &Basis::Independent,
+    );
+    let peer = admission("b", 1, vec![], &log);
+    log.write(
+        &a,
+        account,
+        MEMBERSHIP,
+        &b.id().to_string(),
+        peer.encode(),
+        &Basis::Independent,
+    );
+    let mut binding = Binding::new("default", account, nonce, a.id());
+    binding.log = log;
+    binding.refresh();
+
+    let mut b_log = Log::default();
+    let summary = b_log.write(
+        &b,
+        account,
+        "sessions",
+        "claim",
+        b"v".to_vec(),
+        &Basis::OwnLatest,
+    );
+    assert_eq!(binding.log.append(summary), Appended::Stored);
+    assert!(carried(&binding, &b.id(), "sessions", &export("v")));
+
+    // A removes B below that summary, then pairs B again with a fresh `since`.
+    let cut = crate::federation::membership::removal(&b.id(), &Log::default(), 0);
+    let removed = binding.log.write(
+        &a,
+        account,
+        MEMBERSHIP,
+        &b.id().to_string(),
+        cut.encode(),
+        &Basis::Independent,
+    );
+    binding.refresh();
+    assert!(!binding.roster.is_member(&b.id()));
+    let again = admission("b", 2, vec![], &binding.log);
+    binding.log.write(
+        &a,
+        account,
+        MEMBERSHIP,
+        &b.id().to_string(),
+        again.encode(),
+        &Basis::Supersedes(vec![removed.version.clone()]),
+    );
+    binding.refresh();
+    assert!(binding.roster.is_member(&b.id()));
+    assert!(!binding.roster.authorized(&b.id(), 1));
+    assert!(
+        !carried(&binding, &b.id(), "sessions", &export("v")),
+        "a post-removal record carries nothing"
+    );
+}

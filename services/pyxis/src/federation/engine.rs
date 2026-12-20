@@ -824,24 +824,26 @@ impl Engine {
 /// carried by any record of its key, so a value that a resolution superseded is never
 /// written again. A successor value is carried only by a current authorized head with the
 /// same value that also covers every version of its basis: a peer that wrote the same
-/// value on another basis does not supersede what this edit supersedes. Only authorized
-/// records carry a value (D101): a local principal's write that a removed peer also
-/// recorded after its removal is still this core's to export. A removed peer's write is
-/// never re-authored because no domain exports what its projector wrote.
-/// An `OwnLatest` value is carried only by what this core (`author`) wrote last.
+/// value on another basis does not supersede what this edit supersedes. An `OwnLatest`
+/// value is carried only by what this core (`author`) wrote last. In every case only
+/// authorized records carry a value (D101, D105): a local principal's write that a removed
+/// peer also recorded after its removal is still this core's to export, and a core that
+/// pairs again writes once more what it wrote past its own removal's cut. A removed peer's
+/// write is never re-authored because no domain exports what its projector wrote.
 pub(crate) fn carried(binding: &Binding, author: &NodeId, domain: &str, export: &Export) -> bool {
     let records = binding.log.by_key(domain, &export.key);
+    let authorized = |r: &Record| binding.roster.authorized(&r.author, r.seq);
     match export.basis {
         Basis::Independent => records
             .iter()
-            .any(|r| r.value == export.value && binding.roster.authorized(&r.author, r.seq)),
+            .any(|r| r.value == export.value && authorized(r)),
         Basis::Supersedes(ref parents) => authorized_heads(binding, &records)
             .iter()
             .any(|r| super::domain::carries(&r.version, &r.value, &export.value, parents)),
         // What this core wrote last already says it; another author's equal value does not.
         Basis::OwnLatest => {
             let me = binding.log.own_latest(author, domain, &export.key);
-            me.iter().any(|r| r.value == export.value)
+            me.iter().any(|r| r.value == export.value && authorized(r))
         }
     }
 }

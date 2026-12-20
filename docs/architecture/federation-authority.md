@@ -694,7 +694,9 @@ Membership is itself a domain. Key: member node id. Values:
   survivor, also when the survivor that removes it has not received them yet. Remove a
   gone core after a sync round between the survivors, so its summaries are current.
 - Any member may invite, admit and remove (no founder rights). A removed core can return
-  only through a fresh pairing; its new admission has a new `since`.
+  only through a fresh pairing; its new admission has a new `since`. Its records below that
+  `since` and past its removal stay unauthorized, and they carry nothing: what it still
+  holds locally (a session it hosts, a pending edit) it writes again as new records (D105).
 - Removal closes live streams of that peer for that binding at once.
 - Authorization is re-evaluated whenever membership changes, so a record that arrived
   before its author's admission is projected once the admission arrives.
