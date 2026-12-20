@@ -134,7 +134,7 @@ fn note_peer(
     // listings show it; nothing decides ownership from it (D69).
     if let Some(sessions) = engine.sessions.get() {
         let window = (engine.config.interval * 5).max(std::time::Duration::from_secs(2));
-        sessions.note_contact(&peer.to_string(), std::time::Instant::now() + window);
+        sessions.note_contact(&peer.to_string(), crate::ambient::instant() + window);
     }
     engine.with_hints(|state| {
         if !addrs.is_empty() {
@@ -218,7 +218,7 @@ pub async fn initiate(
                 return Ok(());
             }
             let worker = engine.clone();
-            tokio::task::spawn_blocking(move || worker.learn(&account, evidence))
+            crate::ambient::blocking(move || worker.learn(&account, evidence))
                 .await
                 .map_err(|e| e.to_string())?
         }
@@ -377,7 +377,7 @@ async fn commit_batch(
     // round is dropped while it waits (its push failed, a revocation, the round timeout).
     // Split in two, a dropped round left stored records unprojected until a restart: every
     // later round finds them already held and projects nothing (D86).
-    tokio::task::spawn_blocking(move || {
+    crate::ambient::blocking(move || {
         let imported = worker.import(&account, batch)?;
         if !imported.keys.is_empty() {
             worker.project(&account, &imported.keys);

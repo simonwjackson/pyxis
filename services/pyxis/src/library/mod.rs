@@ -17,9 +17,8 @@ mod tracks;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use chrono::{SecondsFormat, Utc};
+use chrono::SecondsFormat;
 use serde::{Deserialize, Serialize};
-use ulid::Ulid;
 
 use crate::db::schema;
 use crate::db::store::{AccountId, Store, StoreError};
@@ -211,7 +210,7 @@ impl Library {
             return Ok(existing);
         }
 
-        let id = Ulid::new().to_string();
+        let id = crate::ambient::ulid().to_string();
         let timestamp = now();
         let artwork_url = input.artwork_url.clone();
         let mut track_facts = Vec::with_capacity(input.tracks.len());
@@ -318,7 +317,9 @@ impl Library {
     ) -> Result<(TrackFact, Vec<crate::db::store::StoreWrite>), LibraryError> {
         let mut writes = Vec::new();
         let fact;
-        let track_id = input.id.unwrap_or_else(|| Ulid::new().to_string());
+        let track_id = input
+            .id
+            .unwrap_or_else(|| crate::ambient::ulid().to_string());
         if let Some(mut track) =
             self.store
                 .get::<TrackRecord>(schema::TRACKS, account, &track_id)?
@@ -773,7 +774,7 @@ impl Library {
         input: PlaylistInput,
         updated_by: &str,
     ) -> Result<Playlist, LibraryError> {
-        let id = Ulid::new().to_string();
+        let id = crate::ambient::ulid().to_string();
         let record = PlaylistRecord {
             id: id.clone(),
             account_id: String::new(),
@@ -1046,5 +1047,5 @@ fn playlist(record: PlaylistRecord) -> Playlist {
 }
 
 fn now() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Nanos, true)
+    crate::ambient::now().to_rfc3339_opts(SecondsFormat::Nanos, true)
 }

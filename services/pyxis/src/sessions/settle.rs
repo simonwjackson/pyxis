@@ -333,7 +333,7 @@ impl Sessions {
             sleep_timer: None,
         };
         let record = seeded_record(
-            &ulid::Ulid::new().to_string(),
+            &crate::ambient::ulid().to_string(),
             name.unwrap_or(&summary.name),
             &host,
             &carried,
@@ -420,7 +420,7 @@ impl Sessions {
         }
         // A timer set for music that stopped long ago would stop the new session at once.
         carried.sleep_timer = None;
-        let session = ulid::Ulid::new().to_string();
+        let session = crate::ambient::ulid().to_string();
         let intent = Intent {
             account: account.to_string(),
             session: session.clone(),
@@ -457,7 +457,7 @@ impl Sessions {
         if self.node().is_none() {
             return Vec::new();
         }
-        let now = Instant::now();
+        let now = crate::ambient::instant();
         let contacts = self
             .contacts
             .read()

@@ -5,6 +5,7 @@
 //! The core is required to start and serve with zero plugins installed.
 
 pub mod accounts;
+pub mod ambient;
 pub mod api;
 pub mod db;
 pub mod federation;

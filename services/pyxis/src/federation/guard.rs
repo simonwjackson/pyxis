@@ -35,6 +35,7 @@ pub fn mark(state_dir: &Path, account_id: &str) -> io::Result<()> {
     if path.exists() {
         return Ok(());
     }
+    crate::ambient::durable(&path)?;
     let file = fs::File::create(&path)?;
     file.sync_all()?;
     fs::File::open(dir)?.sync_all()?;

@@ -88,7 +88,7 @@ fn text(value: &[u8]) -> Result<String, StoreError> {
 }
 
 fn now() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
+    crate::ambient::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
 }
 
 /// Basis and pending rows of one store. Clone shares the lock.
@@ -250,7 +250,7 @@ impl Replica {
         if let Some(basis) = self.basis(account, ORIGIN_KEY)? {
             return Ok(String::from_utf8_lossy(&basis.value).into_owned());
         }
-        let origin = ulid::Ulid::new().to_string();
+        let origin = crate::ambient::ulid().to_string();
         let write = self.basis_write(account, ORIGIN_KEY, NO_BASIS, origin.as_bytes())?;
         self.store.put_mixed_batch(account, &[write])?;
         Ok(origin)

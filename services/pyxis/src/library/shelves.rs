@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use ulid::Ulid;
 
 use super::{now, AlbumPage, Library, LibraryError};
 use crate::db::{
@@ -88,7 +87,7 @@ impl Library {
             .map_err(LibraryError::InvalidShelf)?;
         let _guard = self.mutation.lock().expect("library mutation poisoned");
         let (id, revision) = match (request.shelf_id, request.expected_revision) {
-            (None, None) => (Ulid::new().to_string(), 1),
+            (None, None) => (crate::ambient::ulid().to_string(), 1),
             (Some(id), Some(expected)) => {
                 let shelf = self.checked_shelf(account, &id, expected)?;
                 (

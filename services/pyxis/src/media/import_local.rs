@@ -6,7 +6,6 @@ use std::io::Read;
 use std::path::{Component, Path};
 
 use anyhow::{Context, Result};
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -167,7 +166,7 @@ pub fn run(state_dir: &Path, manifest_path: &Path, dry_run: bool) -> Result<Impo
                     &account,
                     &target.id,
                     current,
-                    Utc::now(),
+                    crate::ambient::now(),
                     UPDATED_BY,
                 )?;
             }
@@ -204,7 +203,7 @@ pub fn run(state_dir: &Path, manifest_path: &Path, dry_run: bool) -> Result<Impo
             &account,
             &target.id,
             probed.fidelity,
-            Utc::now(),
+            crate::ambient::now(),
             UPDATED_BY,
         )?;
     }

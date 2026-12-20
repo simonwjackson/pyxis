@@ -14,9 +14,8 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use chrono::{SecondsFormat, Utc};
+use chrono::SecondsFormat;
 use serde::{Deserialize, Serialize};
-use ulid::Ulid;
 
 use crate::db::schema;
 use crate::db::store::{AccountId, Store, StoreError};
@@ -184,7 +183,7 @@ impl LocalMediaStore {
             pinned,
             provenance,
         } = origin;
-        let id = Ulid::new().to_string();
+        let id = crate::ambient::ulid().to_string();
         let account_dir = self.root.join(safe_segment(account.as_str()));
         fs::create_dir_all(&account_dir)?;
         let extension = format.as_deref().and_then(safe_extension).or_else(|| {
@@ -199,6 +198,7 @@ impl LocalMediaStore {
         };
         let destination = account_dir.join(filename);
         let temporary = account_dir.join(format!(".{id}.partial"));
+        crate::ambient::durable(&destination)?;
         fs::copy(source, &temporary)?;
         File::open(&temporary)?.sync_all()?;
         let checksum = checksum(&temporary)?;
@@ -508,5 +508,5 @@ pub(super) fn safe_segment(value: &str) -> String {
 }
 
 pub(super) fn now() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Nanos, true)
+    crate::ambient::now().to_rfc3339_opts(SecondsFormat::Nanos, true)
 }

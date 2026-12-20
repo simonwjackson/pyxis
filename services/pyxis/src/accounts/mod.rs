@@ -11,9 +11,7 @@ pub mod tokens;
 
 use std::collections::BTreeSet;
 
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use ulid::Ulid;
 
 use crate::db::schema;
 use crate::db::store::{AccountId, Store, StoreError};
@@ -232,7 +230,7 @@ impl Accounts {
         }
 
         let account = Account {
-            id: Ulid::new().to_string(),
+            id: crate::ambient::ulid().to_string(),
             name: name.to_string(),
             is_default: false,
             created_at: now(),
@@ -286,7 +284,7 @@ impl Accounts {
     ) -> Result<ApiTokenGrant, AccountError> {
         let scopes = validate_scopes(scopes)?;
         let issued = issue(TokenKind::Api);
-        let id = Ulid::new().to_string();
+        let id = crate::ambient::ulid().to_string();
         let timestamp = now();
         let record = ApiTokenRecord {
             id: id.clone(),
@@ -380,7 +378,7 @@ impl Accounts {
 
     fn issue_device(&self, account: &Account, name: &str) -> Result<AuthGrant, AccountError> {
         let issued = issue(TokenKind::Device);
-        let id = Ulid::new().to_string();
+        let id = crate::ambient::ulid().to_string();
         let timestamp = now();
         let record = DeviceRecord {
             id: id.clone(),
@@ -417,7 +415,7 @@ fn validate_scopes(scopes: &[String]) -> Result<Vec<String>, AccountError> {
 }
 
 fn now() -> String {
-    Utc::now().to_rfc3339()
+    crate::ambient::now().to_rfc3339()
 }
 
 #[cfg(test)]

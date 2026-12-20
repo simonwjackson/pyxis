@@ -127,57 +127,67 @@ impl Store {
         if !rows.iter().any(|row| row.get("placement").is_some()) {
             return Ok(());
         }
-        self.runtime
-            .mutate(move |database| {
-                for mut row in rows {
-                    let Some(placement) = row.get("placement").and_then(Value::as_str) else {
-                        continue;
-                    };
-                    if !["discovery", "collection", "archive", "dismissed"].contains(&placement) {
-                        return Err(operation(
-                            "invalid-placement",
-                            "cannot preserve unknown album placement".into(),
-                        ));
-                    }
-                    let tag = Value::String(format!("placement:{placement}"));
-                    let mut tags = row
-                        .get("tags")
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default();
-                    if !tags.contains(&tag) {
-                        tags.push(tag);
-                    }
-                    tags.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
-                    tags.dedup();
-                    let revision = row
-                        .get("revision")
-                        .and_then(Value::as_u64)
-                        .and_then(|revision| revision.checked_add(1))
-                        .ok_or_else(|| {
-                            operation("invalid-revision", "album revision cannot advance".into())
-                        })?;
-                    let id = row
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| operation("missing-id", "album has no id".into()))?
-                        .to_string();
-                    let fields = row.as_object_mut().ok_or_else(|| {
-                        operation("invalid-album", "album is not an object".into())
-                    })?;
-                    fields.remove("placement");
-                    fields.remove("placementUpdatedAt");
-                    fields.insert("tags".into(), Value::Array(tags));
-                    fields.insert("revision".into(), Value::from(revision));
-                    fields.insert("updatedBy".into(), Value::from("placement-tags-conversion"));
-                    // Native update merges fields. Replace inside this atomic commit to remove
-                    // obsolete keys; domain addedAt and all relationship ids stay unchanged.
-                    database.delete(schema::ALBUMS, &id)?;
-                    database.create(schema::ALBUMS, row)?;
+        self.mutate(move |database| {
+            for mut row in rows {
+                let Some(placement) = row.get("placement").and_then(Value::as_str) else {
+                    continue;
+                };
+                if !["discovery", "collection", "archive", "dismissed"].contains(&placement) {
+                    return Err(operation(
+                        "invalid-placement",
+                        "cannot preserve unknown album placement".into(),
+                    ));
                 }
-                Ok(())
-            })
-            .map_err(engine)
+                let tag = Value::String(format!("placement:{placement}"));
+                let mut tags = row
+                    .get("tags")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                if !tags.contains(&tag) {
+                    tags.push(tag);
+                }
+                tags.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
+                tags.dedup();
+                let revision = row
+                    .get("revision")
+                    .and_then(Value::as_u64)
+                    .and_then(|revision| revision.checked_add(1))
+                    .ok_or_else(|| {
+                        operation("invalid-revision", "album revision cannot advance".into())
+                    })?;
+                let id = row
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| operation("missing-id", "album has no id".into()))?
+                    .to_string();
+                let fields = row
+                    .as_object_mut()
+                    .ok_or_else(|| operation("invalid-album", "album is not an object".into()))?;
+                fields.remove("placement");
+                fields.remove("placementUpdatedAt");
+                fields.insert("tags".into(), Value::Array(tags));
+                fields.insert("revision".into(), Value::from(revision));
+                fields.insert("updatedBy".into(), Value::from("placement-tags-conversion"));
+                // Native update merges fields. Replace inside this atomic commit to remove
+                // obsolete keys; domain addedAt and all relationship ids stay unchanged.
+                database.delete(schema::ALBUMS, &id)?;
+                database.create(schema::ALBUMS, row)?;
+            }
+            Ok(())
+        })
+        .map_err(engine)
+    }
+
+    /// Every durable ProseQL commit goes through here, so a deterministic run can stop the
+    /// process before any of them (`crate::ambient::durable`).
+    fn mutate<R>(
+        &self,
+        f: impl FnOnce(&mut proseql_native::NativeMutation<'_>) -> std::result::Result<R, EngineError>,
+    ) -> std::result::Result<R, EngineError> {
+        crate::ambient::durable(&self.state_dir)
+            .map_err(|error| operation("stopped", error.to_string()))?;
+        self.runtime.mutate(f)
     }
 
     pub fn state_dir(&self) -> &Path {
@@ -218,15 +228,14 @@ impl Store {
 
     pub fn delete_account(&self, id: &str) -> Result<bool> {
         let id = id.to_string();
-        self.runtime
-            .mutate(move |database| {
-                if database.find_by_id(schema::ACCOUNTS, &id)?.is_none() {
-                    return Ok(false);
-                }
-                database.delete(schema::ACCOUNTS, &id)?;
-                Ok(true)
-            })
-            .map_err(engine)
+        self.mutate(move |database| {
+            if database.find_by_id(schema::ACCOUNTS, &id)?.is_none() {
+                return Ok(false);
+            }
+            database.delete(schema::ACCOUNTS, &id)?;
+            Ok(true)
+        })
+        .map_err(engine)
     }
 
     // ---- scoped: every other collection ------------------------------------------
@@ -317,63 +326,62 @@ impl Store {
             fields.insert("id".into(), Value::String(write.id.clone()));
             fields.insert("accountId".into(), Value::String(account_id.clone()));
         }
-        self.runtime
-            .mutate(move |database| {
-                for (collection, id) in &deletes {
-                    if database
-                        .find_by_id(collection, id)?
-                        .is_some_and(|row| belongs_to_id(&row, &account_id))
-                    {
-                        database.delete(collection, id)?;
+        self.mutate(move |database| {
+            for (collection, id) in &deletes {
+                if database
+                    .find_by_id(collection, id)?
+                    .is_some_and(|row| belongs_to_id(&row, &account_id))
+                {
+                    database.delete(collection, id)?;
+                }
+            }
+            for write in writes {
+                let existing = database.find_by_id(&write.collection, &write.id)?;
+                if let Some(existing) = &existing {
+                    if !belongs_to_id(existing, &account_id) {
+                        return Err(operation(
+                            "scope-collision",
+                            format!(
+                                "record '{}' in collection '{}' belongs to another account",
+                                write.id, write.collection
+                            ),
+                        ));
                     }
                 }
-                for write in writes {
-                    let existing = database.find_by_id(&write.collection, &write.id)?;
-                    if let Some(existing) = &existing {
-                        if !belongs_to_id(existing, &account_id) {
-                            return Err(operation(
-                                "scope-collision",
-                                format!(
-                                    "record '{}' in collection '{}' belongs to another account",
-                                    write.id, write.collection
-                                ),
-                            ));
-                        }
+                if matches!(
+                    write.mode,
+                    WriteMode::SessionSnapshot | WriteMode::FidelityUpgradeSnapshot
+                ) {
+                    let updated_at = write.value.get("updatedAt").cloned();
+                    // NativeRuntime::mutate commits or rolls back this entire batch.
+                    // No reader or durable file can observe the intermediate deletion.
+                    if existing.is_some() {
+                        database.delete(&write.collection, &write.id)?;
                     }
-                    if matches!(
-                        write.mode,
-                        WriteMode::SessionSnapshot | WriteMode::FidelityUpgradeSnapshot
-                    ) {
-                        let updated_at = write.value.get("updatedAt").cloned();
-                        // NativeRuntime::mutate commits or rolls back this entire batch.
-                        // No reader or durable file can observe the intermediate deletion.
-                        if existing.is_some() {
-                            database.delete(&write.collection, &write.id)?;
-                        }
-                        database.create(&write.collection, write.value)?;
-                        // Native create overwrites timestamps; retain the session's own
-                        // timestamp so the domain result and a fresh read agree.
-                        if let Some(updated_at) = updated_at {
-                            database.update(
-                                &write.collection,
-                                &write.id,
-                                serde_json::json!({ "updatedAt": updated_at }),
-                            )?;
-                        }
-                    } else if existing.is_some() {
-                        let Value::Object(mut updates) = write.value else {
-                            unreachable!("store write is not an object")
-                        };
-                        updates.remove("id");
-                        updates.remove("createdAt");
-                        database.update(&write.collection, &write.id, Value::Object(updates))?;
-                    } else {
-                        database.create(&write.collection, write.value)?;
+                    database.create(&write.collection, write.value)?;
+                    // Native create overwrites timestamps; retain the session's own
+                    // timestamp so the domain result and a fresh read agree.
+                    if let Some(updated_at) = updated_at {
+                        database.update(
+                            &write.collection,
+                            &write.id,
+                            serde_json::json!({ "updatedAt": updated_at }),
+                        )?;
                     }
+                } else if existing.is_some() {
+                    let Value::Object(mut updates) = write.value else {
+                        unreachable!("store write is not an object")
+                    };
+                    updates.remove("id");
+                    updates.remove("createdAt");
+                    database.update(&write.collection, &write.id, Value::Object(updates))?;
+                } else {
+                    database.create(&write.collection, write.value)?;
                 }
-                Ok(())
-            })
-            .map_err(engine)
+            }
+            Ok(())
+        })
+        .map_err(engine)
     }
 
     /// Write several records in one collection as one durable ProseQL commit.
@@ -424,22 +432,21 @@ impl Store {
     pub fn delete_batch(&self, account: &AccountId, records: &[(String, String)]) -> Result<usize> {
         let account = account.clone();
         let records = records.to_vec();
-        self.runtime
-            .mutate(move |database| {
-                let mut removed = 0;
-                for (collection, id) in &records {
-                    let Some(existing) = database.find_by_id(collection, id)? else {
-                        continue;
-                    };
-                    if !belongs_to(&existing, &account) {
-                        continue;
-                    }
-                    database.delete(collection, id)?;
-                    removed += 1;
+        self.mutate(move |database| {
+            let mut removed = 0;
+            for (collection, id) in &records {
+                let Some(existing) = database.find_by_id(collection, id)? else {
+                    continue;
+                };
+                if !belongs_to(&existing, &account) {
+                    continue;
                 }
-                Ok(removed)
-            })
-            .map_err(engine)
+                database.delete(collection, id)?;
+                removed += 1;
+            }
+            Ok(removed)
+        })
+        .map_err(engine)
     }
 
     /// Host command receipts have no meaning once the addressed session is gone.
@@ -453,21 +460,20 @@ impl Store {
             .collect::<Vec<_>>();
         let account = account.clone();
         let id = id.to_owned();
-        self.runtime
-            .mutate(move |db| {
-                if !db
-                    .find_by_id(schema::SESSIONS, &id)?
-                    .is_some_and(|row| belongs_to(&row, &account))
-                {
-                    return Ok(());
-                }
-                for receipt in receipts {
-                    db.delete(schema::SESSION_COMMAND_RECEIPTS, &receipt)?;
-                }
-                db.delete(schema::SESSIONS, &id)?;
-                Ok(())
-            })
-            .map_err(engine)
+        self.mutate(move |db| {
+            if !db
+                .find_by_id(schema::SESSIONS, &id)?
+                .is_some_and(|row| belongs_to(&row, &account))
+            {
+                return Ok(());
+            }
+            for receipt in receipts {
+                db.delete(schema::SESSION_COMMAND_RECEIPTS, &receipt)?;
+            }
+            db.delete(schema::SESSIONS, &id)?;
+            Ok(())
+        })
+        .map_err(engine)
     }
 
     /// Delete a record from an account's scope. Deleting another account's id is a no-op.
@@ -476,18 +482,17 @@ impl Store {
         let account_id = account.clone();
         let id = id.to_string();
 
-        self.runtime
-            .mutate(move |database| {
-                let Some(existing) = database.find_by_id(&collection_name, &id)? else {
-                    return Ok(false);
-                };
-                if !belongs_to(&existing, &account_id) {
-                    return Ok(false);
-                }
-                database.delete(&collection_name, &id)?;
-                Ok(true)
-            })
-            .map_err(engine)
+        self.mutate(move |database| {
+            let Some(existing) = database.find_by_id(&collection_name, &id)? else {
+                return Ok(false);
+            };
+            if !belongs_to(&existing, &account_id) {
+                return Ok(false);
+            }
+            database.delete(&collection_name, &id)?;
+            Ok(true)
+        })
+        .map_err(engine)
     }
 
     // ---- internals ----------------------------------------------------------------
@@ -500,8 +505,7 @@ impl Store {
             .and_then(Value::as_str)
             .map(str::to_owned);
 
-        self.runtime
-            .mutate(move |database| {
+        self.mutate(move |database| {
                 if let Some(existing) = database.find_by_id(&collection_name, &id)? {
                     if account_id
                         .as_deref()

@@ -251,7 +251,7 @@ impl Engine {
         }
         let worker = self.clone();
         let (local_owned, label_owned) = (local.to_string(), label.to_string());
-        tokio::task::spawn_blocking(move || -> Result<(), Fault> {
+        crate::ambient::blocking(move || -> Result<(), Fault> {
             worker.require_principal(&local_owned)?;
             let me = worker.id();
             let bound = worker.read(|s| s.binding_for_local(&local_owned).map(|b| (b.account, b.roster.is_member(&me))));
@@ -364,7 +364,7 @@ impl Engine {
                 let worker = self.clone();
                 let local = local.to_string();
                 let addrs: Vec<SocketAddr> = join.host.ip_addrs().copied().collect();
-                tokio::task::spawn_blocking(move || {
+                crate::ambient::blocking(move || {
                     worker.bind_joined(&local, account, nonce, founder, membership, host, addrs)
                 })
                 .await
@@ -528,7 +528,7 @@ impl Engine {
         request: PairRequest,
     ) -> Result<PairAnswer, Fault> {
         let worker = self.clone();
-        tokio::task::spawn_blocking(move || worker.answer_blocking(joiner, request))
+        crate::ambient::blocking(move || worker.answer_blocking(joiner, request))
             .await
             .map_err(|e| e.to_string())?
     }

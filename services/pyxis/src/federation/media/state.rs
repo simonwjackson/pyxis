@@ -80,14 +80,16 @@ impl MediaMirror {
     }
 
     pub(crate) fn back_off(&self, peer: NodeId) {
-        self.with(|s| s.backoff.insert(peer, Instant::now()));
+        self.with(|s| s.backoff.insert(peer, crate::ambient::instant()));
     }
 
     pub(crate) fn reject(&self, peer: NodeId, version: &str, reason: &'static str) {
         tracing::warn!(%peer, %version, %reason, "refused a media offer");
         self.with(|s| {
-            s.rejected
-                .insert((peer, version.to_string()), (Instant::now(), reason))
+            s.rejected.insert(
+                (peer, version.to_string()),
+                (crate::ambient::instant(), reason),
+            )
         });
     }
 
@@ -99,14 +101,15 @@ impl MediaMirror {
         back_off: std::time::Duration,
     ) -> bool {
         self.with(|s| {
-            let backing = s
-                .backoff
-                .get(peer)
-                .is_some_and(|at| at.elapsed() < back_off);
+            let backing = s.backoff.get(peer).is_some_and(|at| {
+                crate::ambient::instant().saturating_duration_since(*at) < back_off
+            });
             let rejected = s
                 .rejected
                 .get(&(*peer, version.to_string()))
-                .is_some_and(|(at, _)| at.elapsed() < REJECT_FOR);
+                .is_some_and(|(at, _)| {
+                    crate::ambient::instant().saturating_duration_since(*at) < REJECT_FOR
+                });
             backing || rejected
         })
     }

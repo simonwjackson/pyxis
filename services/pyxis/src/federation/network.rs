@@ -201,7 +201,7 @@ async fn tick_once(
     for (account, _) in &active {
         let worker = engine.clone();
         let account = *account;
-        let exported = tokio::task::spawn_blocking(move || worker.export(&account)).await;
+        let exported = crate::ambient::blocking(move || worker.export(&account)).await;
         if let Ok(Err(error)) = exported {
             tracing::warn!(%error, "federation export failed");
         }

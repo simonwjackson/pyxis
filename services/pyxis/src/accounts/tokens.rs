@@ -6,9 +6,6 @@
 
 use std::fmt::Write;
 
-use rand::rngs::OsRng;
-use rand::RngCore;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenKind {
     Device,
@@ -32,7 +29,7 @@ pub struct IssuedToken {
 
 pub fn issue(kind: TokenKind) -> IssuedToken {
     let mut entropy = [0_u8; 32];
-    OsRng.fill_bytes(&mut entropy);
+    crate::ambient::fill(&mut entropy);
 
     let mut bearer = String::with_capacity(kind.prefix().len() + entropy.len() * 2);
     bearer.push_str(kind.prefix());

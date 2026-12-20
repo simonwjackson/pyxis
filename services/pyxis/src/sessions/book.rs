@@ -330,6 +330,7 @@ impl Book {
     }
 
     pub fn save(&self) -> io::Result<()> {
+        crate::ambient::durable(&self.dir)?;
         fs::create_dir_all(&self.dir)?;
         let mut file = tempfile::NamedTempFile::new_in(&self.dir)?;
         {

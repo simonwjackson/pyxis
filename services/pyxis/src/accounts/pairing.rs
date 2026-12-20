@@ -9,8 +9,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use rand::rngs::OsRng;
-use rand::Rng;
 
 use crate::db::store::AccountId;
 
@@ -55,7 +53,12 @@ impl PairingRegistry {
     }
 
     pub fn issue(&self, account_id: AccountId, issued_by_device_id: String) -> IssuedPairing {
-        self.issue_at(account_id, issued_by_device_id, Instant::now(), Utc::now())
+        self.issue_at(
+            account_id,
+            issued_by_device_id,
+            crate::ambient::instant(),
+            crate::ambient::now(),
+        )
     }
 
     fn issue_at(
@@ -67,7 +70,7 @@ impl PairingRegistry {
     ) -> IssuedPairing {
         let mut pending = self.pending.lock().expect("pairing registry poisoned");
         let code = loop {
-            let candidate = format!("{:06}", OsRng.gen_range(0..1_000_000_u32));
+            let candidate = format!("{:06}", crate::ambient::below(1_000_000));
             if !pending.contains_key(&candidate) {
                 break candidate;
             }
@@ -90,7 +93,7 @@ impl PairingRegistry {
     }
 
     pub fn redeem(&self, code: &str) -> RedeemOutcome {
-        self.redeem_at(code, Instant::now())
+        self.redeem_at(code, crate::ambient::instant())
     }
 
     fn redeem_at(&self, code: &str, now: Instant) -> RedeemOutcome {
@@ -116,12 +119,12 @@ mod tests {
     #[test]
     fn an_expired_code_is_rejected_and_removed() {
         let registry = PairingRegistry::new(Duration::from_secs(10));
-        let now = Instant::now();
+        let now = crate::ambient::instant();
         let issued = registry.issue_at(
             AccountId::new("account-a"),
             "device-a".into(),
             now,
-            Utc::now(),
+            crate::ambient::now(),
         );
 
         assert_eq!(

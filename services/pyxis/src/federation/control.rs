@@ -112,7 +112,7 @@ async fn blocking<T: Send + 'static>(
     f: impl FnOnce(&Engine) -> Result<T, Fault> + Send + 'static,
 ) -> Result<T, Fault> {
     let worker = engine.clone();
-    tokio::task::spawn_blocking(move || f(&worker))
+    crate::ambient::blocking(move || f(&worker))
         .await
         .map_err(|e| e.to_string())?
 }

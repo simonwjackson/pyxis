@@ -93,7 +93,7 @@ impl Federation {
                 }
                 domains
             };
-            let opened = tokio::task::spawn_blocking(move || {
+            let opened = crate::ambient::blocking(move || {
                 let engine = Engine::open(config, store, domains, Some(mirror))?;
                 let _ = engine.sessions.set(held);
                 Ok::<_, Fault>(engine)

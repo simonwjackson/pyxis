@@ -37,7 +37,7 @@ impl Sessions {
             let command_id = match row.retire_command_id.as_ref() {
                 Some(id) => id.clone(),
                 None => {
-                    let command_id = ulid::Ulid::new().to_string();
+                    let command_id = crate::ambient::ulid().to_string();
                     row.retire_command_id = Some(command_id.clone());
                     self.store
                         .put_session_snapshot(&auth.account_id, id, &row)?;

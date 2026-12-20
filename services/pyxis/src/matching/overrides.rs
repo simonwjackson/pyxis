@@ -1,4 +1,4 @@
-use chrono::{SecondsFormat, Utc};
+use chrono::SecondsFormat;
 use serde::{Deserialize, Serialize};
 
 use crate::db::schema;
@@ -153,7 +153,7 @@ fn override_id(account: &AccountId, left_id: &str, right_id: &str) -> String {
 }
 
 fn now() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Nanos, true)
+    crate::ambient::now().to_rfc3339_opts(SecondsFormat::Nanos, true)
 }
 
 /// The federated key of an override: the canonical pair, without the local account.

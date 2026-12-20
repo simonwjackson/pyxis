@@ -190,7 +190,7 @@ async fn respond(
     let worker = engine.clone();
     let decided = {
         let key = key.clone();
-        tokio::task::spawn_blocking(move || decide(&worker, &peer, &account, &key, offset))
+        crate::ambient::blocking(move || decide(&worker, &peer, &account, &key, offset))
             .await
             .map_err(|e| e.to_string())?
     };

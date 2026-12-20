@@ -26,7 +26,6 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
-use ulid::Ulid;
 
 use crate::accounts::AuthContext;
 use crate::db::schema;
@@ -302,7 +301,7 @@ pub struct Sessions {
 
 impl Sessions {
     pub fn open(store: Store) -> Self {
-        Self::with_clock(store, Utc::now)
+        Self::with_clock(store, crate::ambient::now)
     }
     pub fn with_clock(
         store: Store,
@@ -356,7 +355,7 @@ impl Sessions {
             repeat: Repeat::Off,
             shuffle: false,
             queue_order: Vec::new(),
-            id: Ulid::new().to_string(),
+            id: crate::ambient::ulid().to_string(),
             account_id: String::new(),
             name: name.to_string(),
             host_device_id: host_id.to_string(),

@@ -14,8 +14,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ulid::Ulid;
-
 use crate::db::schema;
 use crate::db::store::AccountId;
 
@@ -200,6 +198,7 @@ pub(super) fn publish(
         fs::create_dir_all(parent).map_err(MediaStoreError::from)?;
     }
     if partial.is_file() {
+        crate::ambient::durable(&target).map_err(MediaStoreError::from)?;
         fs::rename(partial, &target).map_err(MediaStoreError::from)?;
         if let Some(parent) = target.parent() {
             fs::File::open(parent)
@@ -230,7 +229,7 @@ pub(super) fn publish(
         None => {
             let timestamp = now();
             let record = MediaFileRecord {
-                id: Ulid::new().to_string(),
+                id: crate::ambient::ulid().to_string(),
                 account_id: String::new(),
                 path: target
                     .strip_prefix(&local.root)

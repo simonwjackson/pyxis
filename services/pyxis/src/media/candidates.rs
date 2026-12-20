@@ -4,9 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use chrono::{SecondsFormat, Utc};
+use chrono::SecondsFormat;
 use serde::{Deserialize, Serialize};
-use ulid::Ulid;
 
 use crate::db::store::{AccountId, Store, StoreError};
 use crate::db::{aliases, schema};
@@ -208,7 +207,7 @@ impl CandidateRepository {
             }
             let candidate = MediaCandidate {
                 metadata: Some(metadata),
-                id: Ulid::new().to_string(),
+                id: crate::ambient::ulid().to_string(),
                 track_id,
                 provenance: Provenance::ProviderStream {
                     plugin_id: input.plugin_id.clone(),
@@ -241,7 +240,7 @@ impl CandidateRepository {
     ) -> Result<MediaCandidate, CandidateError> {
         let candidate = MediaCandidate {
             metadata: None,
-            id: Ulid::new().to_string(),
+            id: crate::ambient::ulid().to_string(),
             track_id: track_id.into(),
             provenance: Provenance::ProviderStream {
                 plugin_id: input.plugin_id.clone(),
@@ -267,7 +266,7 @@ impl CandidateRepository {
     ) -> Result<MediaCandidate, CandidateError> {
         let candidate = MediaCandidate {
             metadata: None,
-            id: Ulid::new().to_string(),
+            id: crate::ambient::ulid().to_string(),
             track_id: track_id.into(),
             location: CandidateLocation::Local {
                 media_file_id: file.media_file_id,
@@ -677,5 +676,5 @@ fn invalid_candidate() -> CandidateError {
 }
 
 fn now() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Nanos, true)
+    crate::ambient::now().to_rfc3339_opts(SecondsFormat::Nanos, true)
 }

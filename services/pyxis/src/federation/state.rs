@@ -26,7 +26,7 @@ pub struct Bytes<const N: usize>(pub [u8; N]);
 impl<const N: usize> Bytes<N> {
     pub fn random() -> Self {
         let mut bytes = [0u8; N];
-        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut bytes);
+        crate::ambient::fill(&mut bytes);
         Bytes(bytes)
     }
     pub fn hex(&self) -> String {
@@ -224,6 +224,7 @@ impl State {
     }
 
     pub fn save(&self, dir: &Path) -> io::Result<()> {
+        crate::ambient::durable(dir)?;
         fs::create_dir_all(dir)?;
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
         {
@@ -256,10 +257,7 @@ impl State {
 }
 
 pub fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or_default()
+    crate::ambient::unix_seconds()
 }
 
 #[cfg(test)]

@@ -412,7 +412,7 @@ pub(crate) fn directive(
         issued_by: issued_by.to_string(),
         directive_id: directive_id
             .map(str::to_string)
-            .unwrap_or_else(|| ulid::Ulid::new().to_string()),
+            .unwrap_or_else(|| crate::ambient::ulid().to_string()),
     })
 }
 
@@ -512,7 +512,7 @@ pub(super) fn domain_command(command: RpcSessionCommand) -> DomainSessionCommand
                 c.at.as_deref(),
                 c.minutes,
                 c.fade_seconds.unwrap_or_default(),
-                chrono::Utc::now(),
+                crate::ambient::now(),
             ))
         }
         RpcSessionCommand::SleepCancel(_) => DomainSessionCommand::SleepCancel,

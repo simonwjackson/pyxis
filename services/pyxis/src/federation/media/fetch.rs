@@ -177,6 +177,7 @@ pub async fn fetch(
         match read {
             Ok(Ok(0)) | Err(_) | Ok(Err(_)) => break Fetched::Paused { got },
             Ok(Ok(read)) => {
+                crate::ambient::durable(partial).map_err(|e| e.to_string())?;
                 if let Err(error) = file.write_all(&buffer[..read]).await {
                     if out_of_space(&error) {
                         break Fetched::NoSpace;

@@ -398,7 +398,7 @@ pub(super) fn dispatch_output_command_locked(
     let command_id = request
         .command_id
         .clone()
-        .unwrap_or_else(|| ulid::Ulid::new().to_string());
+        .unwrap_or_else(|| crate::ambient::ulid().to_string());
     let fingerprint = serde_json::to_string(&request.command).expect("session command serializes");
     let command = domain_command(request.command.clone());
     let prepared = match state.sessions.prepare_output_command(

@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use ulid::Ulid;
 
 use crate::db::store::AccountId;
 
@@ -120,7 +119,7 @@ fn persist(path: &Path, state: &ArtworkFile) -> Result<(), ArtworkStoreError> {
         .parent()
         .ok_or_else(|| ArtworkStoreError::Write("artwork path has no parent".into()))?;
     std::fs::create_dir_all(parent).map_err(|error| ArtworkStoreError::Write(error.to_string()))?;
-    let temp = parent.join(format!(".album-artwork-{}.tmp", Ulid::new()));
+    let temp = parent.join(format!(".album-artwork-{}.tmp", crate::ambient::ulid()));
     let result = (|| {
         let mut file = OpenOptions::new()
             .write(true)
@@ -149,7 +148,10 @@ fn persist(path: &Path, state: &ArtworkFile) -> Result<(), ArtworkStoreError> {
 }
 
 fn recover_corrupt(path: &Path, reason: &str) -> ArtworkFile {
-    let quarantine = path.with_file_name(format!("album-artwork.corrupt-{}.json", Ulid::new()));
+    let quarantine = path.with_file_name(format!(
+        "album-artwork.corrupt-{}.json",
+        crate::ambient::ulid()
+    ));
     match std::fs::rename(path, &quarantine) {
         Ok(()) => tracing::warn!(
             path = %path.display(),

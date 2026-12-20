@@ -64,7 +64,7 @@ fn row_id(account: &AccountId, kind: &str, event_id: &str, payload: &[u8]) -> St
 }
 
 fn now() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
+    crate::ambient::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
 }
 
 impl ListenLog {
