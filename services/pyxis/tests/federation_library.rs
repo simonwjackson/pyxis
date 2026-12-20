@@ -45,13 +45,24 @@ async fn two_cores_that_add_the_same_album_offline_end_with_one_album() {
     assert_ne!(on_a["id"], on_b["id"]);
     let winner =
         std::cmp::min(on_a["id"].as_str().unwrap(), on_b["id"].as_str().unwrap()).to_string();
+    let (loser, loser_track, winner_track) = if winner == on_a["id"].as_str().unwrap() {
+        (on_b["id"].as_str().unwrap(), "b-3", "a-3")
+    } else {
+        (on_a["id"].as_str().unwrap(), "a-3", "b-3")
+    };
 
+    // The winning core already lists two albums under the smaller id before it hears the
+    // other core, so convergence is the explicit alias: both tombstones name the winner.
     for core in [&a, &b] {
         eventually(
-            "one album per upstream album, under the smaller id",
+            "one album per upstream album, under the smaller id, the other an alias",
             || async {
                 let albums = core.albums(ACCOUNT).await;
-                albums.len() == 2 && albums.iter().any(|x| x["id"] == winner.as_str())
+                let retired = core.retired(ACCOUNT).await;
+                albums.len() == 2
+                    && albums.iter().any(|x| x["id"] == winner.as_str())
+                    && retired.contains(&(loser.to_string(), Some(winner.clone())))
+                    && retired.contains(&(loser_track.to_string(), Some(winner_track.to_string())))
             },
         )
         .await;
@@ -69,11 +80,6 @@ async fn two_cores_that_add_the_same_album_offline_end_with_one_album() {
         tracks(b.albums(ACCOUNT).await)
     );
     // The other id is an explicit alias, and its tracks still resolve.
-    let loser_track = if winner == on_a["id"].as_str().unwrap() {
-        "b-3"
-    } else {
-        "a-3"
-    };
     for core in [&a, &b] {
         let track = core
             .library(

@@ -57,6 +57,26 @@ impl Core {
             .unwrap_or_default()
     }
 
+    /// `(id, successor)` of every tombstone in the account's `library.albums.snapshot`.
+    /// An alias is converged on a core once its tombstone names the canonical id.
+    pub async fn retired(&self, account: &str) -> Vec<(String, Option<String>)> {
+        let snapshot = self
+            .library(account, "library.albums.snapshot", json!({}))
+            .await;
+        snapshot["outcome"]["value"]["retired"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .map(|r| {
+                (
+                    r["id"].as_str().unwrap_or_default().to_string(),
+                    r["successor"].as_str().map(str::to_owned),
+                )
+            })
+            .collect()
+    }
+
     /// `(album id, sorted tags)` for every album of the account.
     pub async fn album_tags(&self, account: &str) -> Vec<(String, Vec<String>)> {
         let mut out: Vec<(String, Vec<String>)> = self
