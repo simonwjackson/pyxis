@@ -46,5 +46,5 @@ mod sync;
 mod wire;
 
 pub use config::FederationConfig;
-pub use engine::Federation;
+pub use engine::{Events, Federation};
 pub use records::{AccountKey, NodeId, Record, Version};

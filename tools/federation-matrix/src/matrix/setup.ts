@@ -119,6 +119,7 @@ export async function setup(world: World): Promise<void> {
       acct2Converged: acct2.digest !== "",
       mirrorCopiesDecodeAndMatch: copies.ok,
       realtimeSessionViewArrives: realtime.sessionViewArrived,
+      realtimePeerAlbumArrives: realtime.peerAlbumOnLibraryTopic,
       isolation: isolation.ok,
     },
     { bootMs: boot.map(Math.round), imports, acct1, acct2, copies, realtime, isolation },

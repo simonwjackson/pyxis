@@ -8,6 +8,7 @@ mod conflicts;
 mod devices;
 mod formats;
 mod peer_sessions;
+pub use library::RealtimeLibraryEvents;
 pub use peer_sessions::RealtimeSessionEvents;
 mod account;
 mod failures;

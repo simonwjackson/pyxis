@@ -458,6 +458,17 @@ only serving verifies the digest and quarantines a changed file (D84). Every res
 maps a retired track id to its canonical id first, so a request that names an alias plays
 the canonical track (D87).
 
+## Realtime for peer changes (D91)
+
+A change that projection commits is published as a local write of the same change is,
+on the same topic and only to the subscribers of that local account. An album a peer
+added, edited or merged into this core publishes `library.album.state` for its canonical
+id; an album a peer removed, and every local id a merge made an alias, publishes
+`library.album.removed`. Session views publish `session.state` and `session.retired`
+(D61, D64). Listens, playlists, settings, shelves and bookmarks publish nothing, because
+no local write of them publishes a realtime event either; a client reads them on its next
+pull. A new event for them would be an addition to the realtime contract.
+
 ## Client outboxes and snapshots
 
 The worker (`clients/app/src/worker`) has two outbox kinds:

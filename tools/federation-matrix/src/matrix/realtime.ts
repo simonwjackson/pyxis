@@ -1,6 +1,6 @@
 /// Realtime across cores: a client on C watches `sessions` and `library`; a session made
-/// on B must reach C's socket as a view. Whether a peer's album edit reaches C's library
-/// topic is recorded, not required: the worker pulls albums on sync.
+/// on B must reach C's socket as a view, and an album B adds must reach C's library
+/// topic as `library.album.state` (D91).
 
 import { CONTRACT_ID, eventually, sleep } from "../core"
 import type { Node } from "./node"

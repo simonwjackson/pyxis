@@ -20,7 +20,7 @@ use crate::sessions::{SessionEvents, Sessions};
 use super::config::FederationConfig;
 use super::domain::{alternative_id, Domain, Export, Head, Projection};
 use super::identity::NodeKey;
-use super::library_domain::LibraryDomain;
+use super::library_domain::{LibraryDomain, LibraryEvents};
 use super::listen_domain::ListenDomain;
 use super::media::MediaMirror;
 use super::membership::{self, DOMAIN as MEMBERSHIP};
@@ -45,6 +45,13 @@ impl Drop for Federation {
     }
 }
 
+/// Where committed projections are announced: session effects and album changes, both
+/// published by the realtime layer to the account's subscribers (D61, D91).
+pub struct Events {
+    pub sessions: Arc<dyn SessionEvents>,
+    pub library: Arc<dyn LibraryEvents>,
+}
+
 impl Federation {
     /// Start in the background and return at once. Local startup never waits for key
     /// loading, the endpoint, a dial or a peer. A failure is logged and leaves the core
@@ -55,7 +62,7 @@ impl Federation {
         listen: ListenLog,
         library: Library,
         sessions: Sessions,
-        events: Arc<dyn SessionEvents>,
+        events: Events,
         media: Media,
     ) -> Federation {
         let stop = CancellationToken::new();
@@ -70,10 +77,10 @@ impl Federation {
             let domains = move |me: NodeId| -> Vec<Arc<dyn Domain>> {
                 let mut domains: Vec<Arc<dyn Domain>> = vec![
                     Arc::new(ListenDomain::new(listen)),
-                    Arc::new(LibraryDomain::new(library, me)),
+                    Arc::new(LibraryDomain::new(library, me).with_events(events.library)),
                     registered,
                 ];
-                match SessionDomain::new(sessions, me, events) {
+                match SessionDomain::new(sessions, me, events.sessions) {
                     Ok(domain) => domains.push(Arc::new(domain)),
                     // Sessions then stay local: no view, no handoff across cores.
                     Err(error) => tracing::error!(%error, "sessions are not federated"),

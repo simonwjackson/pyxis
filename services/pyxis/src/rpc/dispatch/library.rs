@@ -490,6 +490,41 @@ pub(super) fn library_playlists_list(
     }
 }
 
+/// Album changes that projection committed from a peer, published as a local write of
+/// the same album publishes them, to the subscribers of that local account (D91).
+pub struct RealtimeLibraryEvents(pub AppState);
+
+impl crate::federation::library_domain::LibraryEvents for RealtimeLibraryEvents {
+    fn album_changed(&self, account: &crate::db::store::AccountId, album_id: &str) {
+        let state = &self.0;
+        let album = match state.library.get_album(account, album_id) {
+            Ok(Some(album)) => album,
+            Ok(None) => return,
+            Err(error) => return tracing::warn!(%album_id, %error, "projected album not published"),
+        };
+        match account_albums(state, account, vec![album]) {
+            Ok(mut albums) => state.realtime.publish(
+                account,
+                RpcRealtimeTopic::Library,
+                RpcRealtimeState::LibraryAlbumState(albums.remove(0)),
+            ),
+            Err(failure) => {
+                tracing::warn!(%album_id, ?failure, "projected album not published")
+            }
+        }
+    }
+
+    fn album_removed(&self, account: &crate::db::store::AccountId, album_id: &str) {
+        self.0.realtime.publish(
+            account,
+            RpcRealtimeTopic::Library,
+            RpcRealtimeState::LibraryAlbumRemoved(RpcRealtimeRemoval {
+                id: album_id.to_string(),
+            }),
+        );
+    }
+}
+
 pub(super) fn publish_album(state: &AppState, auth: &AuthContext, album: &RpcLibraryAlbum) {
     state.realtime.publish(
         &auth.account_id,
@@ -507,10 +542,18 @@ pub(super) fn library_albums(
     auth: &AuthContext,
     albums: Vec<Album>,
 ) -> Result<Vec<RpcLibraryAlbum>, RpcFailure> {
+    account_albums(state, &auth.account_id, albums)
+}
+
+fn account_albums(
+    state: &AppState,
+    account: &crate::db::store::AccountId,
+    albums: Vec<Album>,
+) -> Result<Vec<RpcLibraryAlbum>, RpcFailure> {
     let formats = TrackFormats::read(
         &state.media,
         &state.plugins,
-        &auth.account_id,
+        account,
         albums
             .iter()
             .flat_map(|album| album.tracks.iter().map(|track| track.id.as_str())),

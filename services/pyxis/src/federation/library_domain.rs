@@ -31,6 +31,29 @@ pub const DOMAIN: &str = "library";
 pub struct LibraryDomain {
     library: Library,
     me: NodeId,
+    events: std::sync::Arc<dyn LibraryEvents>,
+}
+
+/// Where an album change that projection committed goes: the realtime layer publishes it
+/// as a local write of the same album would (`library.album.state`,
+/// `library.album.removed`), to the subscribers of that local account only (D91).
+pub trait LibraryEvents: Send + Sync + 'static {
+    fn album_changed(&self, account: &AccountId, album_id: &str);
+    fn album_removed(&self, account: &AccountId, album_id: &str);
+}
+
+/// No listener (tests, and cores without a realtime layer).
+pub struct NoLibraryEvents;
+
+impl LibraryEvents for NoLibraryEvents {
+    fn album_changed(&self, _: &AccountId, _: &str) {}
+    fn album_removed(&self, _: &AccountId, _: &str) {}
+}
+
+/// An album id a committed projection changed.
+enum Change {
+    Changed(String),
+    Removed(String),
 }
 
 fn failure(error: impl std::fmt::Display) -> DomainError {
@@ -49,7 +72,17 @@ pub(crate) fn parse_versions(text: &str) -> Result<Vec<Version>, DomainError> {
 
 impl LibraryDomain {
     pub fn new(library: Library, me: NodeId) -> Self {
-        LibraryDomain { library, me }
+        LibraryDomain {
+            library,
+            me,
+            events: std::sync::Arc::new(NoLibraryEvents),
+        }
+    }
+
+    /// Publish committed album changes to `events`.
+    pub fn with_events(mut self, events: std::sync::Arc<dyn LibraryEvents>) -> Self {
+        self.events = events;
+        self
     }
 
     pub(super) fn library(&self) -> &Library {
@@ -108,12 +141,32 @@ impl LibraryDomain {
         Ok(None)
     }
 
+    /// Project one album key, then publish what changed once the locks are released.
     fn project_album(
         &self,
         account: &AccountId,
         key: &str,
         heads: &[Head],
         keys: &BTreeMap<String, Vec<String>>,
+    ) -> Result<Projection, DomainError> {
+        let mut changes = Vec::new();
+        let projection = self.project_album_locked(account, key, heads, keys, &mut changes)?;
+        for change in changes {
+            match change {
+                Change::Changed(id) => self.events.album_changed(account, &id),
+                Change::Removed(id) => self.events.album_removed(account, &id),
+            }
+        }
+        Ok(projection)
+    }
+
+    fn project_album_locked(
+        &self,
+        account: &AccountId,
+        key: &str,
+        heads: &[Head],
+        keys: &BTreeMap<String, Vec<String>>,
+        changes: &mut Vec<Change>,
     ) -> Result<Projection, DomainError> {
         let _library = self.library.mutation();
         let _replica = self.library.replica().lock();
@@ -140,6 +193,21 @@ impl LibraryDomain {
                 &settle,
             )
             .map_err(failure)?;
+        if outcome == AlbumProjection::Applied {
+            match &merged.value {
+                AlbumValue::Live(fact) => {
+                    changes.push(Change::Changed(fact.id.clone()));
+                    // The local ids this key held before: aliases of the canonical id now.
+                    for id in local.iter().filter(|id| **id != fact.id) {
+                        changes.push(Change::Removed(id.clone()));
+                    }
+                }
+                AlbumValue::Removed { ids } => {
+                    let gone: BTreeSet<&String> = ids.iter().chain(local.iter()).collect();
+                    changes.extend(gone.into_iter().map(|id| Change::Removed(id.clone())));
+                }
+            }
+        }
         // Also when the rows were unchanged: a plugin installed since then plays them now.
         if let (AlbumValue::Live(fact), false) =
             (&merged.value, outcome == AlbumProjection::Collision)

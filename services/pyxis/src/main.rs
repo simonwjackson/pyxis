@@ -6,11 +6,11 @@ use clap::{Parser, Subcommand};
 use pyxis::api::{self, AppState};
 use pyxis::db::store::Store;
 use pyxis::federation::control::FederationCommand;
-use pyxis::federation::{Federation, FederationConfig};
+use pyxis::federation::{Events, Federation, FederationConfig};
 use pyxis::instance_lock::InstanceLock;
 use pyxis::origins::AllowedOrigins;
 use pyxis::plugins::host::{HostPolicy, PluginHost};
-use pyxis::rpc::dispatch::RealtimeSessionEvents;
+use pyxis::rpc::dispatch::{RealtimeLibraryEvents, RealtimeSessionEvents};
 use pyxis::settings::{default_state_dir, ProcessEnv, Settings};
 
 #[derive(Parser, Debug)]
@@ -143,7 +143,10 @@ async fn main() -> anyhow::Result<()> {
             state.listen.clone(),
             state.library.clone(),
             state.sessions.clone(),
-            Arc::new(RealtimeSessionEvents(state.clone())),
+            Events {
+                sessions: Arc::new(RealtimeSessionEvents(state.clone())),
+                library: Arc::new(RealtimeLibraryEvents(state.clone())),
+            },
             state.media.clone(),
         )),
         Ok(None) => None,
