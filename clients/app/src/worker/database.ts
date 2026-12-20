@@ -9,6 +9,7 @@ import { monotonicFactory } from "ulid"
 import type { RpcSessionCommand } from "../../../../contracts/generated/pyxis"
 import { type ListenEventInput, listenEventId } from "../rpc/client"
 import * as albumRows from "./album-rows"
+import { canonicalJson } from "./canonical-json"
 import {
   type OfflineMedia,
   type OfflinePin,
@@ -19,8 +20,10 @@ import {
   WORKER_MIGRATIONS,
   WORKER_SCHEMA_VERSION,
   type WorkerAlbum,
+  type WorkerCoreGrant,
   type WorkerDatabase,
   type WorkerEngine,
+  type WorkerLibrarySnapshot,
   type WorkerMigrations,
   type WorkerOpenReason,
   type WorkerOpenReport,
@@ -32,6 +35,7 @@ import {
   type WorkerSettlementAction,
   type WorkerSettlementResult,
 } from "./contract"
+import * as coreBinding from "./core-binding"
 import { createMemoryEngine } from "./memory-engine"
 import { hasRetiredSessionIntent } from "./retired-session-intent"
 import { applySessionCommand, normalizeSessionModes } from "./session-local"
@@ -344,8 +348,28 @@ class LocalWorkerDatabase implements WorkerDatabase {
     return this.engine.albums.findById(id)
   }
 
-  applyRemoteAlbums(albums: readonly WorkerAlbum[]): Promise<number> {
-    return albumRows.applyRemoteAlbums(this.engine, albums)
+  applyRemoteAlbums(
+    albums: readonly WorkerAlbum[],
+    retired?: WorkerLibrarySnapshot["retired"],
+  ): Promise<number> {
+    return albumRows.applyRemoteAlbums(this.engine, albums, retired)
+  }
+
+  async applyLibrarySnapshot(snapshot: WorkerLibrarySnapshot): Promise<number> {
+    return coreBinding.applyLibrarySnapshot(this.engine, await this.settings(), snapshot, (patch) =>
+      this.writeSettings(patch),
+    )
+  }
+
+  rebindCore(grant: WorkerCoreGrant): Promise<WorkerSettings> {
+    const request = this.settingsMutation
+      .catch(() => undefined)
+      .then(async () => coreBinding.rebindSettings(this.engine, await this.settings(), grant))
+    this.settingsMutation = request.then(
+      () => undefined,
+      () => undefined,
+    )
+    return request
   }
 
   replaceAlbums(albums: readonly WorkerAlbum[]): Promise<void> {
@@ -829,19 +853,6 @@ class LocalWorkerDatabase implements WorkerDatabase {
   async close(): Promise<void> {
     await this.engine.close()
   }
-}
-
-function canonicalJson(value: unknown): string {
-  const canonical = (input: unknown): unknown => {
-    if (Array.isArray(input)) return input.map(canonical)
-    if (typeof input !== "object" || input === null) return input
-    return Object.fromEntries(
-      Object.entries(input)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, entry]) => [key, canonical(entry)]),
-    )
-  }
-  return JSON.stringify(canonical(value))
 }
 
 function mintDeviceId(): string {

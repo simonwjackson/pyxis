@@ -4,12 +4,13 @@
 
 use std::collections::BTreeSet;
 
+use crate::accounts::continuation as devices;
 use crate::accounts::settings as account_settings;
 use crate::db::store::{AccountId, StoreError};
 use crate::library::fact::ALBUM_PREFIX;
 use crate::library::rows::{
-    self, PlaylistFact, BOOKMARK_PREFIX, OVERRIDE_PREFIX, PLAYLIST_PREFIX, SETTINGS_KEY,
-    SHELF_PREFIX,
+    self, PlaylistFact, BOOKMARK_PREFIX, DEVICE_PREFIX, OVERRIDE_PREFIX, PLAYLIST_PREFIX,
+    SETTINGS_KEY, SHELF_PREFIX,
 };
 use crate::matching::overrides;
 
@@ -23,6 +24,7 @@ pub(super) fn is_library_key(key: &str) -> bool {
         BOOKMARK_PREFIX,
         SHELF_PREFIX,
         OVERRIDE_PREFIX,
+        DEVICE_PREFIX,
     ]
     .iter()
     .any(|prefix| key.starts_with(prefix))
@@ -61,6 +63,13 @@ impl LibraryDomain {
         if key == SETTINGS_KEY {
             return account_settings::local_value(store, account).map_err(failure);
         }
+        if key.starts_with(DEVICE_PREFIX) {
+            return Ok(devices::local_values(store, account)
+                .map_err(failure)?
+                .into_iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v));
+        }
         if key.starts_with(OVERRIDE_PREFIX) {
             return Ok(overrides::local_values(store, account)
                 .map_err(failure)?
@@ -82,6 +91,7 @@ impl LibraryDomain {
         let replica = library.replica();
         let mut out = library.unreplicated_rows(account).map_err(failure)?;
         let mut others = overrides::local_values(library.store(), account).map_err(failure)?;
+        others.extend(devices::local_values(library.store(), account).map_err(failure)?);
         if let Some(value) =
             account_settings::local_value(library.store(), account).map_err(failure)?
         {
@@ -134,6 +144,11 @@ impl LibraryDomain {
             if key == SETTINGS_KEY {
                 writes.extend(
                     account_settings::projected_write(store, account, &merged.value)
+                        .map_err(failure)?,
+                );
+            } else if key.starts_with(DEVICE_PREFIX) {
+                deletes.extend(
+                    devices::projected_deletes(store, account, key, &merged.value)
                         .map_err(failure)?,
                 );
             } else if key.starts_with(OVERRIDE_PREFIX) {

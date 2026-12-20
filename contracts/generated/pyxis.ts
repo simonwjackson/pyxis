@@ -96,9 +96,25 @@ export interface DeviceClaimRequest {
 	name: string;
 }
 
+/**
+ * Continue a replicated device of this account on this core (D59). A person issues the
+ * pairing code here with `auth.pairing.create`, as for a new device; the grant keeps the
+ * device id, so listens the device queued drain unchanged.
+ */
+export interface DeviceContinueRequest {
+	code: string;
+	deviceId: string;
+	/** Defaults to the replicated name. */
+	name?: string;
+}
+
 export interface DevicePairRequest {
 	name: string;
 	code: string;
+}
+
+export interface DeviceRevokeRequest {
+	deviceId: string;
 }
 
 export interface EmptyRequest {
@@ -617,6 +633,11 @@ export interface RpcRetiredId {
 export interface RpcLibrarySnapshot {
 	albums: RpcLibraryAlbum[];
 	retired: RpcRetiredId[];
+	/**
+	 * The federated account this core binds the caller's account to, when federated. A
+	 * client that switches cores checks it, so it never drains into another account.
+	 */
+	federatedAccount?: string;
 }
 
 export interface RpcListenAppendResult {
@@ -1237,10 +1258,27 @@ export type DeviceClaimOutcome =
 	| { status: "pairingRequired", value?: undefined }
 	| { status: "unavailable", value: RpcFailure };
 
+export type DeviceContinueOutcome =
+	| { status: "ready", value: RpcAuthGrant }
+	| { status: "invalidCode", value?: undefined }
+	| { status: "expired", value?: undefined }
+	/** No replicated device of this account has that id. */
+	| { status: "unknownDevice", value?: undefined }
+	| { status: "revoked", value?: undefined }
+	/** This core or a peer already continued the device. */
+	| { status: "alreadyContinued", value?: undefined }
+	| { status: "unavailable", value: RpcFailure };
+
 export type DevicePairOutcome =
 	| { status: "ready", value: RpcAuthGrant }
 	| { status: "invalidCode", value?: undefined }
 	| { status: "expired", value?: undefined }
+	| { status: "unavailable", value: RpcFailure };
+
+export type DeviceRevokeOutcome =
+	/** The device's token stops working here, and on each peer when the fact arrives. */
+	| { status: "revoked", value?: undefined }
+	| { status: "unknown", value?: undefined }
 	| { status: "unavailable", value: RpcFailure };
 
 export type JournalListOutcome =
@@ -1351,6 +1389,8 @@ export type RpcRequest =
 	| { _tag: "account.conflicts.list", payload: EmptyRequest }
 	| { _tag: "account.conflict.resolve", payload: ConflictResolveRequest }
 	| { _tag: "library.albums.snapshot", payload: EmptyRequest }
+	| { _tag: "auth.device.continue", payload: DeviceContinueRequest }
+	| { _tag: "auth.device.revoke", payload: DeviceRevokeRequest }
 	| { _tag: "session.retire", payload: SessionIdRequest }
 	| { _tag: "account.list", payload: EmptyRequest }
 	| { _tag: "account.create", payload: AccountCreateRequest }
@@ -1413,6 +1453,8 @@ export type RpcResponse =
 	| { _tag: "account.conflicts.list", outcome: ConflictsListOutcome }
 	| { _tag: "account.conflict.resolve", outcome: ConflictResolveOutcome }
 	| { _tag: "library.albums.snapshot", outcome: LibrarySnapshotOutcome }
+	| { _tag: "auth.device.continue", outcome: DeviceContinueOutcome }
+	| { _tag: "auth.device.revoke", outcome: DeviceRevokeOutcome }
 	| { _tag: "session.retire", outcome: SessionRetireOutcome }
 	| { _tag: "account.list", outcome: AccountListOutcome }
 	| { _tag: "account.create", outcome: AccountCreateOutcome }

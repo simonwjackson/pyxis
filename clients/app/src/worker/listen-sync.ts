@@ -18,7 +18,12 @@ export interface ListenSubmission {
   readonly accepted: readonly string[]
   readonly duplicates: number
   /// Events the server rejected permanently. Dropped from the queue, never retried.
-  readonly rejected: readonly { readonly id: string; readonly reason: string }[]
+  readonly rejected: readonly {
+    readonly id: string
+    readonly reason: string
+    /// The core's failure code, such as `listen.eventIdConflict`.
+    readonly code?: string
+  }[]
   /// Events that could not be sent yet. Still queued.
   readonly deferred: readonly string[]
   readonly authRequired: boolean
@@ -34,7 +39,7 @@ export async function submitListens(
   pending: readonly Pending[],
 ): Promise<ListenSubmission> {
   const accepted: string[] = []
-  const rejected: { id: string; reason: string }[] = []
+  const rejected: { id: string; reason: string; code?: string }[] = []
   const deferred: string[] = []
   let duplicates = 0
   let authRequired = false
@@ -90,7 +95,16 @@ async function send(rpc: WorkerRpc, batch: readonly Pending[]): Promise<ListenSu
       return {
         accepted: [],
         duplicates: 0,
-        rejected: only === undefined ? [] : [{ id: only.id, reason: error.message }],
+        rejected:
+          only === undefined
+            ? []
+            : [
+                {
+                  id: only.id,
+                  reason: error.message,
+                  ...(error.code === undefined ? {} : { code: error.code }),
+                },
+              ],
         deferred: [],
         authRequired: false,
       }

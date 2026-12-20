@@ -5,6 +5,7 @@
 //! operation tag. Domain failures become operation outcomes rather than framework errors.
 
 mod conflicts;
+mod devices;
 mod formats;
 mod sleep;
 pub(crate) use formats::TrackFormats;
@@ -133,6 +134,11 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
         },
         RpcRequest::LibraryAlbumsSnapshot(_) => match auth {
             Some(auth) => conflicts::snapshot(state, &auth),
+            None => auth_required(),
+        },
+        RpcRequest::AuthDeviceContinue(request) => devices::continue_device(state, request),
+        RpcRequest::AuthDeviceRevoke(request) => match auth {
+            Some(auth) => devices::revoke_device(state, &auth, request),
             None => auth_required(),
         },
         RpcRequest::AccountSettingsGet(_) => {

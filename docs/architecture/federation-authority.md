@@ -60,7 +60,7 @@ Never replicated, never sent to a peer, never copied when a core is retired.
 | State | Location | Why it stays local |
 |---|---|---|
 | Accounts rows | `accounts` | Local labels. The binding carries the federated id |
-| Devices (principals, token hashes) | `devices` | A grant on one core is not a grant on another (rule 5) |
+| Device tokens and claim state | `devices` (token hashes) | A grant on one core is not a grant on another (rule 5). The device's id, name, revocation and continuations replicate (D59) |
 | API tokens | `apiTokens` | As devices |
 | Device pairing codes | in-memory `PairingRegistry` | One-time local secrets |
 | Federation invites, pending joins, node key | `federation/state.json`, `federation/node.key` | Local secrets and local decisions |
@@ -131,7 +131,7 @@ the merge rule; the deletion rule; how a conflict is read; the recovery path.
 | Collection | Writer | Account key | Rule |
 |---|---|---|---|
 | `accounts` | `Accounts::open`, `account.create` | none (unscoped) | Local. Binding names the federated id |
-| `devices` | `auth.device.claim`, `auth.device.pair`, `account.create` | local account | Local. Auto-claim guard (below) |
+| `devices` | `auth.device.claim`, `auth.device.pair`, `auth.device.continue`, `account.create` | local account | Token hashes local; the device fact replicates as `device/<id>` (D59). Auto-claim guard (below) |
 | `apiTokens` | `auth.token.create/revoke` | local account | Local |
 | `pluginCredentials` | `plugin.config.set/remove` | local account | Local, sealed by `credentials.key` |
 | `mediaFiles` | media store, fidelity upgrades, `media import-local` | local account | Local rows; bytes only by permitted mirror |
@@ -262,27 +262,48 @@ The worker (`clients/app/src/worker`) has two outbox kinds:
 | `listen.append` | `listen.events.append` on the paired core | The core commits, then exports a record. The client never talks to a peer |
 | `session.command` | `session.command.run` on the paired core, for a session it hosts or routes | Settled as `Removed` only on an explicit retirement (the `session.retired` marker), never because a session list or the core lacks it (D66) |
 
-Evidence a federation stage must respect:
+Evidence a federation stage must respect, and what stage 2 changed (D59):
 
-- `sync.ts` pulls albums and sessions before it drains the outbox. `database.ts:345`
-  `applyRemoteAlbums` skips rows whose revision is equal or lower and deletes local albums
-  absent from the snapshot. Until stage 3, `sync.ts` settled a session command as
+- `sync.ts` pulls albums and sessions before it drains the outbox. Until U72,
+  `applyRemoteAlbums` skipped rows whose revision was equal or lower and deleted local
+  albums absent from the list. Since U72 the album pull is `library.albums.snapshot`:
+  every album plus every `libraryRetired` tombstone and the federated account id. Only a
+  tombstone removes an album; a tombstone with a successor moves its pin and its offline
+  media to the canonical album and track. A pull that omits an album, or a core that
+  predates the snapshot (`request.unknownOperation`, then `library.albums.list`), removes
+  nothing. Until stage 3, `sync.ts` settled a session command as
   `Removed` when the session was absent from the list, also during settlement recovery,
   and the worker RPC read the core's `unknownSession` as a failure that dropped it. Since
   U75 only a retirement marker (from the explicit `session.retired` event, which a peer
   also publishes when it projects a host's tombstone) settles it as `Removed`; an absent or
   unknown session defers its own commands with a visible reason while other sessions'
   commands drain.
-- Therefore a successful snapshot from a core that is merely stale (a peer that has not
-  received the album or session yet) would delete client rows. Rule: a worker database is
-  bound to one core. The worker database name is one constant per browser origin
-  (`proseql-engine.ts:156`), so two cores at two origins already get two databases. A
-  client that changes the core it talks to must open a new database; it must never apply
-  one core's snapshot over another core's rows. Album revisions are core-local and must
-  never be compared across cores.
+- Revisions are core-local and never compared across cores. A worker database is bound
+  to one core (`coreOrigin`) and one federated account (`federatedAccount`, from the
+  snapshot); a pull from a core of another federated account is refused and applies
+  nothing. Within one core, an equal revision with other content applies (a playable
+  format changes without a revision) and a lower revision is an older answer.
+- Switching cores: `rebindCore(grant)` points the database at a surviving core of the
+  same account. It keeps albums, pins, offline media, receipts and every queued write, and
+  sets an album baseline: the first pull from the new core replaces differing content
+  whatever its revision, then revisions compare again. Session commands stay queued; their
+  settlement (D66) decides what a peer's view of a retired host means. A device grant whose
+  id differs from the device of a queued listen is refused, because the survivor would
+  refuse those listens with `listen.deviceMismatch`; an API-token grant is always allowed.
+- Device identity follows the account (D59). Device records replicate as `device/<id>`
+  keys of the `library` domain: name, revocation time and the replica origins of the
+  cores that continued the device. Token hashes, pairing codes and claim state never
+  leave the core. `auth.device.continue {code, deviceId}`, with a pairing code a person
+  issued on the survivor through `auth.pairing.create`, gives a local token for the same
+  device id; it is allowed once, and only for an unrevoked device of that account that
+  the survivor holds. `auth.device.revoke` deletes the local token and replicates the
+  revocation; a peer that projects it drops its own token for that device. So queued
+  listens drain unchanged and count once, also when the retired core had already
+  committed and exported one of them.
 - A listen that a core rejects with `listen.eventIdConflict` (because a peer's payload
   for that id arrived first) is kept on that core as conflict evidence before the refusal
-  (D58), so the worker may drop it from its queue without losing the payload.
+  (D58). The worker drops it from its queue only when `account.conflicts.list` shows its
+  exact payload for that id; otherwise it stays queued with a visible reason.
 
 ## Relevant RPCs
 
@@ -292,6 +313,8 @@ Evidence a federation stage must respect:
 | `listen.journal.list`, `listen.history.list` | local principal | reads local projection, never waits for peers |
 | `auth.device.claim` | anyone while one account exists | refused for a bound or joining account (guard) |
 | `auth.device.pair`, `auth.pairing.create`, `auth.token.*` | local | local only |
+| `auth.device.continue` | a pairing code issued on this core | local token for a replicated, unrevoked device of the account, once (D59) |
+| `auth.device.revoke` | local principal (`account:admin`) | deletes the local token and replicates the revocation (D59) |
 | `account.create`, `account.list`, `account.settings.*` | local | settings account scope in stage 2 |
 | `account.conflicts.list`, `account.conflict.resolve` | local principal (`account:read`, `account:admin`) | read the engine's open conflicts for the caller's binding plus local listen evidence; resolve through `Engine::resolve` (D59) |
 | `library.albums.snapshot` | local principal (`library:read`) | every album plus every `libraryRetired` tombstone; clients delete only what it names (D59) |
@@ -520,6 +543,15 @@ the joiner and its writes are accepted by that member and by nobody who knows th
 B is stopped. A records listen L. A's state directory is deleted. B never receives L.
 Before the deletion, `pyxis federation readiness` on A reported one unsent write. No
 protocol can replicate a write to a peer that is not reachable before the disk is gone.
+
+**F. A device continued on two partitioned cores has two tokens.** Counterexample: cores
+A, B and C; A is switched off for good; B and C cannot reach each other. A person
+continues device X on B, and another person continues X on C. Neither core can know of the
+other continuation, so both issue a token for X and both accept X's listens (each listen
+still counts once: its id is the record key). When B and C meet, `device/X` lists two
+continuations as a conflict; revoking X on either core removes both tokens. Only the
+second continuation would have to wait, and nothing else does. Reproduced by
+`two_partitioned_survivors_both_continue_a_device_and_list_it` (`federation_devices.rs`).
 
 **D. A conflicting listen payload stays a conflict.** Two cores accept one event id with
 different content while apart (`a_conflicting_listen_is_listed_on_both_cores_and_counted_once`

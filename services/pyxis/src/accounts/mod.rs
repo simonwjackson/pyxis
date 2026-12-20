@@ -4,6 +4,7 @@
 //! an unpaired device may claim it without configuration. The instant a second account
 //! exists, auto-adoption stops and new devices need a short-lived pairing code.
 
+pub mod continuation;
 pub mod pairing;
 pub mod settings;
 pub mod tokens;
@@ -391,8 +392,7 @@ impl Accounts {
             updated_by: id.clone(),
             updated_at: timestamp,
         };
-        self.store
-            .put(schema::DEVICES, &AccountId::new(&account.id), &id, &record)?;
+        self.store_new_device(account, &record)?;
 
         Ok(AuthGrant {
             account: account.clone(),

@@ -431,7 +431,9 @@ describe("the real ProseQL engine", () => {
     })
     const pending = await interrupted.outbox()
     expect(pending).toHaveLength(1)
-    await expect(interrupted.applyRemoteAlbums([])).rejects.toThrow("album write rejected")
+    await expect(
+      interrupted.applyRemoteAlbums([], [{ id: removed.id, kind: "album" }]),
+    ).rejects.toThrow("album write rejected")
     await expect(interrupted.putAlbum(album("later"))).rejects.toThrow("quarantined")
     await interrupted.close().catch(() => undefined)
     const final = await open(cells)
@@ -477,14 +479,15 @@ describe("the real ProseQL engine", () => {
       },
     })
     const snapshot = [{ ...changed, revision: 2, tracks: [] }, shared]
-    await expect(interrupted.applyRemoteAlbums(snapshot)).rejects.toThrow(
+    const retired = [{ id: removed.id, kind: "album" }]
+    await expect(interrupted.applyRemoteAlbums(snapshot, retired)).rejects.toThrow(
       "interrupted relationship write",
     )
     await interrupted.close().catch(() => undefined)
     const retry = await open(cells)
     expect(await retry.album(changed.id)).toEqual(snapshot[0])
     expect(await retry.album(removed.id)).toBeUndefined()
-    expect(await retry.applyRemoteAlbums(snapshot)).toBe(0)
+    expect(await retry.applyRemoteAlbums(snapshot, retired)).toBe(0)
     await retry.close()
     const final = await open(cells)
     expect(await final.offlineMedium(sharedTrack.id)).toEqual(sharedMedium([shared.id]))
@@ -495,7 +498,7 @@ describe("the real ProseQL engine", () => {
       generation: 5,
       pinned: false,
     })
-    await final.applyRemoteAlbums(snapshot)
+    await final.applyRemoteAlbums(snapshot, retired)
     expect((await final.offlinePin(removed.id))?.generation).toBe(5)
     await final.close()
   })

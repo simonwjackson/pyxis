@@ -452,7 +452,7 @@ describe("pulling", () => {
     const remote = server(albums)
     const rpc: WorkerRpc = { ...remote.rpc, listSessions: async () => sessions }
     const store = await database([], albums, sessions)
-    const applyRemoteAlbums = vi.spyOn(store, "applyRemoteAlbums")
+    const applyLibrarySnapshot = vi.spyOn(store, "applyLibrarySnapshot")
     const applyRemoteSessions = vi.spyOn(store, "applyRemoteSessions")
     const albumRead = vi.spyOn(store, "album")
     const sessionRead = vi.spyOn(store, "session")
@@ -460,7 +460,7 @@ describe("pulling", () => {
     const report = await sync(store, rpc)
 
     expect(report.pulled).toBe(0)
-    expect(applyRemoteAlbums).toHaveBeenCalledTimes(1)
+    expect(applyLibrarySnapshot).toHaveBeenCalledTimes(1)
     expect(applyRemoteSessions).toHaveBeenCalledTimes(1)
     expect(albumRead).not.toHaveBeenCalled()
     expect(sessionRead).not.toHaveBeenCalled()
@@ -481,14 +481,14 @@ describe("pulling", () => {
     expect((await store.session(local.id))?.reachable).toBe(false)
   })
 
-  test("removes a cached album that no longer exists on the server", async () => {
+  test("keeps a cached album that a successful pull omits (D51)", async () => {
     const remote = server([])
     const store = await database([], [album("album-1", 1)])
 
     const report = await sync(store, remote.rpc)
 
-    expect(report.pulled).toBe(1)
-    expect(await store.album("album-1")).toBeUndefined()
+    expect(report.pulled).toBe(0)
+    expect(await store.album("album-1")).toEqual(album("album-1", 1))
   })
 
   test("a stale server snapshot never undoes a newer local record", async () => {

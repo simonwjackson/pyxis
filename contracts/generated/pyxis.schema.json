@@ -231,6 +231,38 @@
           "properties": {
             "_tag": {
               "type": "string",
+              "const": "auth.device.continue"
+            },
+            "payload": {
+              "$ref": "#/$defs/DeviceContinueRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "auth.device.revoke"
+            },
+            "payload": {
+              "$ref": "#/$defs/DeviceRevokeRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
               "const": "session.retire"
             },
             "payload": {
@@ -1148,6 +1180,42 @@
         "domain",
         "key",
         "choice"
+      ]
+    },
+    "DeviceContinueRequest": {
+      "description": "Continue a replicated device of this account on this core (D59). A person issues the\npairing code here with `auth.pairing.create`, as for a new device; the grant keeps the\ndevice id, so listens the device queued drain unchanged.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "name": {
+          "description": "Defaults to the replicated name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "deviceId"
+      ]
+    },
+    "DeviceRevokeRequest": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "deviceId"
       ]
     },
     "SessionIdRequest": {
@@ -3154,6 +3222,38 @@
           "properties": {
             "_tag": {
               "type": "string",
+              "const": "auth.device.continue"
+            },
+            "outcome": {
+              "$ref": "#/$defs/DeviceContinueOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "auth.device.revoke"
+            },
+            "outcome": {
+              "$ref": "#/$defs/DeviceRevokeOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
               "const": "session.retire"
             },
             "outcome": {
@@ -4822,6 +4922,13 @@
           "items": {
             "$ref": "#/$defs/RpcRetiredId"
           }
+        },
+        "federatedAccount": {
+          "description": "The federated account this core binds the caller's account to, when federated. A\nclient that switches cores checks it, so it never drains into another account.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -5102,6 +5209,149 @@
         "id",
         "kind",
         "retiredAt"
+      ]
+    },
+    "DeviceContinueOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcAuthGrant"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "invalidCode"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "expired"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "description": "No replicated device of this account has that id.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unknownDevice"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "revoked"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "description": "This core or a peer already continued the device.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "alreadyContinued"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "DeviceRevokeOutcome": {
+      "oneOf": [
+        {
+          "description": "The device's token stops working here, and on each peer when the fact arrives.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "revoked"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
       ]
     },
     "SessionRetireOutcome": {

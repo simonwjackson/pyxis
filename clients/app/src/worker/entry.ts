@@ -200,6 +200,9 @@ async function handle(request: WorkerRequest): Promise<unknown> {
           request.payload.expectedRevision,
         ),
       )
+    case "worker.core.rebind":
+      // Offline bytes and pins stay: the account is the same, only its core changes.
+      return readCurrentAccount(request.accountId, (current) => current.rebindCore(request.payload))
     case "worker.sync": {
       const settings = await readCurrentAccount(request.accountId, (current) => current.settings())
       if (settings.bearerToken === undefined) {
@@ -226,7 +229,9 @@ async function handle(request: WorkerRequest): Promise<unknown> {
         ),
         createWorkerRpc({
           token: settings.bearerToken,
-          ...(request.payload.origin === undefined ? {} : { origin: request.payload.origin }),
+          ...((request.payload.origin ?? settings.coreOrigin) === undefined
+            ? {}
+            : { origin: request.payload.origin ?? settings.coreOrigin }),
         }),
         request.payload.scope,
       )

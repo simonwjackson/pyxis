@@ -2170,9 +2170,13 @@ pub enum RpcRequest {
     #[serde(rename = "account.conflicts.list")]
     AccountConflictsList(EmptyRequest),
     #[serde(rename = "account.conflict.resolve")]
-    AccountConflictResolve(super::contract_conflicts::ConflictResolveRequest),
+    AccountConflictResolve(super::contract_federation::ConflictResolveRequest),
     #[serde(rename = "library.albums.snapshot")]
     LibraryAlbumsSnapshot(EmptyRequest),
+    #[serde(rename = "auth.device.continue")]
+    AuthDeviceContinue(super::contract_federation::DeviceContinueRequest),
+    #[serde(rename = "auth.device.revoke")]
+    AuthDeviceRevoke(super::contract_federation::DeviceRevokeRequest),
     #[serde(rename = "session.retire")]
     SessionRetire(SessionIdRequest),
     #[serde(rename = "account.list")]
@@ -2306,11 +2310,15 @@ pub enum RpcResponse {
     #[serde(rename = "account.settings.set")]
     AccountSettingsSet(AccountSettingsSetOutcome),
     #[serde(rename = "account.conflicts.list")]
-    AccountConflictsList(super::contract_conflicts::ConflictsListOutcome),
+    AccountConflictsList(super::contract_federation::ConflictsListOutcome),
     #[serde(rename = "account.conflict.resolve")]
-    AccountConflictResolve(super::contract_conflicts::ConflictResolveOutcome),
+    AccountConflictResolve(super::contract_federation::ConflictResolveOutcome),
     #[serde(rename = "library.albums.snapshot")]
-    LibraryAlbumsSnapshot(super::contract_conflicts::LibrarySnapshotOutcome),
+    LibraryAlbumsSnapshot(super::contract_federation::LibrarySnapshotOutcome),
+    #[serde(rename = "auth.device.continue")]
+    AuthDeviceContinue(super::contract_federation::DeviceContinueOutcome),
+    #[serde(rename = "auth.device.revoke")]
+    AuthDeviceRevoke(super::contract_federation::DeviceRevokeOutcome),
     #[serde(rename = "session.retire")]
     SessionRetire(SessionRetireOutcome),
     #[serde(rename = "account.list")]
@@ -2415,7 +2423,7 @@ pub enum RpcResponse {
 }
 
 impl RpcRequest {
-    pub const KNOWN_TAGS: [&'static str; 60] = [
+    pub const KNOWN_TAGS: [&'static str; 62] = [
         "system.status.get",
         "auth.device.claim",
         "auth.device.pair",
@@ -2428,6 +2436,8 @@ impl RpcRequest {
         "account.conflicts.list",
         "account.conflict.resolve",
         "library.albums.snapshot",
+        "auth.device.continue",
+        "auth.device.revoke",
         "session.retire",
         "account.list",
         "account.create",
@@ -2496,6 +2506,8 @@ impl RpcRequest {
             RpcRequest::AccountConflictsList(_) => "account.conflicts.list",
             RpcRequest::AccountConflictResolve(_) => "account.conflict.resolve",
             RpcRequest::LibraryAlbumsSnapshot(_) => "library.albums.snapshot",
+            RpcRequest::AuthDeviceContinue(_) => "auth.device.continue",
+            RpcRequest::AuthDeviceRevoke(_) => "auth.device.revoke",
             RpcRequest::SessionRetire(_) => "session.retire",
             RpcRequest::AccountList(_) => "account.list",
             RpcRequest::AccountCreate(_) => "account.create",
@@ -2560,6 +2572,7 @@ impl RpcRequest {
             RpcRequest::SystemStatusGet(_)
                 | RpcRequest::AuthDeviceClaim(_)
                 | RpcRequest::AuthDevicePair(_)
+                | RpcRequest::AuthDeviceContinue(_)
         )
     }
 
@@ -2574,6 +2587,8 @@ impl RpcRequest {
             RpcRequest::AccountConflictsList(_) => Some("account:read"),
             RpcRequest::AccountConflictResolve(_) => Some("account:admin"),
             RpcRequest::LibraryAlbumsSnapshot(_) => Some("library:read"),
+            RpcRequest::AuthDeviceContinue(_) => None,
+            RpcRequest::AuthDeviceRevoke(_) => Some("account:admin"),
             RpcRequest::SessionRetire(_) => Some("session:control"),
             RpcRequest::AccountList(_) | RpcRequest::PluginList(_) => Some("account:read"),
             RpcRequest::OutputTargetsList(_) => Some("session:read"),
@@ -2633,7 +2648,7 @@ impl RpcRequest {
 }
 
 impl RpcResponse {
-    pub const KNOWN_OPERATION_TAGS: [&'static str; 60] = RpcRequest::KNOWN_TAGS;
+    pub const KNOWN_OPERATION_TAGS: [&'static str; 62] = RpcRequest::KNOWN_TAGS;
 
     pub fn tag(&self) -> &'static str {
         match self {
@@ -2649,6 +2664,8 @@ impl RpcResponse {
             RpcResponse::AccountConflictsList(_) => "account.conflicts.list",
             RpcResponse::AccountConflictResolve(_) => "account.conflict.resolve",
             RpcResponse::LibraryAlbumsSnapshot(_) => "library.albums.snapshot",
+            RpcResponse::AuthDeviceContinue(_) => "auth.device.continue",
+            RpcResponse::AuthDeviceRevoke(_) => "auth.device.revoke",
             RpcResponse::SessionRetire(_) => "session.retire",
             RpcResponse::AccountList(_) => "account.list",
             RpcResponse::AccountCreate(_) => "account.create",

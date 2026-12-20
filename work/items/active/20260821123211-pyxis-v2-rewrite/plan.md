@@ -104,6 +104,13 @@ everything provider-shaped lives at the edge behind a plugin protocol.
   killed, iroh 1.4.1 dials to that core's restarted process timed out for more than 20 s
   in 1 of 15 runs; joins are now serialized and every dial and Hello is bounded, and 15 of
   15 runs then passed in 5.45 s.
+- **Stage 2 library limits (M18).** The PWA service worker's stream fence (`streamEpoch`)
+  does not follow `rebindCore`: cached offline bytes keep playing, but online streaming
+  through the page needs a reload after a switch. Device facts live under the `library`
+  domain name (`device/<id>`). `database.ts` is still about 890 lines, over the 800-line
+  limit, because its session code belongs to the sessions worker. Observed once, not
+  root-caused: `an_admission_by_a_removed_member_is_never_accepted` timed out in one of two
+  full `cargo test -p pyxis` runs on aka; it passed 5 of 5 runs alone.
 - **D5 holds per core only (M17).** "Append-only merges trivially" is true inside one core
   because the store refuses a second payload for an id. Across cores the same event id can
   carry two payloads; D48 adds the conflict rule.
@@ -377,8 +384,8 @@ Settled. Do not re-open without the user asking.
 | D55 | Album identity: the federated key of an album is derived from its upstream source reference (plugin id, external id), else from its normalized title, artist and year, the rule `find_existing` already applies on one core. Concurrent live values of one key merge into the smallest album id; every other album id is an alias, and each aliased track maps by position to the canonical track. Every core writes a `libraryRetired` row per removed or aliased id (with its successor); `get_track` follows it. A removal is a `Removed` value plus tombstone rows committed with the delete, never an absence | Two cores that add the same upstream album, offline or before pairing, must end with one album, and listens or playlists that name the other ids must still resolve. Cost: the losing core rewrites its album, link and candidate rows; an album without a source reference whose title is corrected becomes a new identity |
 | D56 | Album tags are an add-wins observed-remove set with a compact causal context (dots are a per-core random origin and a counter), merged without a conflict. Other album facts merge from the canonical value and are a listed conflict when concurrent values disagree. A removal concurrent with an edit loses: the album stays on every core, the conflict is listed, and `resolve` can choose the removal | Concurrent tag edits must keep both; deleting what a peer edited unseen would lose that edit. Every core shows the same value. Cost: a remove can be undone by a concurrent edit until a person resolves it, and a concurrent artwork refresh and track fix on one album is a conflict even when the fields differ |
 | D57 | The other account-shared rows are registers in the `library` domain: `playlist/<id>` (title, creation tracks and every append as a command with the track count its author saw; appends are a grow-only set by command id, ordered by (position, command id); a projected append writes the playlist command receipt, so a command replayed on another core applies once), `bookmark/<track id>` (add-wins, earliest creation time), `shelf/<id>`, `override/<pair hash>` and `settings/account` (plain registers: concurrent different values are a listed conflict, a live value beats a concurrent removal, the smallest live value is shown). One replica lock serves the library, settings and overrides. `feedback` and `stations` have no writer in the core today, so nothing replicates for them | Each row follows the account, keeps deliberate repeats, gives every core one order and keeps every concurrent edit visible. Cost: a playlist created before federation has no replicated receipts for its older commands, so replaying such a command on another core appends again; settings and shelves need a person after concurrent edits |
-| D58 | A client listen that a core refuses with `listen.eventIdConflict` is first kept on that core as durable evidence (`listenConflicts`, one row per distinct payload) and exported as an independent record of its event id, so every member lists it. The refusal on the wire is unchanged. A resolution is a `{"resolved": event}` value that supersedes every head; it never adds or removes a journal row: each core writes a `chosen` row and journal reads show the chosen payload. Evidence rows stay, marked settled | The client may drop a refused listen only when nothing is lost. A resolve must never change the count for the event id, so it cannot append or delete. Cost: a core whose committed payload was not chosen keeps it in its append-only journal and substitutes on read; `all_events` (export) stays the committed payload |
-| D59 | Conflicts are public: `account.conflicts.list` (scope `account:read`) joins the engine's open conflicts for the caller's account with the listen evidence the core alone holds; `account.conflict.resolve {domain, key, choice}` (scope `account:admin`) goes through `Engine::resolve` when the engine lists the key, else settles a local listen conflict. `library.albums.snapshot` (scope `library:read`) returns every album plus every `libraryRetired` tombstone. All three are additive; the contract id stays `pyxis-rpc-v4`. Payload types live in `rpc/contract_conflicts.rs`; `contract.rs` only gains variants and tag lists. Post-removal records and equivocations stay on the operator socket | Clients and third parties must see and settle conflicts (R10) without shell access, and a client must learn deletions only from explicit tombstones. Cost: three operations more on the wire; a third party that ignores tombstones still sees the old list semantics |
+| D58 | A client listen that a core refuses with `listen.eventIdConflict` is first kept on that core as durable evidence (`listenConflicts`, one row per distinct payload) and exported as an independent record of its event id, so every member lists it; the refusal on the wire is unchanged. A resolution is a `{"resolved": event}` value that supersedes every head and never adds or removes a journal row: each core writes a `chosen` row and journal reads show it. Conflicts are public: `account.conflicts.list` (`account:read`) joins the engine's open conflicts for the caller's binding with the listen evidence the core alone holds; `account.conflict.resolve {domain, key, choice}` (`account:admin`) goes through `Engine::resolve` when the engine lists the key, else settles a local listen conflict. Additive operations keep `pyxis-rpc-v4`; their payload types live in `rpc/contract_federation.rs` and `contract.rs` only gains variants and tag lists. Post-removal records and equivocations stay on the operator socket | The client may drop a refused listen only when nothing is lost, a resolve must never change the count for the event id, and clients and third parties must settle conflicts without shell access (R10). Cost: a core whose committed payload was not chosen keeps it in its append-only journal and substitutes on read; more operations on the wire |
+| D59 | Core retirement for a client. The worker deletes an album only on an explicit tombstone from `library.albums.snapshot` (every album plus every `libraryRetired` row and the federated account id); a pull that omits an album, or a core that predates the snapshot, removes nothing. Revisions are core-local: an equal revision with other content applies, and the first pull after a switch replaces differing content whatever its revision. A database is bound to one core and one federated account; `rebindCore` switches to a survivor of the same account and keeps albums, pins, offline media, receipts and every queued write (session commands stay queued; their settlement is D66). Device identity follows the account: device records (id, name, revocation, the cores that continued it, no token) replicate as `device/<id>` keys of the library domain; `auth.device.continue {code, deviceId}` with a pairing code issued on the survivor gives a local token for the same device id, once, only for an unrevoked replicated device of that account; `auth.device.revoke` revokes on every core. A refused listen leaves the worker queue only when `account.conflicts.list` shows its exact payload | Turning a core off for good must not make a person repair a client: queued listens drain unchanged (no device mismatch, no payload change) and count once even when the old core already committed and exported one. Cost: concurrent continuations of one device on two partitioned cores are a listed conflict (limit F); the PWA's service-worker stream fence does not yet follow a switch; device keys live in the `library` domain name |
 | D66 | The worker settles a queued session command as `Removed` only when the explicit retirement marker exists (from `session.retired`). A session absent from a list, or `unknownSession` from the core, defers that session's commands with a visible reason and lets other sessions' commands drain | A stale core's list, or another core's, proves nothing (D51). Cost: a command for a session retired while the worker missed the retirement event stays queued and visible until a person clears it |
 
 ---
@@ -2487,6 +2494,27 @@ federation_sync`, `--test listen_rpc`, `just contract-check`.
 
 ### U72. Client worker: explicit tombstones and core retirement
 
+**Goal:** the worker removes albums only on explicit tombstones and never compares
+revisions across cores; a refused listen leaves the queue only on confirmed evidence;
+device identity follows the account (`auth.device.continue`, `auth.device.revoke`); a
+worker switches to a surviving core with every local fact and queued write intact (D59).
+`database.ts` is split first (album rows, memory engine) in its own commit; 5fee8e9 (U75,
+sessions) is carried so a rebind never settles a session command by absence.
+
+**Test scenarios:** an omitted album stays and only a tombstone removes or merges one,
+moving its pin and media; equal revision with other content applies, lower does not; a
+core of another federated account changes nothing; a pre-snapshot core removes nothing; a
+refused listen is dropped only when the core lists its payload; a rebind keeps albums,
+pins, media and queued writes, accepts the survivor's lower revisions once, drains the
+listen and leaves the session command queued; a device grant for another device is
+refused; real cores: a device continues once and drains its listens exactly once, a
+revoked device, a second continuation and another account's device are refused; the real
+worker against two real cores switches after the first core is destroyed, drains L1 to L3
+once (L2 already committed by the destroyed core) and keeps its album, pin and media.
+
+**Verification:** `--test federation_devices`, `vitest run src` in `clients/app` (with
+`target/debug/pyxis` built), `bun run typecheck`, `biome check .`.
+
 ### Later federation stages (not scheduled)
 
 - **Library domain (stage 2).** Built in M18 (U69–U72).
@@ -2494,8 +2522,7 @@ federation_sync`, `--test listen_rpc`, `just contract-check`.
   across cores (partition limit A).
 - **Media mirror (stage 4).** Permitted bytes only, on a separate channel, with honest
   unavailable reports.
-- **Client binding to core identity.** The worker must never apply one core's snapshot
-  over another core's rows.
+- **Client binding to core identity.** Built in U72 (D59).
 
 ## System-Wide Impact
 

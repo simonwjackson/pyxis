@@ -8,7 +8,9 @@ import { RPC_CONTRACT_ID } from "../../../../contracts/generated/pyxis"
 
 import type {
   ListenEventsAppendRequest,
+  RpcConflict,
   RpcLibraryAlbum,
+  RpcLibrarySnapshot,
   RpcSession,
   RpcSessionCommand,
 } from "../../../../contracts/generated/pyxis"
@@ -38,6 +40,11 @@ export class RpcError extends Error {
 
 export interface WorkerRpc {
   listAlbums(): Promise<readonly RpcLibraryAlbum[]>
+  /// Albums plus explicit tombstones (`library.albums.snapshot`). Throws an RpcError with
+  /// code `request.unknownOperation` on a core that predates it.
+  librarySnapshot?(): Promise<RpcLibrarySnapshot>
+  /// Open conflicts of the account (`account.conflicts.list`).
+  listConflicts?(): Promise<readonly RpcConflict[]>
   listSessions(): Promise<readonly RpcSession[]>
   runSessionCommand(
     sessionId: string,
@@ -136,6 +143,30 @@ export function createWorkerRpc(config: WorkerRpcConfig): WorkerRpc {
   }
 
   return {
+    async librarySnapshot() {
+      const envelope = await call({ _tag: "library.albums.snapshot", payload: {} })
+      const outcome = outcomeOf(envelope, "library.albums.snapshot")
+      if (outcome.status !== "ready") throw failure(outcome, "library snapshot")
+      const value = outcome.value
+      if (!isRecord(value) || !Array.isArray(value.albums) || !Array.isArray(value.retired)) {
+        throw new RpcError("library snapshot was not albums plus tombstones", true)
+      }
+      for (const row of value.retired) {
+        if (!isRecord(row) || typeof row.id !== "string" || typeof row.kind !== "string") {
+          throw new RpcError("library tombstone was missing its id or kind", true)
+        }
+      }
+      return { ...(value as unknown as RpcLibrarySnapshot), albums: value.albums.map(album) }
+    },
+
+    async listConflicts() {
+      const envelope = await call({ _tag: "account.conflicts.list", payload: {} })
+      const outcome = outcomeOf(envelope, "account.conflicts.list")
+      if (outcome.status !== "ready") throw failure(outcome, "conflict list")
+      if (!Array.isArray(outcome.value)) throw new RpcError("conflict list was not an array", true)
+      return outcome.value as RpcConflict[]
+    },
+
     async listAlbums() {
       const envelope = await call({ _tag: "library.albums.list", payload: {} })
       const outcome = outcomeOf(envelope, "library.albums.list")

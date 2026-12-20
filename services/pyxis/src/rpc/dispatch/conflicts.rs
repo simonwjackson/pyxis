@@ -15,7 +15,7 @@ use crate::accounts::AuthContext;
 use crate::api::AppState;
 use crate::federation::domain::alternative_id;
 use crate::rpc::contract::{JournalEvent, RpcFailure, RpcResponse};
-use crate::rpc::contract_conflicts::{
+use crate::rpc::contract_federation::{
     ConflictResolveOutcome, ConflictResolveRequest, ConflictsListOutcome, LibrarySnapshotOutcome,
     RpcConflict, RpcConflictAlternative, RpcConflictResolution, RpcLibrarySnapshot, RpcRetiredId,
 };
@@ -200,7 +200,17 @@ pub(super) fn snapshot(state: &AppState, auth: &AuthContext) -> RpcResponse {
                 retired_at: r.retired_at,
             })
             .collect();
-        Ok(RpcLibrarySnapshot { albums, retired })
+        let federated_account = state.federation.get().and_then(|engine| {
+            engine.read(|s| {
+                s.binding_for_local(auth.account_id.as_str())
+                    .map(|b| b.account.hex())
+            })
+        });
+        Ok(RpcLibrarySnapshot {
+            albums,
+            retired,
+            federated_account,
+        })
     })();
     RpcResponse::LibraryAlbumsSnapshot(match outcome {
         Ok(snapshot) => LibrarySnapshotOutcome::Ready(snapshot),

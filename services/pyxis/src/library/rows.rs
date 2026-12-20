@@ -21,6 +21,7 @@ pub const BOOKMARK_PREFIX: &str = "bookmark/";
 pub const SHELF_PREFIX: &str = "shelf/";
 pub const OVERRIDE_PREFIX: &str = "override/";
 pub const SETTINGS_KEY: &str = "settings/account";
+pub const DEVICE_PREFIX: &str = "device/";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +94,17 @@ pub struct SettingsFact {
     pub source_priority: Vec<String>,
 }
 
+/// A device identity that follows the account (D59): never a token or a secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceFact {
+    pub name: String,
+    pub revoked_at: Option<String>,
+    /// Replica origins of the cores that continued this device, sorted. One continuation
+    /// per device: two are a listed conflict.
+    pub continued_on: Vec<String>,
+}
+
 pub fn bytes<T: Serialize>(value: &T) -> Vec<u8> {
     serde_json::to_vec(value).expect("row value serializes")
 }
@@ -117,6 +129,9 @@ pub fn merge(key: &str, values: &[&[u8]]) -> Option<Merged> {
     }
     if key.starts_with(BOOKMARK_PREFIX) {
         return Some(merge_bookmarks(&distinct));
+    }
+    if key.starts_with(DEVICE_PREFIX) {
+        return Some(merge_devices(key, &distinct));
     }
     Some(merge_registers(key, &distinct))
 }
@@ -177,6 +192,31 @@ fn merge_bookmarks(values: &BTreeSet<&[u8]>) -> Merged {
     }
 }
 
+/// Revocation wins and keeps the earliest time; continuations are a union.
+fn merge_devices(key: &str, values: &BTreeSet<&[u8]>) -> Merged {
+    let facts: Vec<DeviceFact> = values
+        .iter()
+        .filter_map(|v| serde_json::from_slice(v).ok())
+        .collect();
+    let mut merged = facts[0].clone();
+    let mut continued: BTreeSet<String> = BTreeSet::new();
+    for fact in &facts {
+        merged.name = merged.name.clone().min(fact.name.clone());
+        merged.revoked_at = match (&merged.revoked_at, &fact.revoked_at) {
+            (Some(a), Some(b)) => Some(a.clone().min(b.clone())),
+            (a, b) => a.clone().or(b.clone()),
+        };
+        continued.extend(fact.continued_on.iter().cloned());
+    }
+    merged.continued_on = continued.into_iter().collect();
+    let conflict = (merged.continued_on.len() > 1 && merged.revoked_at.is_none())
+        .then(|| format!("{key}: the device was continued on two cores"));
+    Merged {
+        value: bytes(&merged),
+        conflict,
+    }
+}
+
 fn merge_registers(key: &str, values: &BTreeSet<&[u8]>) -> Merged {
     let decoded: Vec<(Register, &[u8])> = values
         .iter()
@@ -226,6 +266,14 @@ pub fn check(key: &str, value: &[u8]) -> Result<(), &'static str> {
         let fact: BookmarkFact = same(value)?;
         if !id(rest) || fact.present != fact.created_at.is_some() {
             return Err("bookmark value is malformed");
+        }
+        return Ok(());
+    }
+    if let Some(rest) = key.strip_prefix(DEVICE_PREFIX) {
+        let fact: DeviceFact = same(value)?;
+        let sorted = fact.continued_on.windows(2).all(|w| w[0] < w[1]);
+        if !id(rest) || fact.name.chars().count() > 256 || !sorted || fact.continued_on.len() > 64 {
+            return Err("device value is malformed");
         }
         return Ok(());
     }

@@ -9,6 +9,7 @@ import { createWorkerRpc, type WorkerRpc } from "../rpc/client"
 import type {
   OfflineOverview,
   WorkerAlbum,
+  WorkerCoreGrant,
   WorkerDatabase,
   WorkerOpenReport,
   WorkerSessionCommandPreview,
@@ -28,6 +29,7 @@ export type WorkerRequest = { readonly id: string; readonly accountId?: string }
       readonly _tag: "worker.settings.write"
       readonly payload: Omit<Partial<WorkerSettings>, "id">
     }
+  | { readonly _tag: "worker.core.rebind"; readonly payload: WorkerCoreGrant }
   | { readonly _tag: "worker.albums.read" }
   | { readonly _tag: "worker.album.read"; readonly payload: { id: string } }
   | { readonly _tag: "worker.albums.replace"; readonly payload: { albums: readonly WorkerAlbum[] } }
@@ -111,6 +113,9 @@ export interface WorkerClient {
     command: RpcSessionCommand,
     commandId: string,
   ): Promise<WorkerSessionCommandPreview>
+  /// Switch to a surviving core of the same account (D59). Keeps albums, pins, offline
+  /// media and every queued write; later syncs default to `grant.origin`.
+  rebindCore(grant: WorkerCoreGrant): Promise<WorkerSettings>
   /// Reconcile with the server. Safe to call when offline: the report says so and the
   /// queue is left intact.
   sync(origin?: string): Promise<SyncReport>
@@ -344,6 +349,13 @@ export function createWorkerClient(channel: Channel): WorkerClient {
         },
       }),
     queueListen: (event) => send<void>({ _tag: "worker.queue.listen", payload: { event } }),
+    rebindCore: async (grant) => {
+      const settings = await send<WorkerSettings>({ _tag: "worker.core.rebind", payload: grant })
+      activeAccountId = settings.accountId
+      activeDeviceId = settings.deviceId
+      activeBearerToken = settings.bearerToken
+      return settings
+    },
     terminate: () => {
       abandon("the local store worker was stopped")
       channel.terminate?.()
@@ -396,7 +408,7 @@ export function createDirectWorkerClient(
         authRequired: true,
       }
     }
-    return syncDatabase(store, rpcFor(settings, origin), scope)
+    return syncDatabase(store, rpcFor(settings, origin ?? settings.coreOrigin), scope)
   }
 
   return {
@@ -427,6 +439,7 @@ export function createDirectWorkerClient(
     queueSessionCommand: async (session, command, commandId, expectedRevision) =>
       (await database()).queueSessionCommand(session, command, commandId, expectedRevision),
     queueListen: async (event) => (await database()).queueListen(event),
+    rebindCore: async (grant) => (await database()).rebindCore(grant),
     terminate: () => undefined,
   }
 }
@@ -504,6 +517,7 @@ export function createFailoverWorkerClient(
     open: () => retry((client) => client.open(), true),
     settings: () => retry((client) => client.settings()),
     writeSettings: (patch) => retry((client) => client.writeSettings(patch)),
+    rebindCore: (grant) => retry((client) => client.rebindCore(grant)),
     albums: () => retry((client) => client.albums()),
     album: (id) => retry((client) => client.album(id)),
     replaceAlbums: (albums) => retry((client) => client.replaceAlbums(albums)),

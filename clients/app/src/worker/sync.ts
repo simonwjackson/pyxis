@@ -4,11 +4,13 @@ import type { RpcLibraryAlbum, RpcSession } from "../../../../contracts/generate
 import { RpcError, type WorkerRpc } from "../rpc/client"
 import type {
   WorkerDatabase,
+  WorkerLibrarySnapshot,
   WorkerOutboxEntry,
   WorkerOutboxVerdict,
   WorkerSettlementAction,
   WorkerSettlementResult,
 } from "./contract"
+import { listenRejection, pullLibrary } from "./library-sync"
 import { submitListens } from "./listen-sync"
 import { hasRetiredSessionIntent, RETIRED_SESSION_INTENT_BLOCKER } from "./retired-session-intent"
 
@@ -83,17 +85,17 @@ async function pullAlbums(
   database: WorkerDatabase,
   rpc: WorkerRpc,
 ): Promise<DomainPull<RemoteAlbums>> {
-  let remote: readonly RpcLibraryAlbum[]
+  let snapshot: WorkerLibrarySnapshot
   try {
-    remote = await rpc.listAlbums()
+    snapshot = await pullLibrary(rpc)
   } catch (cause) {
     return pullFailure(cause)
   }
   return {
-    count: await database.applyRemoteAlbums(remote),
+    count: await database.applyLibrarySnapshot(snapshot),
     offline: false,
     authRequired: false,
-    remote: new Map(remote.map((row) => [row.id, row])),
+    remote: new Map(snapshot.albums.map((row) => [row.id, row])),
   }
 }
 
@@ -206,14 +208,10 @@ async function drain(
         await settle(database, id, { _tag: "Settle", verdict: { _tag: "ListenAccepted" } }),
       )
     }
+    const queued = new Map(pending.map((entry) => [entry.id, entry.event]))
     for (const rejection of submission.rejected) {
-      collect(
-        rejection.id,
-        await settle(database, rejection.id, {
-          _tag: "Settle",
-          verdict: { _tag: "Rejected", reason: rejection.reason },
-        }),
-      )
+      const action = await listenRejection(rpc, queued.get(rejection.id), rejection)
+      collect(rejection.id, await settle(database, rejection.id, action))
     }
     for (const id of submission.deferred) {
       collect(
