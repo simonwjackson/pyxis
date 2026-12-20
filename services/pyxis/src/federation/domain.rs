@@ -1,0 +1,104 @@
+//! The interface a replicated domain implements.
+//!
+//! The engine owns records, membership, sync, signatures and authorization by membership.
+//! A domain owns the meaning of its keys and values: what local writes it exports, which
+//! values it accepts, an optional rule on top of membership, and how authorized heads
+//! become local state. The library, sessions and media workers each add one
+//! implementation and register it in [`super::engine::Federation::start`].
+//!
+//! Rules (see `docs/architecture/federation-authority.md`, "Domain interface"):
+//! - `export` reads committed local state only and must be idempotent. The engine writes
+//!   a record only when an exported value is not already the value of a current head of
+//!   its key, so a value the projector wrote is never exported again as a local write.
+//! - Deletion is an exported tombstone value. The engine never infers deletion (D51).
+//! - Keys and values are canonical: two cores that mean the same fact produce the same
+//!   bytes.
+//! - `project` runs after the records are durable, at start and after membership
+//!   changes. It is idempotent, never waits on the network and is called from the
+//!   blocking pool.
+
+use crate::db::store::AccountId;
+
+pub use super::records::{Basis, NodeId, Version};
+
+/// One value a domain wants in the account's federated state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Export {
+    pub key: String,
+    pub value: Vec<u8>,
+    pub basis: Basis,
+}
+
+/// One authorized head of a key, as the domain sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Head {
+    pub author: NodeId,
+    pub version: Version,
+    pub value: Vec<u8>,
+}
+
+/// What projecting one key did to local state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Projection {
+    Applied,
+    Unchanged,
+    /// The key is in conflict; the text says why. Listed by `conflicts`.
+    Conflict(String),
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct DomainError(pub String);
+
+impl DomainError {
+    pub fn new(message: impl Into<String>) -> Self {
+        DomainError(message.into())
+    }
+}
+
+pub trait Domain: Send + Sync + 'static {
+    /// Stable wire name. Never reuse a name. `membership` is reserved.
+    fn name(&self) -> &'static str;
+
+    /// Local durable writes this core authored for one bound local account.
+    fn export(&self, account: &AccountId) -> Result<Vec<Export>, DomainError>;
+
+    /// Shape and size check for a value from any peer. `Err`: the record is refused.
+    fn validate(&self, key: &str, value: &[u8]) -> Result<(), DomainError>;
+
+    /// A rule on top of membership, such as "only the session host". Default: allow.
+    fn authorize(&self, _author: &NodeId, _key: &str, _value: &[u8]) -> bool {
+        true
+    }
+
+    /// Apply the authorized heads of one key to local state.
+    fn project(
+        &self,
+        account: &AccountId,
+        key: &str,
+        heads: &[Head],
+    ) -> Result<Projection, DomainError>;
+
+    /// Apply many keys at once; the engine calls this with each imported batch. Override
+    /// it to commit a batch in one store write. The result has one entry per item, in
+    /// order. Default: `project` per key.
+    fn project_batch(
+        &self,
+        account: &AccountId,
+        items: &[(String, Vec<Head>)],
+    ) -> Vec<Result<Projection, DomainError>> {
+        items
+            .iter()
+            .map(|(key, heads)| self.project(account, key, heads))
+            .collect()
+    }
+
+    /// How a value reads in a conflict listing. Default: UTF-8 text when it is, else
+    /// the byte count.
+    fn describe(&self, value: &[u8]) -> serde_json::Value {
+        serde_json::from_slice(value).unwrap_or_else(|_| match std::str::from_utf8(value) {
+            Ok(text) => serde_json::Value::String(text.into()),
+            Err(_) => serde_json::json!({ "bytes": value.len() }),
+        })
+    }
+}

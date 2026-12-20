@@ -202,6 +202,11 @@ impl Accounts {
         if accounts.len() != 1 {
             return Ok(ClaimOutcome::PairingRequired);
         }
+        // A federated account may hold a peer's history; never hand it to the first caller
+        // (D49), also when federation is switched off later.
+        if crate::federation::guard::is_marked(self.store.state_dir(), &accounts[0].id) {
+            return Ok(ClaimOutcome::PairingRequired);
+        }
         Ok(ClaimOutcome::Ready(self.issue_device(&accounts[0], name)?))
     }
 
@@ -425,6 +430,16 @@ mod tests {
             panic!("fresh store should auto-adopt");
         };
         assert_eq!(grant.account.id, DEFAULT_ACCOUNT_ID);
+    }
+
+    #[test]
+    fn a_federated_only_account_is_never_auto_adopted() {
+        let (dir, accounts) = accounts();
+        crate::federation::guard::mark(dir.path(), DEFAULT_ACCOUNT_ID).expect("mark");
+        assert_eq!(
+            accounts.claim_device("stranger").expect("claim"),
+            ClaimOutcome::PairingRequired
+        );
     }
 
     #[test]

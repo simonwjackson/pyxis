@@ -1,0 +1,25 @@
+//! Peer federation per account (D41–D52).
+//!
+//! Each core is usable alone. Pairing another core for one local account adds a peer for
+//! that account; there is no primary. The authority rules for every collection live in
+//! `docs/architecture/federation-authority.md`.
+//!
+//! Layout:
+//! - [`config`]: opt-in configuration. With `PYXIS_FEDERATION` unset nothing here runs.
+//! - [`identity`]: the durable node key and domain-separated signatures.
+//! - [`records`]: signed records, version vectors and the per-author log.
+//! - [`membership`]: admission and removal values and the authorization rule.
+//! - [`state`]: the crash-safe federation state file.
+//! - [`domain`]: the [`domain::Domain`] trait a replicated domain implements.
+//! - [`guard`]: the auto-claim marker that `accounts` reads; it imports nothing above it.
+
+pub mod config;
+pub mod domain;
+pub mod guard;
+pub mod identity;
+pub mod membership;
+pub mod records;
+pub mod state;
+
+pub use config::FederationConfig;
+pub use records::{AccountKey, NodeId, Record, Version};
