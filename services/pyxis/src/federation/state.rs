@@ -152,6 +152,19 @@ impl Binding {
             .collect()
     }
 
+    /// The signed membership records about `member`, and the admissions of their authors,
+    /// so a core that never met an author can still check them: what a refusal shows a
+    /// removed peer, and what a hello shows about its sender (D107). At most 64.
+    pub fn membership_evidence(&self, member: &NodeId) -> Vec<Record> {
+        let own = self.membership_of(member);
+        let authors: std::collections::BTreeSet<NodeId> = own.iter().map(|r| r.author).collect();
+        let chain = authors
+            .iter()
+            .filter(|author| *author != member)
+            .flat_map(|author| self.membership_of(author));
+        own.iter().cloned().chain(chain).take(64).collect()
+    }
+
     /// Keep checked membership records that the log cannot take yet.
     pub fn learn(&mut self, records: Vec<Record>) {
         for record in records {

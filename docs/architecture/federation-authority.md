@@ -656,8 +656,11 @@ authenticated by the signature. A record keeps the same signature on every hop.
 
 ### Sync
 
-Each round opens one stream per (peer, binding). Each side first checks that the other is
-a current member (a refused peer gets only the signed membership records about itself and
+Each round opens one stream per (peer, binding). The initiator's hello carries the signed
+membership records about itself with their authors' admissions, and a responder that holds
+the initiator removed learns them before it judges (D107): a core admitted again by a member
+that then went is otherwise refused for ever by every member that missed the admission.
+Each side first checks that the other is a current member (a refused peer gets only the signed membership records about itself and
 their authors' admissions, so it learns its removal); then each sends a summary: for every
 author, the highest contiguous `seq` it holds durably. Each side then sends the records
 above the other's summary, in `seq` order per author, then an end frame. The receiver

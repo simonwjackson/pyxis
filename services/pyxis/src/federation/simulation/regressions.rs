@@ -326,8 +326,53 @@ pub(super) fn an_import_crash_leaves_row_and_candidate_or_neither() -> Plan {
     )
 }
 
+/// D107, from seed 2259 (generator 3): c3 removes c1 from account Q, c1 pairs again
+/// through c0, and c0 goes for good before any other member hears the new admission. c1
+/// is a member in its own view; c3 and c4 refuse it, so c1 never received c3's later tag
+/// edit, and nobody but c1 holds the admission that would let them accept it.
+pub(super) fn a_member_admitted_again_by_a_gone_core_shows_its_admission() -> Plan {
+    plan(
+        2259,
+        5,
+        vec![
+            Step::CrashNow { core: 2 },
+            Step::Remove {
+                core: 3,
+                account: 1,
+                target: 1,
+            },
+            Step::AlbumAdd {
+                core: 4,
+                account: 1,
+                external: 4,
+            },
+            Step::Gossip,
+            Step::Repair {
+                core: 2,
+                account: 1,
+            },
+            Step::AliasMerge {
+                a: 3,
+                b: 4,
+                account: 0,
+                retire: 3,
+            },
+            Step::AlbumTags {
+                core: 1,
+                account: 1,
+                album: 1,
+                add: true,
+            },
+        ],
+    )
+}
+
 pub(super) fn all() -> Vec<(&'static str, Plan)> {
     vec![
+        (
+            "a_member_admitted_again_by_a_gone_core_shows_its_admission",
+            a_member_admitted_again_by_a_gone_core_shows_its_admission(),
+        ),
         (
             "an_import_crash_leaves_row_and_candidate_or_neither",
             an_import_crash_leaves_row_and_candidate_or_neither(),

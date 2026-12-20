@@ -51,6 +51,11 @@ enum Frame {
         account: AccountKey,
         held: BTreeMap<NodeId, u64>,
         addrs: Vec<SocketAddr>,
+        /// The sender's signed membership records about itself, with their authors'
+        /// admissions (D107): a core that admitted the sender again, then went, may be the
+        /// only other holder of that admission.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        evidence: Vec<Record>,
     },
     Denied {
         evidence: Vec<Record>,
@@ -111,9 +116,10 @@ pub(crate) fn authorized(engine: &Engine, account: &AccountKey, peer: &NodeId) -
 }
 
 fn hello(engine: &Engine, account: AccountKey) -> Frame {
-    let held = engine.read(|s| {
+    let me = engine.id();
+    let (held, evidence) = engine.read(|s| {
         s.binding(&account)
-            .map(|b| b.log.held())
+            .map(|b| (b.log.held(), b.membership_evidence(&me)))
             .unwrap_or_default()
     });
     let addrs = engine.endpoint.get().map(direct_addrs).unwrap_or_default();
@@ -121,7 +127,17 @@ fn hello(engine: &Engine, account: AccountKey) -> Frame {
         account,
         held,
         addrs,
+        evidence,
     }
+}
+
+/// Signed membership records of `account` from a peer, checked, at most 64.
+fn checked_evidence(account: &AccountKey, records: Vec<Record>) -> Vec<Record> {
+    records
+        .into_iter()
+        .filter(|r| r.domain == MEMBERSHIP && r.account == *account && r.check().is_ok())
+        .take(64)
+        .collect()
 }
 
 /// Peer hints stay in memory and reach disk with the next commit.
@@ -212,16 +228,13 @@ pub(crate) async fn initiate<D: Dialer>(
             account: answered,
             held,
             addrs,
+            ..
         } if answered == account => {
             note_peer(engine, &account, peer, &held, addrs);
             exchange(engine, peer, account, held, send, recv, &live.token).await
         }
         Frame::Denied { evidence } => {
-            let evidence: Vec<Record> = evidence
-                .into_iter()
-                .filter(|r| r.domain == MEMBERSHIP && r.account == account && r.check().is_ok())
-                .take(64)
-                .collect();
+            let evidence = checked_evidence(&account, evidence);
             if evidence.is_empty() {
                 return Ok(());
             }
@@ -280,10 +293,26 @@ where
         account,
         held,
         addrs,
+        evidence,
     } = wire::receive(&mut recv).await.map_err(|e| e.to_string())?
     else {
         return Err("expected hello".into());
     };
+    // A peer this core holds removed may have been admitted again by a member that is
+    // gone: learn the admission it shows, signed by that member, before refusing (D107).
+    let known = engine.read(|s| {
+        s.binding(&account)
+            .is_some_and(|b| b.roster.is_known(&peer))
+    });
+    if known && !evidence.is_empty() && !authorized(engine, &account, &peer) {
+        let evidence = checked_evidence(&account, evidence);
+        if !evidence.is_empty() {
+            let worker = engine.clone();
+            crate::ambient::blocking(move || worker.learn(&account, evidence))
+                .await
+                .map_err(|e| e.to_string())??;
+        }
+    }
     if !authorized(engine, &account, &peer) {
         // Only to a node that membership names: its own records, and the admissions of
         // their authors, so it can check a removal by a member it never met.
@@ -294,14 +323,7 @@ where
             else {
                 return Vec::new();
             };
-            let own: Vec<Record> = binding.membership_of(&peer);
-            let authors: std::collections::BTreeSet<NodeId> =
-                own.iter().map(|r| r.author).collect();
-            let chain = authors
-                .iter()
-                .filter(|author| **author != peer)
-                .flat_map(|author| binding.membership_of(author));
-            own.iter().cloned().chain(chain).take(64).collect()
+            binding.membership_evidence(&peer)
         });
         wire::send(&mut send, &Frame::Denied { evidence })
             .await
