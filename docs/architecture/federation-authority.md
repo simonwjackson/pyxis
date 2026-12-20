@@ -7,7 +7,7 @@ media bytes. Every other domain is local-only until its own unit lands.
 This document is the authority specification for every stage:
 a later domain must fit the rules here or change this document in the same commit.
 
-Decisions: D41–D59, D60–D69 (sessions) and D70–D79 (media) in
+Decisions: D41–D59, D60–D69 (sessions), D70–D79 (media) and D120–D122 (log lanes) in
 `work/items/active/20260821123211-pyxis-v2-rewrite/plan.md`.
 
 ## What federation is, and what it is not

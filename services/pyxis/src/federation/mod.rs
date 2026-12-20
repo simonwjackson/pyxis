@@ -8,7 +8,8 @@
 //! Layout:
 //! - [`config`]: opt-in configuration. With `PYXIS_FEDERATION` unset nothing here runs.
 //! - [`identity`]: the durable node key and domain-separated signatures.
-//! - [`records`]: signed records, version vectors and the per-author log.
+//! - [`records`]: signed records, version vectors and the per-lane author logs.
+//! - [`lane`]: log lanes, one per start of a core (D120).
 //! - [`membership`]: admission and removal values and the authorization rule.
 //! - [`state`]: the crash-safe federation state file.
 //! - [`domain`]: the [`domain::Domain`] trait a replicated domain implements.
