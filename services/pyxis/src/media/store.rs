@@ -64,6 +64,10 @@ pub(super) struct MediaFileRecord {
     pub(super) provenance: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) provenance_detail: Option<String>,
+    /// How a row from before D70 was classified, once, on open (D78): the evidence used,
+    /// or `none`. Absent on rows that recorded their provenance when they were made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) provenance_evidence: Option<String>,
     /// Absent means local only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) replication: Option<Replication>,
@@ -222,6 +226,7 @@ impl LocalMediaStore {
             replication: Some(default_replication(&provenance)),
             provenance: provenance.kind().map(str::to_owned),
             provenance_detail: provenance.detail().map(str::to_owned),
+            provenance_evidence: None,
             withdrawn: None,
             mirror_version: None,
             mirror_proof: None,

@@ -21,7 +21,7 @@ use crate::matching::Matcher;
 use crate::media::probe::{AudioProbe, FfprobeAudioProbe};
 use crate::media::{Fidelity, LocalCandidateInput, Media, Provenance};
 
-const UPDATED_BY: &str = "operator:zao-import-20261124";
+const UPDATED_BY: &str = crate::media::provenance::OPERATOR_IMPORT_ACTOR;
 
 // Deliberately do not deserialize advertised format/fidelity or old media ids.
 // They are provenance, not import authority.

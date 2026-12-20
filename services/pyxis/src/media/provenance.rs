@@ -11,6 +11,11 @@
 
 use serde::{Deserialize, Serialize};
 
+/// The `updatedBy` that `media import-local` (the 2026-11-24 recovery manifest) writes.
+pub const OPERATOR_IMPORT_ACTOR: &str = "operator:zao-import-20261124";
+/// The `updatedBy` that Soulseek fidelity upgrades write.
+pub const PROVIDER_DOWNLOAD_ACTOR: &str = "provider:soulseek";
+
 /// The origin of one local media file or candidate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Provenance {
@@ -86,16 +91,18 @@ impl Provenance {
 ///
 /// - Operator imports are the user's own files: copy.
 /// - Provider downloads (Soulseek) stay local (D79). There is no switch; an operator who
-///   wants one file copied marks it with `pyxis federation media-permit`.
+///   wants them copied grants them with `pyxis federation media-permit`, per file or for
+///   the whole kind. This one arm is the whole policy for downloads; changing it is the
+///   change (and `only_operator_imports_and_mirror_copies_replicate_by_default` its test).
 /// - Unknown rows stay local.
 /// - A provider stream has no bytes of ours to copy.
 /// - A mirror copy may be relayed, always under its origin's signed manifest.
 pub fn default_replication(provenance: &Provenance) -> Replication {
     match provenance {
         Provenance::OperatorImport | Provenance::Mirror { .. } => Replication::Replicate,
-        Provenance::Unknown
-        | Provenance::ProviderDownload { .. }
-        | Provenance::ProviderStream { .. } => Replication::LocalOnly,
+        // D79: Soulseek downloads do not copy between cores by default.
+        Provenance::ProviderDownload { .. } => Replication::LocalOnly,
+        Provenance::Unknown | Provenance::ProviderStream { .. } => Replication::LocalOnly,
     }
 }
 

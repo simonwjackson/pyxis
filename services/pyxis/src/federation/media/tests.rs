@@ -25,6 +25,7 @@ fn file(id: &str, track: &str, bytes: &[u8], provenance: Provenance) -> HeldFile
         provenance,
         replication,
         withdrawn: false,
+        provenance_evidence: None,
         mirror_version: None,
         mirror_proof: None,
         playable: true,
@@ -304,4 +305,30 @@ fn an_offer_is_judged_against_the_origins_own_record() {
         reason: "notMember".into(),
     };
     assert_eq!(judge(&offer, &refused, 0), Err("notAnOffer"));
+}
+
+#[test]
+fn readiness_counts_files_and_bytes_per_provenance_and_permission() {
+    let own = file("v1", "t1", b"own", Provenance::OperatorImport);
+    let dl = file(
+        "v2",
+        "t2",
+        b"download",
+        Provenance::ProviderDownload {
+            plugin_id: "soulseek".into(),
+        },
+    );
+    let mut granted = file("v3", "t3", b"granted", Provenance::Unknown);
+    granted.replication = Replication::Replicate;
+    let mut gone = file("v4", "t4", b"gone", Provenance::OperatorImport);
+    gone.status = MediaFileStatus::Released;
+    let table = super::readiness::by_provenance(&[own, dl, granted, gone]);
+    assert_eq!(table["operatorImport"]["replicate"]["files"], 1);
+    assert_eq!(table["operatorImport"]["replicate"]["bytes"], 3);
+    assert_eq!(table["providerDownload"]["localOnly"]["bytes"], 8);
+    assert_eq!(table["unknown"]["replicate"]["files"], 1);
+    assert!(
+        table["operatorImport"].get("localOnly").is_none(),
+        "released rows hold no bytes"
+    );
 }

@@ -112,6 +112,38 @@ pub fn assess(
     assessment
 }
 
+/// Ready files and bytes on this core per provenance kind and permission, so an operator
+/// sees what a retirement would leave behind before granting anything (D78).
+pub fn by_provenance(files: &[HeldFile]) -> Value {
+    let mut table: BTreeMap<&str, BTreeMap<&str, (u64, u64)>> = BTreeMap::new();
+    for file in files.iter().filter(|f| f.status == MediaFileStatus::Ready) {
+        let kind = file.provenance.kind().unwrap_or("unknown");
+        let permission = match file.replication {
+            crate::media::Replication::Replicate => "replicate",
+            crate::media::Replication::LocalOnly => "localOnly",
+        };
+        let slot = table
+            .entry(kind)
+            .or_default()
+            .entry(permission)
+            .or_default();
+        slot.0 += 1;
+        slot.1 += file.bytes;
+    }
+    json!(table
+        .into_iter()
+        .map(|(kind, permissions)| {
+            let row: serde_json::Map<String, Value> = permissions
+                .into_iter()
+                .map(|(p, (files, bytes))| {
+                    (p.to_string(), json!({ "files": files, "bytes": bytes }))
+                })
+                .collect();
+            (kind.to_string(), Value::Object(row))
+        })
+        .collect::<serde_json::Map<String, Value>>())
+}
+
 impl Engine {
     /// `unreplicatedPermittedBytes` and `excludedOrUnavailableTracks` for one binding.
     pub(crate) fn media_readiness(
@@ -161,6 +193,7 @@ impl Engine {
                 "check": "unreplicatedPermittedBytes",
                 "bytes": assessment.uncopied_bytes,
                 "versions": assessment.uncopied_versions,
+                "byProvenance": by_provenance(&files),
                 "ok": assessment.uncopied_versions == 0,
             }),
             json!({

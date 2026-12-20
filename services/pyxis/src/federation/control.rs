@@ -67,10 +67,14 @@ enum Request {
     Media {
         account: String,
     },
+    #[serde(rename_all = "camelCase")]
     MediaPermit {
         account: String,
-        file: String,
+        file: Option<String>,
+        provenance: Option<String>,
         permit: bool,
+        #[serde(default)]
+        dry_run: bool,
     },
 }
 
@@ -130,8 +134,15 @@ async fn dispatch(engine: &Arc<Engine>, request: Request) -> Result<Value, Fault
         Request::MediaPermit {
             account,
             file,
+            provenance,
             permit,
-        } => blocking(engine, move |e| e.media_permit(&account, &file, permit)).await,
+            dry_run,
+        } => {
+            blocking(engine, move |e| {
+                e.media_permit(&account, file, provenance, permit, dry_run)
+            })
+            .await
+        }
     }
 }
 
@@ -298,14 +309,24 @@ pub enum FederationCommand {
         #[arg(long)]
         account: String,
     },
-    /// Grant (default) or take back (`--forbid`) copy permission for one original file.
+    /// Grant (default) or take back (`--forbid`) copy permission for one original file
+    /// (`--file`) or every original of one provenance kind (`--provenance operatorImport`,
+    /// `providerDownload` or `unknown`). `--dry-run` lists what would change.
     MediaPermit {
         #[arg(long)]
         account: String,
+        #[arg(
+            long,
+            conflicts_with = "provenance",
+            required_unless_present = "provenance"
+        )]
+        file: Option<String>,
         #[arg(long)]
-        file: String,
+        provenance: Option<String>,
         #[arg(long)]
         forbid: bool,
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -353,10 +374,13 @@ impl FederationCommand {
             FederationCommand::MediaPermit {
                 account,
                 file,
+                provenance,
                 forbid,
-            } => {
-                json!({ "op": "mediaPermit", "account": account, "file": file, "permit": !forbid })
-            }
+                dry_run,
+            } => json!({
+                "op": "mediaPermit", "account": account, "file": file,
+                "provenance": provenance, "permit": !forbid, "dryRun": dry_run,
+            }),
         }
     }
 }

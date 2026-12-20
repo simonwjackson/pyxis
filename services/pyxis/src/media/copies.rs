@@ -42,6 +42,8 @@ pub struct HeldFile {
     pub provenance: Provenance,
     pub replication: Replication,
     pub withdrawn: bool,
+    /// For a row from before D70: the evidence its classification used, or `none` (D78).
+    pub provenance_evidence: Option<String>,
     /// For a mirror copy: the origin's version id and its signed manifest record.
     pub mirror_version: Option<String>,
     pub mirror_proof: Option<String>,
@@ -160,6 +162,7 @@ pub(super) fn held_files(
                 provenance: record.provenance(),
                 replication: record.replication(),
                 withdrawn: record.withdrawn.unwrap_or(false),
+                provenance_evidence: record.provenance_evidence.clone(),
                 mirror_version: record.mirror_version.clone(),
                 mirror_proof: record.mirror_proof.clone(),
                 playable: candidate.is_some(),
@@ -237,6 +240,7 @@ pub(super) fn publish(
                 track_id: Some(input.track_id.clone()),
                 provenance: origin.kind().map(str::to_owned),
                 provenance_detail: origin.detail().map(str::to_owned),
+                provenance_evidence: None,
                 replication: Some(Replication::Replicate),
                 withdrawn: None,
                 mirror_version: Some(input.version.clone()),
@@ -294,6 +298,8 @@ pub enum PermitError {
     Unknown(String),
     #[error("'{0}' is a mirror copy; it follows its origin's manifest")]
     Copy(String),
+    #[error("'{0}' is not a kind of original file (operatorImport, providerDownload, unknown)")]
+    Kind(String),
     #[error(transparent)]
     Media(#[from] MediaError),
 }
@@ -334,4 +340,56 @@ pub(super) fn set_permission(
         .set_replication(account, id, now_replication, updated_by)
         .map_err(MediaError::from)?;
     Ok(now_replication)
+}
+
+/// One file a bulk grant or withdrawal changes (or, in a dry run, would change).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermitChange {
+    pub file: String,
+    pub track: Option<String>,
+    pub bytes: u64,
+    pub from: Replication,
+    pub to: Replication,
+}
+
+/// Grant or take back copy permission for every original of one provenance kind
+/// (`operatorImport`, `providerDownload` or `unknown`). A dry run lists the changes only.
+pub(super) fn set_permission_by_kind(
+    local: &LocalMediaStore,
+    candidates: &CandidateRepository,
+    account: &AccountId,
+    kind: &str,
+    permit: bool,
+    dry_run: bool,
+    updated_by: &str,
+) -> Result<Vec<PermitChange>, PermitError> {
+    if !matches!(kind, "operatorImport" | "providerDownload" | "unknown") {
+        return Err(PermitError::Kind(kind.into()));
+    }
+    let to = if permit {
+        Replication::Replicate
+    } else {
+        Replication::LocalOnly
+    };
+    let changes: Vec<PermitChange> = local
+        .records(account)
+        .map_err(MediaError::from)?
+        .into_iter()
+        .filter(|r| r.provenance().kind().unwrap_or("unknown") == kind)
+        .filter(|r| r.replication() != to)
+        .map(|r| PermitChange {
+            file: r.id.clone(),
+            track: r.track_id.clone(),
+            bytes: r.bytes,
+            from: r.replication(),
+            to,
+        })
+        .collect();
+    if !dry_run {
+        for change in &changes {
+            set_permission(local, candidates, account, &change.file, permit, updated_by)?;
+        }
+    }
+    Ok(changes)
 }

@@ -16,7 +16,8 @@ use crate::library::{Album, Library, LibraryError, Track};
 use crate::matching::{Decision, MatchItem, Matcher};
 use crate::media::probe::{AudioProbe, ProbeError};
 use crate::media::{
-    Fidelity, LocalCandidateInput, Media, MediaError, Provenance, ResolveOutcome, ResolvedLocation,
+    provenance::PROVIDER_DOWNLOAD_ACTOR, Fidelity, LocalCandidateInput, Media, MediaError,
+    Provenance, ResolveOutcome, ResolvedLocation,
 };
 use crate::plugin_credentials::{CredentialError, CredentialVault};
 use crate::plugins::host::{PluginCallError, PluginHost};
@@ -242,7 +243,7 @@ impl FidelityUpgrader {
             Some((now + chrono::Duration::seconds(ATTEMPT_LEASE_SECONDS)).to_rfc3339());
         job.last_error_code = None;
         job.revision += 1;
-        job.updated_by = "provider:soulseek".into();
+        job.updated_by = PROVIDER_DOWNLOAD_ACTOR.into();
         job.updated_at = now.to_rfc3339();
         self.put_job(account, &job)?;
 
@@ -329,7 +330,7 @@ impl FidelityUpgrader {
             account,
             budget_before,
             &self.active_media_file_ids(account)?,
-            "provider:soulseek",
+            PROVIDER_DOWNLOAD_ACTOR,
         )?;
         if eviction.bytes_after > budget_before {
             return self.defer(account, job, now, "storage.budget".into());
@@ -347,9 +348,9 @@ impl FidelityUpgrader {
             Provenance::ProviderDownload {
                 plugin_id: PROVIDER_ID.into(),
             },
-            "provider:soulseek",
+            PROVIDER_DOWNLOAD_ACTOR,
         )?;
-        job.record_import(probed.fidelity, now, "provider:soulseek");
+        job.record_import(probed.fidelity, now, PROVIDER_DOWNLOAD_ACTOR);
         self.put_job(account, &job)?;
         Ok(UpgradeRun::Upgraded {
             track_id: target.track.id,
@@ -596,7 +597,7 @@ impl UpgradeJobRecord {
             lease_until: None,
             last_error_code: None,
             revision: 1,
-            updated_by: "provider:soulseek".into(),
+            updated_by: PROVIDER_DOWNLOAD_ACTOR.into(),
             updated_at: now.to_rfc3339(),
         }
     }

@@ -24,7 +24,7 @@ pub mod config;
 mod fetch;
 mod operator;
 pub mod plan;
-mod readiness;
+pub(crate) mod readiness;
 mod state;
 pub mod transfer;
 pub mod values;

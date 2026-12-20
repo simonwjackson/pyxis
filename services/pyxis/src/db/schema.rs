@@ -445,6 +445,7 @@ pub fn media_files() -> CollectionDescriptor {
             field("trackId", optional(SchemaNode::Str)),
             field("provenance", optional(SchemaNode::Str)),
             field("provenanceDetail", optional(SchemaNode::Str)),
+            field("provenanceEvidence", optional(SchemaNode::Str)),
             field("replication", optional(SchemaNode::Str)),
             field("withdrawn", optional(SchemaNode::Bool)),
             field("mirrorVersion", optional(SchemaNode::Str)),

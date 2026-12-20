@@ -4,6 +4,7 @@ pub mod candidates;
 pub mod copies;
 pub mod fidelity;
 pub mod import_local;
+pub mod legacy;
 pub mod mime;
 pub mod probe;
 pub mod provenance;
@@ -18,7 +19,7 @@ pub use candidates::{
     CandidateLocation, CandidateMetadata, MediaCandidate, PluginCandidateInput, ResolveOutcome,
     ResolvedCandidate, ResolvedLocation,
 };
-pub use copies::{CopyInput, HeldFile, PermitError};
+pub use copies::{CopyInput, HeldFile, PermitChange, PermitError};
 pub use fidelity::Fidelity;
 pub use mime::media_mime_type;
 pub use provenance::{Provenance, Replication};
@@ -71,10 +72,14 @@ pub struct Media {
 }
 
 impl Media {
+    /// Open the media store. Rows from before provenance existed are classified once from
+    /// the evidence the store holds (D78).
     pub fn open(store: Store) -> Result<Self, MediaError> {
+        let local = LocalMediaStore::open(store.clone())?;
+        legacy::classify(&local)?;
         Ok(Media {
-            candidates: CandidateRepository::new(store.clone()),
-            local: LocalMediaStore::open(store)?,
+            candidates: CandidateRepository::new(store),
+            local,
         })
     }
 
@@ -337,6 +342,27 @@ impl Media {
             account,
             media_file_id,
             permit,
+            updated_by,
+        )
+    }
+
+    /// Grant or take back copy permission for every original of one provenance kind; a dry
+    /// run only lists what would change.
+    pub fn set_permission_by_kind(
+        &self,
+        account: &AccountId,
+        kind: &str,
+        permit: bool,
+        dry_run: bool,
+        updated_by: &str,
+    ) -> Result<Vec<PermitChange>, PermitError> {
+        copies::set_permission_by_kind(
+            &self.local,
+            &self.candidates,
+            account,
+            kind,
+            permit,
+            dry_run,
             updated_by,
         )
     }

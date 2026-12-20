@@ -393,8 +393,9 @@ Settled. Do not re-open without the user asking.
 | D73 | Media bytes travel on their own ALPN, `pyxis/federation/media/1`: one stream per `Request { account, key, offset }`, answered by `Offer { proof, offset, length }` and raw bytes, or `Refused`. The holder checks, per request, that the peer is a current member in its own view, that the key is a current offer and that it holds a ready file of that digest; a transfer in flight is registered as a live round, so a removal cuts it at once | A per-request check holds on an existing connection and a fresh one; the live-round registry already cancels sync on removal. Record values stay small and sync rounds stay bounded. Cost: one more ALPN and a byte path that never goes through plugin stdio (D8) |
 | D74 | A partial file is named by its signed digest, never exceeds the manifest length and lives under `media/<account>/.mirror-partials/`; partials of unwanted versions are dropped and a new transfer must fit the partial budget. A pass resumes from the partial's length from any holder, checks length and blake3 after the last byte, then checks again that this core is a member and the offer is still current with the same proof, and only then publishes (rename, row, candidate). A wrong proof, overlong stream or wrong digest discards the partial and skips that holder for that version for 10 minutes. The replaced copy is released only after the new one is published | Resume is safe because the digest, not the holder, decides; a crash at any step is finished by the next pass. Cost: a corrupt holder costs one wasted transfer per version per 10 minutes |
 | D75 | A peer is never a playback candidate. A copy becomes a local candidate only by verified publication, so `media/candidates.rs`, listings (`rpc/dispatch/formats.rs`), the output path and `/stream` see one set of candidates and never wait for a peer. The quality-first ranking of provider candidates is unchanged and stays in `resolve_best` (question to Simon pending) | A manifest or a partial file must never look playable, and a peer that never answers must never delay playback. Cost: a better version on a peer plays only after it is copied |
-| D77 | A withdrawal by the origin makes every holder release its copy of that version; a stale copy is released once the current version is published on the same core. Releases are signed records, never inferred | Taking back a permission must reach copies already made, without inferring deletion from absence (D51). Cost: a holder that never hears the withdrawal keeps serving its copy (partition limit B) |
 | D76 | Readiness judges media as if this core were gone. A version counts as copied only while another current member has an unreleased held record for the digest its origin signed; this core never counts, as holder or as origin. Each library track that no other member holds is listed as `notCopied`, `excludedByPermission`, `providerOnly` or `missing` | A manifest on a peer, a partial file or a released copy keeps nothing playable. Main-agent review of the first draft. Cost: provider-only tracks always count, because another core's plugins are not evidence this core can read |
+| D77 | A withdrawal by the origin makes every holder release its copy of that version; a stale copy is released once the current version is published on the same core. Releases are signed records, never inferred | Taking back a permission must reach copies already made, without inferring deletion from absence (D51). Cost: a holder that never hears the withdrawal keeps serving its copy (partition limit B) |
+| D78 | Rows written before D70 are classified once, on open, from evidence already in the store, and the evidence is written beside each row: a local candidate (or an untouched row) by `media import-local` (`operator:zao-import-20261124`) is `operatorImport`; a local candidate by a Soulseek upgrade is `providerDownload`, with the track's completed `fidelityUpgradeJobs` row named when there is one; anything else stays `unknown` with evidence `none`. Candidates restate it in the same commit. Operators grant or withdraw by provenance kind in bulk, with a dry run, and readiness shows files and bytes per kind and permission | An existing library must copy without per-file grants, or retiring its core loses it (main-agent review). The store already names who wrote each candidate. Cost: a file imported by hand some other way stays unknown until granted; an import whose candidate was rewritten later loses its evidence |
 | D79 | Soulseek (provider) downloads are never copied by default, and stage 2 has no switch to change that; only a per-file operator grant (D70) makes one copyable | User goal: Soulseek downloads copy only when policy permits, default no. A per-core switch would copy third-party peer-to-peer files to other cores with no person deciding per file. Cost: a core that holds only Soulseek upgrades leaves them behind when it is retired, and readiness says so |
 
 ---
@@ -2541,6 +2542,20 @@ not heard a removal still serves the removed peer (limit B).
 
 **Verification:** `federation::media` unit tests; `tests/federation_media*.rs`, the stage-1
 and library federation tests, and the media, stream and playable-format tests, on aka.
+
+### U78a. Existing libraries copy without per-file grants
+
+**Goal:** classify pre-D70 rows once on open from store evidence (D78), bulk grant and
+withdrawal by provenance kind with a dry run, and readiness per provenance and permission.
+The policy for `providerDownload` stays one arm of `default_replication` (Simon's open
+question).
+
+**Test scenarios:** a copy of a pre-D70 store with an operator import, a Soulseek download
+with its job and an unknown row: each gets its kind, permission and evidence; candidates
+restate it; two reopens change nothing; the original is untouched. A bulk grant lists its
+changes in a dry run, applies them, and a bulk withdrawal marks them withdrawn.
+
+**Verification:** `tests/media_provenance.rs`, `federation::media` unit tests on aka.
 
 ### Later federation stages (not scheduled)
 

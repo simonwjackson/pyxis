@@ -220,15 +220,27 @@ states where its bytes came from and whether a peer may receive a copy:
 
 | Provenance | Written by | Default permission |
 |---|---|---|
-| `unknown` | rows from before D70 (no field) | local only; never copied by default |
+| `unknown` | rows from before D70 without evidence (see below) | local only; never copied by default |
 | `operatorImport` | `media import-local` (the operator's own files) | replicate |
 | `providerDownload` | fidelity upgrades (Soulseek) | local only (D79); no switch |
 | `providerStream` | every plugin candidate | never: no bytes of ours exist |
 | `mirror` | the media mirror | relay only, under the origin's signed manifest |
 
-The policy is one function, `media::provenance::default_replication`. An operator grants
-or takes back permission per original file with `pyxis federation media-permit`; taking
-back a grant marks the file `withdrawn`. Never copied, whatever a permission says: provider
+The policy is one function, `media::provenance::default_replication`; `providerDownload`
+is one arm of it. An operator grants or takes back permission per original file
+(`pyxis federation media-permit --file`) or for every original of one kind
+(`--provenance operatorImport|providerDownload|unknown`, with `--dry-run` listing the
+files and bytes first); taking back a grant marks the file `withdrawn`.
+
+**Existing rows (U78a, D78).** On open, each row from before D70 is classified once from
+evidence already in the store, written beside it as `provenanceEvidence`: a local
+candidate (or an untouched row) written by `media import-local`
+(`operator:zao-import-20261124`) makes it `operatorImport`; a local candidate written by a
+Soulseek upgrade (`provider:soulseek`) makes it `providerDownload`, naming the track's
+completed `fidelityUpgradeJobs` row when there is one; anything else stays `unknown` with
+evidence `none`. The candidates restate it in the same commit, and a classified row is
+never classified again. Readiness lists ready files and bytes per provenance kind and
+permission (`unreplicatedPermittedBytes.byProvenance`). Never copied, whatever a permission says: provider
 stream URLs and headers, the byte cache (`cache/streams/`), credentials, file paths,
 sealed tokens and cursors, and artwork (no artwork is a media file). A file that may have
 been announced (permission `replicate`, or withdrawn) keeps a `released` row when its
@@ -263,8 +275,8 @@ never edited, so every export is `Independent`.
   Projection reports it, nothing copies it, and `resolve` refuses: a resolving core would
   author a manifest for bytes it never made. Removing the offending member ends it.
 - Operator: `pyxis federation media --account` lists rows with provenance, permission and
-  status, and what the mirror wants; `media-permit --account --file [--forbid]` grants or
-  takes back permission for one original.
+  status, and what the mirror wants; `media-permit --account (--file | --provenance)
+  [--forbid] [--dry-run]` grants or takes back permission for one original or one kind.
 
 **Byte channel (U78, D73).** ALPN `pyxis/federation/media/1`, beside sync. One stream per
 `Request { account, key, offset }`; the holder answers `Offer { proof, offset, length }`
@@ -532,7 +544,8 @@ the worked example.
 `status`, `invite --account`, `join --account --ticket [--label]`, `join-status --account`,
 `admit --account --code`, `refuse --account --code`, `remove --account --node`,
 `conflicts --account`, `readiness --account`, `media --account`,
-`media-permit --account --file [--forbid]`. `--account` is always the local account id
+`media-permit --account (--file <id> | --provenance <kind>) [--forbid] [--dry-run]`.
+`--account` is always the local account id
 on that core.
 
 ## Partition limits

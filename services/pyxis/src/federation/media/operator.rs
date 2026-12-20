@@ -9,6 +9,8 @@ use crate::media::MediaFileStatus;
 
 use super::plan::plan;
 
+const ACTOR: &str = "operator:federation";
+
 impl Engine {
     fn media_binding(&self, local: &str) -> Result<crate::federation::records::AccountKey, Fault> {
         self.read(|s| s.binding_for_local(local).map(|b| b.account))
@@ -35,6 +37,7 @@ impl Engine {
                     "origin": f.provenance.detail(),
                     "replication": f.replication,
                     "withdrawn": f.withdrawn,
+                    "evidence": f.provenance_evidence,
                     "status": f.status,
                     "version": f.mirror_version,
                     "playable": f.playable && f.status == MediaFileStatus::Ready,
@@ -68,19 +71,44 @@ impl Engine {
         Ok(status)
     }
 
+    /// One file (`file`) or every original of one provenance kind (`provenance`).
     pub(crate) fn media_permit(
         &self,
         local: &str,
-        file: &str,
+        file: Option<String>,
+        provenance: Option<String>,
         permit: bool,
+        dry_run: bool,
     ) -> Result<Value, Fault> {
         self.media_binding(local)?;
         let mirror = self.mirror().ok_or("the media mirror is not running")?;
-        let replication = mirror
-            .media
-            .set_permission(&AccountId::new(local), file, permit, "operator:federation")
-            .map_err(|e| e.to_string())?;
-        self.wake.notify_one();
-        Ok(json!({ "file": file, "replication": replication }))
+        let account = AccountId::new(local);
+        let answer = match (file, provenance) {
+            (Some(file), None) if !dry_run => {
+                let replication = mirror
+                    .media
+                    .set_permission(&account, &file, permit, ACTOR)
+                    .map_err(|e| e.to_string())?;
+                json!({ "file": file, "replication": replication })
+            }
+            (None, Some(kind)) => {
+                let changes = mirror
+                    .media
+                    .set_permission_by_kind(&account, &kind, permit, dry_run, ACTOR)
+                    .map_err(|e| e.to_string())?;
+                json!({
+                    "provenance": kind,
+                    "dryRun": dry_run,
+                    "files": changes.len(),
+                    "bytes": changes.iter().map(|c| c.bytes).sum::<u64>(),
+                    "changes": changes,
+                })
+            }
+            _ => return Err("name exactly one of file or provenance (dry run: provenance)".into()),
+        };
+        if !dry_run {
+            self.wake.notify_one();
+        }
+        Ok(answer)
     }
 }

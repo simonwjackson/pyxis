@@ -332,3 +332,220 @@ fn a_copy_that_does_not_match_its_manifest_is_never_published() {
         .copy_path(&account, "origin-node", "v1", Some("flac"))
         .exists());
 }
+
+/// Rows as the code before D70 wrote them: no provenance, the importer's `updatedBy`.
+fn pre_provenance_store(dir: &std::path::Path) {
+    let store = Store::open(dir).expect("store");
+    store
+        .put_account(
+            "account-a",
+            &json!({ "id": "account-a", "name": "a", "isDefault": true, "createdAt": "2026-01-01T00:00:00Z" }),
+        )
+        .unwrap();
+    let account = AccountId::new("account-a");
+    let media_dir = dir.join("media").join("account-a");
+    fs::create_dir_all(&media_dir).unwrap();
+    for (file, track, by, revision) in [
+        ("imported", "t-import", "operator:zao-import-20261124", 3),
+        ("downloaded", "t-soulseek", "provider:soulseek", 1),
+        ("mystery", "t-mystery", "device-a", 1),
+    ] {
+        let bytes = format!("{file} bytes");
+        fs::write(media_dir.join(format!("{file}.flac")), &bytes).unwrap();
+        // A played row: `revision` and `updatedBy` no longer name the importer.
+        let row = json!({
+            "id": file, "path": format!("account-a/{file}.flac"), "bytes": bytes.len(),
+            "checksum": blake3::hash(bytes.as_bytes()).to_hex().to_string(), "format": "flac",
+            "lastAccessedAt": "2026-11-25T00:00:00Z", "pinned": false, "status": "ready",
+            "revision": revision, "updatedBy": if revision == 1 { by } else { "system" },
+            "updatedAt": "2026-11-25T00:00:00Z",
+        });
+        store
+            .put(schema::MEDIA_FILES, &account, file, &row)
+            .unwrap();
+        let candidate = json!({
+            "id": format!("c-{file}"), "trackId": track, "kind": "local", "mediaFileId": file,
+            "format": "flac", "lossless": true, "discoveredAt": "2026-11-24T00:00:00Z",
+            "revision": 1, "updatedBy": by, "updatedAt": "2026-11-24T00:00:00Z",
+        });
+        store
+            .put(
+                schema::TRACK_CANDIDATES,
+                &account,
+                &format!("c-{file}"),
+                &candidate,
+            )
+            .unwrap();
+    }
+    let job = json!({
+        "id": "soulseek:t-soulseek", "providerId": "soulseek", "trackId": "t-soulseek",
+        "status": "satisfied", "attempts": 2, "nextAttemptAt": "2026-12-01T00:00:00Z",
+        "revision": 3, "updatedBy": "provider:soulseek", "updatedAt": "2026-11-24T00:00:00Z",
+    });
+    store
+        .put(
+            schema::FIDELITY_UPGRADE_JOBS,
+            &account,
+            "soulseek:t-soulseek",
+            &job,
+        )
+        .unwrap();
+    store.close().unwrap();
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap().flatten() {
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn rows_from_before_provenance_are_classified_once_from_store_evidence() {
+    let original = tempfile::tempdir().unwrap();
+    pre_provenance_store(original.path());
+    // Work on a copy, as an operator would before touching the real store.
+    let copy = tempfile::tempdir().unwrap();
+    copy_dir(original.path(), copy.path());
+    let account = AccountId::new("account-a");
+    let rows = |media: &Media| -> Vec<HeldFile> {
+        let mut rows = media.held_files(&account).unwrap();
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
+        rows
+    };
+    let first = {
+        let store = Store::open(copy.path()).unwrap();
+        let media = Media::open(store.clone()).unwrap();
+        let first = rows(&media);
+        store.close().unwrap();
+        first
+    };
+    let by_id = |id: &str| first.iter().find(|f| f.id == id).unwrap().clone();
+    let imported = by_id("imported");
+    assert_eq!(imported.provenance, Provenance::OperatorImport);
+    assert_eq!(imported.replication, Replication::Replicate);
+    assert_eq!(imported.track_id.as_deref(), Some("t-import"));
+    assert!(imported
+        .provenance_evidence
+        .as_deref()
+        .unwrap()
+        .contains("operator:zao-import-20261124"));
+    let downloaded = by_id("downloaded");
+    assert_eq!(
+        downloaded.provenance,
+        Provenance::ProviderDownload {
+            plugin_id: "soulseek".into()
+        }
+    );
+    assert_eq!(downloaded.replication, Replication::LocalOnly, "D79");
+    assert!(downloaded
+        .provenance_evidence
+        .as_deref()
+        .unwrap()
+        .contains("soulseek:t-soulseek status satisfied"));
+    let mystery = by_id("mystery");
+    assert_eq!(mystery.provenance, Provenance::Unknown);
+    assert_eq!(mystery.replication, Replication::LocalOnly);
+    assert_eq!(mystery.provenance_evidence.as_deref(), Some("none"));
+    // The candidates restate it.
+    let store = Store::open(copy.path()).unwrap();
+    let candidate: serde_json::Value = store
+        .get(schema::TRACK_CANDIDATES, &account, "c-imported")
+        .unwrap()
+        .unwrap();
+    assert_eq!(candidate["provenance"], "operatorImport");
+    assert_eq!(candidate["replication"], "replicate");
+    // Reopening twice changes nothing.
+    let before: serde_json::Value = store
+        .get(schema::MEDIA_FILES, &account, "mystery")
+        .unwrap()
+        .unwrap();
+    for _ in 0..2 {
+        let media = Media::open(store.clone()).unwrap();
+        assert_eq!(rows(&media), first);
+    }
+    let after: serde_json::Value = store
+        .get(schema::MEDIA_FILES, &account, "mystery")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        before["revision"], after["revision"],
+        "an unknown row is not rewritten"
+    );
+    store.close().unwrap();
+    // The original store was never touched.
+    let untouched = Store::open(original.path()).unwrap();
+    let raw: serde_json::Value = untouched
+        .get(schema::MEDIA_FILES, &account, "imported")
+        .unwrap()
+        .unwrap();
+    assert!(raw.get("provenance").is_none());
+    untouched.close().unwrap();
+}
+
+#[test]
+fn a_bulk_grant_by_provenance_lists_its_changes_first_and_withdraws_explicitly() {
+    let (dir, _store, media, account) = setup();
+    let ids: Vec<String> = ["t1", "t2"]
+        .iter()
+        .map(|track| {
+            import(
+                &dir,
+                &media,
+                &account,
+                track,
+                track.as_bytes(),
+                Provenance::ProviderDownload {
+                    plugin_id: "soulseek".into(),
+                },
+            )
+        })
+        .collect();
+    let own = import(
+        &dir,
+        &media,
+        &account,
+        "t3",
+        b"own",
+        Provenance::OperatorImport,
+    );
+    let planned = media
+        .set_permission_by_kind(&account, "providerDownload", true, true, "operator")
+        .unwrap();
+    assert_eq!(planned.len(), 2);
+    assert_eq!(planned[0].from, Replication::LocalOnly);
+    assert!(
+        ids.iter()
+            .all(|id| held(&media, &account, id).replication == Replication::LocalOnly),
+        "a dry run changes nothing"
+    );
+    let granted = media
+        .set_permission_by_kind(&account, "providerDownload", true, false, "operator")
+        .unwrap();
+    assert_eq!(granted, planned);
+    assert!(ids
+        .iter()
+        .all(|id| held(&media, &account, id).replication == Replication::Replicate));
+    assert_eq!(
+        held(&media, &account, &own).replication,
+        Replication::Replicate
+    );
+    let taken = media
+        .set_permission_by_kind(&account, "providerDownload", false, false, "operator")
+        .unwrap();
+    assert_eq!(taken.len(), 2);
+    assert!(ids.iter().all(|id| held(&media, &account, id).withdrawn));
+    assert!(
+        !held(&media, &account, &own).withdrawn,
+        "another kind is untouched"
+    );
+    assert!(matches!(
+        media.set_permission_by_kind(&account, "mirror", true, true, "operator"),
+        Err(PermitError::Kind(_))
+    ));
+}
