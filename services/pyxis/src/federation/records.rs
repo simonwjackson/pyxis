@@ -180,6 +180,11 @@ pub enum Basis {
     Independent,
     /// A successor of exactly these head versions.
     Supersedes(Vec<Version>),
+    /// A successor of this node's own latest records of the key, and of nothing else. For
+    /// a key with one writer (a session summary by its host). A head from any other author
+    /// stays a concurrent head, so a competing write is never silently replaced. Register
+    /// edits must not use it: they capture their basis when they commit.
+    OwnLatest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,6 +274,16 @@ impl Log {
             .collect()
     }
 
+    /// The heads among one author's own records of a key: what that author wrote last.
+    pub fn own_latest(&self, author: &NodeId, domain: &str, key: &str) -> Vec<&Record> {
+        let own: Vec<&Record> = self
+            .by_key(domain, key)
+            .into_iter()
+            .filter(|r| r.author == *author)
+            .collect();
+        heads(&own)
+    }
+
     /// Every key of one domain that has at least one record.
     pub fn keys(&self, domain: &str) -> Vec<String> {
         self.index
@@ -318,7 +333,20 @@ impl Log {
             .max()
             .unwrap_or_default();
         let mut version = Version::new();
-        if let Basis::Supersedes(parents) = basis {
+        let own: Vec<Version>;
+        let parents = match basis {
+            Basis::Independent => None,
+            Basis::Supersedes(parents) => Some(parents),
+            Basis::OwnLatest => {
+                own = self
+                    .own_latest(&me, domain, key)
+                    .into_iter()
+                    .map(|r| r.version.clone())
+                    .collect();
+                Some(&own)
+            }
+        };
+        if let Some(parents) = parents {
             for parent in parents {
                 for (id, n) in parent {
                     let slot = version.entry(*id).or_default();

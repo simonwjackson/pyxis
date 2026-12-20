@@ -48,7 +48,7 @@ impl Engine {
                 .count();
             let unexported = exports
                 .iter()
-                .filter(|(domain, export)| !carried(binding, domain, export))
+                .filter(|(domain, export)| !carried(binding, &me, domain, export))
                 .count();
             Ok::<_, Fault>((
                 binding.account,

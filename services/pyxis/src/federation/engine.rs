@@ -282,7 +282,7 @@ impl Engine {
             }
             let mut written = BTreeSet::new();
             for (domain, export) in exports {
-                if carried(binding, domain, &export) {
+                if carried(binding, &me, domain, &export) {
                     continue;
                 }
                 binding.log.write(
@@ -644,7 +644,8 @@ impl Engine {
 /// value on another basis does not supersede what this edit supersedes. A value held only
 /// in a stored post-removal record is carried too, so a removed peer's write cannot be
 /// laundered by re-authoring it.
-pub(crate) fn carried(binding: &Binding, domain: &str, export: &Export) -> bool {
+/// An `OwnLatest` value is carried only by what this core (`author`) wrote last.
+pub(crate) fn carried(binding: &Binding, author: &NodeId, domain: &str, export: &Export) -> bool {
     let records = binding.log.by_key(domain, &export.key);
     if records
         .iter()
@@ -660,6 +661,11 @@ pub(crate) fn carried(binding: &Binding, domain: &str, export: &Export) -> bool 
                     .iter()
                     .all(|p| super::records::covers(&r.version, p))
         }),
+        // What this core wrote last already says it; another author's equal value does not.
+        Basis::OwnLatest => {
+            let me = binding.log.own_latest(author, domain, &export.key);
+            me.iter().any(|r| r.value == export.value)
+        }
     }
 }
 
@@ -672,3 +678,7 @@ pub(crate) fn authorized_heads<'a>(binding: &Binding, records: &[&'a Record]) ->
         .collect();
     heads(&allowed)
 }
+
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod tests;

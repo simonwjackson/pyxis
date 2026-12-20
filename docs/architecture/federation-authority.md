@@ -388,6 +388,9 @@ pub enum Basis {
     Independent,
     /// A successor of exactly these head versions (an edit of what was projected).
     Supersedes(Vec<Version>),
+    /// A successor of this core's own latest records of the key, and of nothing else
+    /// (stage 3 trait change, sessions). For a key with one writer.
+    OwnLatest,
 }
 pub struct Head { pub author: NodeId, pub version: Version, pub value: Vec<u8> }
 pub enum Projection { Applied, Unchanged, Conflict(String) }
@@ -413,6 +416,15 @@ Rules for a domain:
   changed since the read. Then it projects the key. The default hook refuses, so a
   domain without conflicts needs no code. `pyxis federation resolve --account --domain
   --key --choice` and the public conflict RPC (stage 2 library) call it.
+- `OwnLatest` (stage 3 trait change, D60) is for a key that only one core writes, such as
+  a session summary written by its host. `Log::write` resolves it to the heads among this
+  core's own records of the key. A head by any other author is never superseded: it stays
+  a concurrent head, and the domain sees two claims and goes through its conflict path.
+  It is carried only by what this core wrote last, so a value that returns to an earlier
+  state is written again. It is not resolved at export time to every head: a head from
+  another core can arrive between the local commit and the export, and the write would
+  then claim to have seen it. Register edits (the library) must not use it; they capture
+  their basis when they commit.
 - A deletion is an `Export` whose value is the domain's tombstone. The engine never
   infers deletion.
 - `project` must not block on the network and must not hold its own lock across calls.
