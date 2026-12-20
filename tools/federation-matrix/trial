@@ -1,0 +1,39 @@
+#!/usr/bin/env nix
+#! nix shell nixpkgs#bash nixpkgs#coreutils nixpkgs#util-linux nixpkgs#iproute2 nixpkgs#b3sum nixpkgs#ffmpeg-headless nixpkgs#bun --command bash
+# shellcheck shell=bash
+# Migration and rollback trials on disposable copies of a real Pyxis v2 state directory.
+#
+#   tools/federation-matrix/trial <snapshot> <deployed-pyxis> <next-pyxis> <work> <evidence>
+#
+# <snapshot> holds data/ (db, media, credentials.key) and the older backup. It is only
+# read. Every trial runs on its own reflinked copy under <work>, inside a user and network
+# namespace that has loopback only, with zero plugins: no provider, relay or peer is
+# reachable. The evidence file holds counts, digests and timings, never ids or names.
+set -euo pipefail
+
+if [ "$#" -lt 5 ]; then
+  sed -n '4,11p' "$0" >&2
+  exit 2
+fi
+snapshot=$(realpath "$1")
+deployed=$(realpath "$2")
+next=$(realpath "$3")
+work=$4
+evidence=$5
+here=$(cd "$(dirname "$0")" && pwd)
+ffmpeg_dir=$(dirname "$(command -v ffmpeg)")
+
+if compgen -G "$ffmpeg_dir/pyxis-plugin-*" >/dev/null; then
+  echo "trial: $ffmpeg_dir holds a plugin" >&2
+  exit 1
+fi
+umask 077
+mkdir -p "$work"
+chmod 700 "$work"
+
+# shellcheck disable=SC2016 # expanded by the inner shell
+exec unshare --user --map-root-user --net -- bash -c '
+  ip link set lo up
+  exec bun run "$0/src/trial/main.ts" "$@"
+' "$here" --source "$snapshot" --deployed "$deployed" --next "$next" \
+  --ffmpeg-dir "$ffmpeg_dir" --work "$work" --out "$evidence" "${@:6}"

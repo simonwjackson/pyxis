@@ -883,3 +883,15 @@ no license file; it is the same owner's project. No Comics code is imported and 
 without that checkout. Comics' reading progress, global group membership and content
 forwarding are deliberately not carried over: Pyxis membership is per account and records
 carry only domain facts.
+
+## Real-process matrix
+
+`tools/federation-matrix/run` (`just federation-matrix`) runs three real cores, each in its
+own network namespace on a bridge with no route out, inside an unprivileged user namespace.
+Two accounts overlap in names and ids; one core has no grant for the second account. Each
+core is stopped in turn while the other two are cut apart with nftables, edited, healed and
+checked against the driver's own ledger of acknowledged operations; then kill -9, handoff,
+revocation, refusal and client scenarios run. `tools/federation-matrix/relay` runs one
+pairing and sync pass in the default n0 relay mode with no direct path, and
+`tools/federation-matrix/trial` runs the migration and rollback trials on reflinked copies
+of a real v2 snapshot. Each writes a redacted evidence file: counts, digests and timings.

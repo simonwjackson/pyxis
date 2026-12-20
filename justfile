@@ -27,7 +27,7 @@ lint:
     cargo clippy --all-targets --all-features -- -D warnings
 
 lint-shell:
-    shellcheck tools/dev tools/link-proseql tools/test-pandora-fixtures tools/verify-api-example tools/verify-api-example-local
+    shellcheck tools/dev tools/link-proseql tools/test-pandora-fixtures tools/verify-api-example tools/verify-api-example-local tools/federation-matrix/run tools/federation-matrix/trial tools/federation-matrix/relay
 
 test-rust:
     cargo test --all
@@ -80,3 +80,22 @@ proseql-pin:
     nix develop --command cargo metadata --format-version 1 > /dev/null
     nix develop --command cargo metadata --format-version 1 --locked > /dev/null
     echo "proseql pinned to $rev; commit flake.nix, flake.lock and Cargo.lock together"
+
+# Real-process federation matrix: three cores in their own network namespaces, two accounts,
+# each core absent in turn, kill -9 scenarios, clients (Linux with unprivileged user
+# namespaces; aka). LEGACY is a 484fac2 checkout with `bun install` done, or empty to skip.
+federation-matrix out="target/federation-matrix/evidence.json" legacy="":
+    cargo build --release --bin pyxis
+    rm -rf target/federation-matrix/lab
+    tools/federation-matrix/run target/release/pyxis target/federation-matrix/lab {{out}} {{ if legacy == "" { "" } else { "--legacy-root " + legacy } }}
+
+# One pairing and sync pass in the default n0 relay mode, no direct path (needs internet).
+federation-relay out="target/federation-matrix/relay.json":
+    cargo build --release --bin pyxis
+    rm -rf target/federation-matrix/relay
+    tools/federation-matrix/relay target/release/pyxis target/federation-matrix/relay {{out}}
+
+# Migration and rollback trials on reflinked copies of a real v2 snapshot (never modified).
+federation-trial snapshot deployed work out:
+    cargo build --release --bin pyxis
+    tools/federation-matrix/trial {{snapshot}} {{deployed}} target/release/pyxis {{work}} {{out}}
