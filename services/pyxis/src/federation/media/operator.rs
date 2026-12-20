@@ -72,6 +72,7 @@ impl Engine {
             },
         });
         mirror.describe_transfers(&AccountId::new(local), &mut status);
+        status["pins"] = self.media_pins_view(local, &plan);
         Ok(status)
     }
 
@@ -114,5 +115,67 @@ impl Engine {
             self.wake.notify_one();
         }
         Ok(answer)
+    }
+}
+
+impl Engine {
+    /// Each pin of one account, what it selects, and the bytes its wanted versions were short
+    /// by when last tried: a pin that does not fit says so (D112).
+    fn media_pins_view(&self, local: &str, plan: &super::plan::Plan) -> Value {
+        let Some(mirror) = self.mirror() else {
+            return json!([]);
+        };
+        let targets = self.media_targets(local);
+        let short = mirror.short();
+        let me = self.id();
+        let rows: Vec<Value> = targets
+            .pins
+            .iter()
+            .map(|(pin, selected)| {
+                let short_by: u64 = plan
+                    .wanted(&me)
+                    .filter(|o| {
+                        selected.tracks.contains(&o.manifest.track)
+                            || selected
+                                .versions
+                                .contains(&(o.origin.to_string(), o.manifest.version.clone()))
+                    })
+                    .filter_map(|o| short.get(&o.manifest.version))
+                    .sum();
+                json!({
+                    "kind": pin.kind,
+                    "id": pin.id,
+                    "tracks": selected.tracks.len(),
+                    "fits": short_by == 0,
+                    "shortBytes": short_by,
+                })
+            })
+            .collect();
+        json!(rows)
+    }
+
+    /// Add or remove one pin of this core (D112).
+    pub(crate) fn media_pin(
+        &self,
+        local: &str,
+        kind: &str,
+        id: &str,
+        pinned: bool,
+    ) -> Result<Value, Fault> {
+        self.media_binding(local)?;
+        let mirror = self.mirror().ok_or("the media mirror is not running")?;
+        let kind = super::pins::PinKind::parse(kind)
+            .ok_or("kind must be album, artist, playlist, shelf or version")?;
+        let pin = super::pins::Pin {
+            account: local.into(),
+            kind,
+            id: id.into(),
+        };
+        let changed = mirror
+            .pins
+            .set(pin, pinned)
+            .map_err(|e| format!("pins: {e}"))?;
+        self.wake.notify_one();
+        Ok(json!({ "kind": kind, "id": id, "pinned": pinned, "changed": changed }))
     }
 }

@@ -25,6 +25,7 @@ fn file(id: &str, track: &str, bytes: &[u8], provenance: Provenance) -> HeldFile
         provenance,
         replication,
         withdrawn: false,
+        last_accessed_at: "2026-12-20T00:00:00Z".into(),
         provenance_evidence: None,
         mirror_version: None,
         mirror_proof: None,
@@ -394,4 +395,43 @@ fn a_superseded_version_is_a_consequence_not_a_blocker() {
     assert_eq!(report.uncopied_versions, 0, "{report:?}");
     assert_eq!(report.superseded, (1, 5));
     assert!(report.unavailable.is_empty());
+}
+
+#[test]
+fn eviction_takes_the_least_recently_played_unprotected_copy_held_elsewhere() {
+    use super::placement::{evictions, Targets};
+    let copy = |id: &str, track: &str, played: &str| {
+        let mut f = file(
+            id,
+            track,
+            b"123456",
+            Provenance::Mirror {
+                origin: "origin".into(),
+            },
+        );
+        f.mirror_version = Some(format!("v-{id}"));
+        f.last_accessed_at = played.into();
+        f
+    };
+    let old = copy("old", "t1", "2026-01-01T00:00:00Z");
+    let newer = copy("newer", "t2", "2026-06-01T00:00:00Z");
+    let pinned = copy("pinned", "t3", "2025-01-01T00:00:00Z");
+    let only_here = copy("only", "t4", "2024-01-01T00:00:00Z");
+    let mut original = file("orig", "t5", b"123456", Provenance::OperatorImport);
+    original.last_accessed_at = "2020-01-01T00:00:00Z".into();
+    let files = [newer.clone(), old.clone(), pinned, only_here, original];
+    let mut targets = Targets::default();
+    targets.pinned.tracks.insert("t3".into());
+    let elsewhere = |f: &HeldFile| f.id != "only";
+    let chosen = evictions(&files, &targets, elsewhere, 5).unwrap();
+    assert_eq!(
+        chosen.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(),
+        ["old"]
+    );
+    let both = evictions(&files, &targets, elsewhere, 12).unwrap();
+    assert_eq!(both.len(), 2);
+    assert!(
+        evictions(&files, &targets, elsewhere, 13).is_none(),
+        "pinned, sole and original copies are never evicted"
+    );
 }

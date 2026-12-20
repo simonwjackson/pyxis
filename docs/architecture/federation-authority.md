@@ -471,6 +471,15 @@ it; compression, reflinks and copy-on-write (bcachefs, btrfs) make free space ap
 other programs write to the same disk at any time. The reserve is the margin; the ENOSPC
 handling is the guarantee.
 
+Fill order and eviction (D112). Space goes first to versions a pin selects (an album,
+artist, playlist or shelf pinned on this core with `pyxis federation media-pin`; local
+intent in `federation/media-pins.json`, never replicated), then to the next tracks of the
+sessions this core hosts, then to every other permitted version until the reserve. Only a
+pinned or prefetched version evicts, and only unpinned, unprefetched mirror copies, least
+recently played first; never this core's own original and never a version no other member
+holds. A copy is released in two steps: its row says released and this core signs the
+release, then its bytes go. `media` lists each pin with whether it fits.
+
 **Playback (D75).** A peer is never a playback candidate. A copy is a local candidate only
 after step 3, so candidate resolution, listings, the output path and `/stream` see the same
 set, a manifest or a partial is never listed as playable, and a peer that never answers

@@ -24,7 +24,8 @@ pub mod channel;
 pub mod config;
 mod fetch;
 mod operator;
-mod placement;
+mod pins;
+pub(crate) mod placement;
 pub mod plan;
 pub(crate) mod readiness;
 pub mod space;
@@ -52,6 +53,10 @@ pub struct MediaMirror {
     generation: u64,
     /// This core's node id, set when the engine opens.
     me: std::sync::OnceLock<NodeId>,
+    /// Pins of this core (D112), and the library and sessions they and the prefetch read.
+    pub(crate) pins: pins::Pins,
+    pub(crate) library: std::sync::OnceLock<crate::library::Library>,
+    pub(crate) sessions: std::sync::OnceLock<crate::sessions::Sessions>,
 }
 
 impl MediaMirror {
@@ -63,7 +68,20 @@ impl MediaMirror {
             generation: capability::generation(dir, capabilities),
             capabilities,
             me: std::sync::OnceLock::new(),
+            pins: pins::Pins::new(dir),
+            library: std::sync::OnceLock::new(),
+            sessions: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The library and sessions that pins and the prefetch read (D112).
+    pub(crate) fn attach(
+        &self,
+        library: crate::library::Library,
+        sessions: crate::sessions::Sessions,
+    ) {
+        let _ = self.library.set(library);
+        let _ = self.sessions.set(sessions);
     }
 
     pub(crate) fn set_node(&self, me: NodeId) {

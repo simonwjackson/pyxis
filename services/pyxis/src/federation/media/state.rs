@@ -30,6 +30,7 @@ pub(crate) struct MirrorState {
     /// When a write last hit a full disk, and how often that happened.
     full_at: Option<Instant>,
     no_space: u64,
+    evicted: u64,
 }
 
 impl MediaMirror {
@@ -123,6 +124,15 @@ impl MediaMirror {
         self.with(|s| s.short.insert(version.to_string(), bytes));
     }
 
+    pub(crate) fn note_evicted(&self) {
+        self.with(|s| s.evicted += 1);
+    }
+
+    /// Versions that did not fit when last tried, with the bytes they were short by.
+    pub(crate) fn short(&self) -> BTreeMap<String, u64> {
+        self.with(|s| s.short.clone())
+    }
+
     pub(crate) fn clear_short(&self, version: &str) {
         self.with(|s| s.short.remove(version));
     }
@@ -163,6 +173,7 @@ impl MediaMirror {
                 "published": s.published,
                 "refused": s.refused,
                 "noSpace": s.no_space,
+                "evicted": s.evicted,
                 "short": s.short,
                 "rejected": s.rejected.iter().take(REJECTIONS_SHOWN).map(|((peer, version), (_, reason))| {
                     json!({ "holder": peer.to_string(), "version": version, "reason": reason })

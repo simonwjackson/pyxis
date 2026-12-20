@@ -421,6 +421,44 @@ impl Sessions {
             .collect())
     }
 
+    /// The next `n` tracks after the current one of every session this core hosts that plays
+    /// or is paused, in play order (`queue_order` when it names the queue, else the queue).
+    /// The media mirror copies them ahead (D112).
+    pub fn upcoming_track_ids(
+        &self,
+        account: &crate::db::store::AccountId,
+        n: usize,
+    ) -> Result<Vec<String>, SessionError> {
+        let mut upcoming = Vec::new();
+        for record in self
+            .store
+            .list::<SessionRecord>(schema::SESSIONS, account)?
+        {
+            let session = self.session(record);
+            if session.peer.is_some()
+                || !matches!(session.transport, Transport::Playing | Transport::Paused)
+            {
+                continue;
+            }
+            let Some(cursor) = session.cursor else {
+                continue;
+            };
+            let order: Vec<usize> = if session.queue_order.len() == session.queue.len() {
+                session.queue_order.iter().map(|&i| i as usize).collect()
+            } else {
+                (0..session.queue.len()).collect()
+            };
+            let from = order.iter().position(|&i| i == cursor).map_or(0, |p| p + 1);
+            upcoming.extend(
+                order[from.min(order.len())..]
+                    .iter()
+                    .take(n)
+                    .filter_map(|&i| session.queue.get(i).cloned()),
+            );
+        }
+        Ok(upcoming)
+    }
+
     pub fn all_output_sessions(
         &self,
     ) -> Result<Vec<(crate::db::store::AccountId, Session)>, SessionError> {

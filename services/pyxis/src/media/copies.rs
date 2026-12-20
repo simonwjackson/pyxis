@@ -10,6 +10,7 @@
 //! leaves a second file. The row id is fresh for every publication, so the held and
 //! released records of an earlier copy never name a later one.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -42,6 +43,8 @@ pub struct HeldFile {
     pub provenance: Provenance,
     pub replication: Replication,
     pub withdrawn: bool,
+    /// When playback last served the file; eviction goes least recently played first (D112).
+    pub last_accessed_at: String,
     /// For a row from before D70: the evidence its classification used, or `none` (D78).
     pub provenance_evidence: Option<String>,
     /// For a mirror copy: the origin's version id and its signed manifest record.
@@ -162,6 +165,7 @@ pub(super) fn held_files(
                 provenance: record.provenance(),
                 replication: record.replication(),
                 withdrawn: record.withdrawn.unwrap_or(false),
+                last_accessed_at: record.last_accessed_at.clone(),
                 provenance_evidence: record.provenance_evidence.clone(),
                 mirror_version: record.mirror_version.clone(),
                 mirror_proof: record.mirror_proof.clone(),
@@ -396,4 +400,57 @@ pub(super) fn set_permission_by_kind(
         }
     }
     Ok(changes)
+}
+
+/// First step of releasing a copy in two steps (D112): it stops playing and its row says
+/// released, so the next export signs the release while the bytes are still here. The
+/// bytes go in [`finish_releases`].
+pub(super) fn begin_release(
+    local: &LocalMediaStore,
+    candidates: &CandidateRepository,
+    account: &AccountId,
+    id: &str,
+    updated_by: &str,
+) -> Result<bool, MediaError> {
+    let Some(mut record) = local.record(account, id)? else {
+        return Ok(false);
+    };
+    candidates.remove_for_media_files(account, &[id.to_string()].into_iter().collect())?;
+    if record.status == MediaFileStatus::Released {
+        return Ok(false);
+    }
+    record.status = MediaFileStatus::Released;
+    record.revision += 1;
+    record.updated_by = updated_by.into();
+    record.updated_at = now();
+    local.put_record(account, &record)?;
+    Ok(true)
+}
+
+/// Second step: remove the bytes of released copies that are still on disk, also after a
+/// crash between the steps. A path a ready row names again (the same version copied anew)
+/// is kept.
+pub(super) fn finish_releases(
+    local: &LocalMediaStore,
+    account: &AccountId,
+) -> Result<usize, MediaError> {
+    let records = local.records(account)?;
+    let live: BTreeSet<&str> = records
+        .iter()
+        .filter(|r| r.status != MediaFileStatus::Released)
+        .map(|r| r.path.as_str())
+        .collect();
+    let mut removed = 0;
+    for record in records.iter().filter(|r| {
+        r.status == MediaFileStatus::Released
+            && matches!(r.provenance(), Provenance::Mirror { .. })
+            && !live.contains(r.path.as_str())
+    }) {
+        match fs::remove_file(local.root.join(&record.path)) {
+            Ok(()) => removed += 1,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(MediaStoreError::from(error).into()),
+        }
+    }
+    Ok(removed)
 }

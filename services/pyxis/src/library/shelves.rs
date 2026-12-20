@@ -153,6 +153,21 @@ impl Library {
         shelves.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
         Ok(shelves)
     }
+    /// The track ids of every album a shelf's tag expression selects now (media pins, D112).
+    pub fn shelf_track_ids(
+        &self,
+        account: &AccountId,
+        shelf_id: &str,
+    ) -> Result<Vec<String>, LibraryError> {
+        let shelf = self.shelf(account, shelf_id)?;
+        Ok(self
+            .list_albums(account)?
+            .into_iter()
+            .filter(|album| shelf.tag_expression.matches(&album.tags))
+            .flat_map(|album| album.tracks.into_iter().map(|track| track.id))
+            .collect())
+    }
+
     pub(crate) fn shelf_albums(
         &self,
         cursors: &crate::sealed_tokens::SealedTokens,

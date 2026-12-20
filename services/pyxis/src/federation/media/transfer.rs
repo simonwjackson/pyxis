@@ -28,6 +28,7 @@ use crate::federation::records::{AccountKey, NodeId};
 use crate::media::{CopyInput, MediaFileStatus, Provenance};
 
 use super::fetch::{fetch, Fetched};
+use super::placement::{Class, Targets};
 use super::plan::{Offer, VersionId};
 
 /// Offers one pass works on per account.
@@ -36,7 +37,7 @@ const PER_PASS: usize = 4;
 pub const REJECT_FOR: Duration = Duration::from_secs(600);
 /// How many intervals an unreachable holder is skipped for: 20 s at the default 2 s.
 pub const BACK_OFF_INTERVALS: u32 = 10;
-const UPDATED_BY: &str = "federation:media";
+pub(crate) const UPDATED_BY: &str = "federation:media";
 
 pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
     let mut tick = tokio::time::interval(engine.config.interval);
@@ -60,6 +61,7 @@ pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
 
 /// A wanted offer, its partial file and the holders to ask, in order.
 pub(crate) struct Want {
+    pub class: Class,
     pub offer: Offer,
     pub sources: Vec<NodeId>,
     pub partial: PathBuf,
@@ -78,7 +80,8 @@ async fn blocking<T: Send + 'static>(
 async fn pass(engine: &Arc<Engine>, account: AccountKey, local: &str) -> Result<(), Fault> {
     let mirror = engine.mirror().ok_or("no media mirror")?.clone();
     let owned = local.to_string();
-    let wants = blocking(engine, move |e| e.media_settle(&account, &owned)).await?;
+    let (wants, targets) = blocking(engine, move |e| e.media_settle(&account, &owned)).await?;
+    let targets = Arc::new(targets);
     let mut budget = engine.config.media.turn_bytes;
     let back_off = engine.config.interval * BACK_OFF_INTERVALS;
     for want in wants.into_iter().take(PER_PASS) {
@@ -90,7 +93,19 @@ async fn pass(engine: &Arc<Engine>, account: AccountKey, local: &str) -> Result<
         let have = std::fs::metadata(&want.partial).map_or(0, |m| m.len());
         let need = want.offer.manifest.bytes.saturating_sub(have);
         let owned = local.to_string();
-        let short = blocking(engine, move |e| e.media_shortfall(&owned, need)).await?;
+        let mut short = blocking(engine, move |e| e.media_shortfall(&owned, need)).await?;
+        // D112: a pinned or prefetched version may evict unprotected copies to fit.
+        if short > 0 && want.class != Class::Fill {
+            let (owned, wanted) = (local.to_string(), targets.clone());
+            let made = blocking(engine, move |e| {
+                e.media_make_room(&account, &owned, &wanted, short)
+            })
+            .await?;
+            if made {
+                let owned = local.to_string();
+                short = blocking(engine, move |e| e.media_shortfall(&owned, need)).await?;
+            }
+        }
         if short > 0 {
             mirror.note_short(&version, short);
             continue;
@@ -182,7 +197,7 @@ impl Engine {
         &self,
         account: &AccountKey,
         local: &str,
-    ) -> Result<Vec<Want>, Fault> {
+    ) -> Result<(Vec<Want>, Targets), Fault> {
         let mirror = self.mirror().ok_or("no media mirror")?;
         let local_id = AccountId::new(local);
         let (plan, members) = self.media_plan(account);
@@ -204,14 +219,18 @@ impl Engine {
                     .zip(file.mirror_version.clone())
                     .is_some_and(|id| plan.held_elsewhere(&id, &me));
                 if held_elsewhere {
-                    mirror
-                        .media
-                        .release_file(&local_id, &file.id, UPDATED_BY)
-                        .map_err(|e| e.to_string())?;
+                    self.release_copy(account, local, &file.id)?;
                 }
             }
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Targets::default()));
         }
+        // Bytes of copies whose release was signed but not finished (a crash between the
+        // steps) go now.
+        mirror
+            .media
+            .finish_releases(&local_id)
+            .map_err(|e| e.to_string())?;
+        let targets = self.media_targets(local);
         let copy_of = |file: &crate::media::HeldFile| -> Option<VersionId> {
             let Provenance::Mirror { origin } = &file.provenance else {
                 return None;
@@ -233,10 +252,7 @@ impl Engine {
                 })
             });
             if plan.withdrawn.contains(&id) || replaced {
-                mirror
-                    .media
-                    .release_file(&local_id, &file.id, UPDATED_BY)
-                    .map_err(|e| e.to_string())?;
+                self.release_copy(account, local, &file.id)?;
             }
         }
         let partials = mirror.media.mirror_partials(&local_id);
@@ -281,12 +297,19 @@ impl Engine {
             // A member that advertises it does not serve (D110) is never asked.
             sources.retain(|n| *n != me && members.contains(n) && plan.serves(n));
             wants.push(Want {
+                class: targets.class(
+                    &offer.origin.to_string(),
+                    &offer.manifest.version,
+                    &offer.manifest.track,
+                ),
                 offer: offer.clone(),
                 sources,
                 partial,
             });
         }
-        Ok(wants)
+        // D112: pins first, then the next tracks of sessions hosted here, then the rest.
+        wants.sort_by_key(|w| w.class);
+        Ok((wants, targets))
     }
 
     /// Step 3 of a pass (see the module comment).
@@ -365,10 +388,7 @@ impl Engine {
                         origin: origin.clone(),
                     });
             if older {
-                mirror
-                    .media
-                    .release_file(&local_id, &file.id, UPDATED_BY)
-                    .map_err(|e| e.to_string())?;
+                self.release_copy(account, local, &file.id)?;
             }
         }
         self.wake.notify_one();

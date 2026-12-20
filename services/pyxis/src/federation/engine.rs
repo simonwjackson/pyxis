@@ -74,6 +74,7 @@ impl Federation {
                 config.media.capabilities,
                 &store.state_dir().join("federation"),
             ));
+            mirror.attach(library.clone(), sessions.clone());
             let registered = mirror.clone();
             // A domain that names this core (the library's own-ancestor fold, the session
             // host) needs the node id, which exists once the key is loaded.

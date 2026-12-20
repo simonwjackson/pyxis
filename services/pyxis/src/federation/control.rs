@@ -64,6 +64,12 @@ enum Request {
     Readiness {
         account: String,
     },
+    MediaPin {
+        account: String,
+        kind: String,
+        id: String,
+        pinned: bool,
+    },
     Media {
         account: String,
     },
@@ -132,6 +138,12 @@ async fn dispatch(engine: &Arc<Engine>, request: Request) -> Result<Value, Fault
         }
         Request::Readiness { account } => blocking(engine, move |e| e.readiness(&account)).await,
         Request::Media { account } => blocking(engine, move |e| e.media_status(&account)).await,
+        Request::MediaPin {
+            account,
+            kind,
+            id,
+            pinned,
+        } => blocking(engine, move |e| e.media_pin(&account, &kind, &id, pinned)).await,
         Request::MediaPermit {
             account,
             file,
@@ -305,6 +317,18 @@ pub enum FederationCommand {
         #[arg(long)]
         account: String,
     },
+    /// Keep an album, artist, playlist or shelf on this core (`--unpin` to stop). Pins copy
+    /// first and are never evicted (D112).
+    MediaPin {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        kind: String,
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        unpin: bool,
+    },
     /// Media files with provenance and permission, and what the mirror wants and copies.
     Media {
         #[arg(long)]
@@ -371,6 +395,14 @@ impl FederationCommand {
             }
             FederationCommand::Media { account } => {
                 json!({ "op": "media", "account": account })
+            }
+            FederationCommand::MediaPin {
+                account,
+                kind,
+                id,
+                unpin,
+            } => {
+                json!({ "op": "mediaPin", "account": account, "kind": kind, "id": id, "pinned": !unpin })
             }
             FederationCommand::MediaPermit {
                 account,

@@ -52,6 +52,17 @@ impl<'a> Seed<'a> {
 /// Add an album with these track ids (skipped when empty) and import the files, with the
 /// core stopped. Returns the media file ids in order.
 pub fn seed(core: &Core, account: &str, tracks: &[&str], files: &[Seed]) -> Vec<String> {
+    seed_album(core, account, &format!("Album of {account}"), tracks, files)
+}
+
+/// `seed` with a named album, so one core can hold several albums.
+pub fn seed_album(
+    core: &Core,
+    account: &str,
+    title: &str,
+    tracks: &[&str],
+    files: &[Seed],
+) -> Vec<String> {
     let store = Store::open(core.state_dir()).expect("store");
     let id = AccountId::new(account);
     if !tracks.is_empty() {
@@ -59,7 +70,7 @@ pub fn seed(core: &Core, account: &str, tracks: &[&str], files: &[Seed]) -> Vec<
             .add_album(
                 &id,
                 AlbumInput {
-                    title: format!("Album of {account}"),
+                    title: title.to_string(),
                     artist: "Artist".into(),
                     year: None,
                     artwork_url: None,
@@ -243,4 +254,20 @@ pub fn corrupt(path: &std::path::Path) {
         *byte = !*byte;
     }
     std::fs::write(path, bytes).unwrap();
+}
+
+/// The id of the album with this title in a core's library.
+pub async fn album_id(core: &Core, account: &str, title: &str) -> Option<String> {
+    let bearer = core.devices.get(account).expect("device").clone();
+    let listed = core
+        .rpc(
+            json!({ "_tag": "library.albums.list", "payload": {} }),
+            Some(&bearer),
+        )
+        .await;
+    listed["outcome"]["value"]
+        .as_array()?
+        .iter()
+        .find(|album| album["title"] == title)
+        .and_then(|album| album["id"].as_str().map(str::to_owned))
 }

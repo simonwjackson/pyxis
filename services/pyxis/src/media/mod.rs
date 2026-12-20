@@ -335,6 +335,29 @@ impl Media {
         )
     }
 
+    /// Release a copy in two steps (D112): first stop playing it and mark it released, so
+    /// the release can be signed while the bytes remain; [`Media::finish_releases`] then
+    /// removes the bytes.
+    pub fn begin_release(
+        &self,
+        account: &AccountId,
+        media_file_id: &str,
+        updated_by: &str,
+    ) -> Result<bool, MediaError> {
+        copies::begin_release(
+            &self.local,
+            &self.candidates,
+            account,
+            media_file_id,
+            updated_by,
+        )
+    }
+
+    /// Remove the bytes of copies already released.
+    pub fn finish_releases(&self, account: &AccountId) -> Result<usize, MediaError> {
+        copies::finish_releases(&self.local, account)
+    }
+
     /// Stop playing a file and drop its bytes; returns whether anything changed.
     pub fn release_file(
         &self,
