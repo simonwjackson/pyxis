@@ -162,17 +162,25 @@ async function drain(
     }
   }
 
+  // Sessions whose commands wait for proof of retirement. Their later commands wait too,
+  // in order; other sessions' commands still drain.
+  const waiting = new Set<string>()
   for (const entry of entries) {
     if (entry.kind !== "session.command" || authRequired) continue
+    if (waiting.has(entry.sessionId)) continue
     let result: WorkerSettlementResult
     if (hasRetiredSessionIntent(entry)) {
       result = { outcome: "deferred", reason: "storage", failure: RETIRED_SESSION_INTENT_BLOCKER }
     } else if (entry.settlement !== undefined) {
-      result = await settle(database, entry.id, resumeAction(entry, sessions))
+      result = await settle(database, entry.id, await resumeAction(database, entry, sessions))
     } else if (sessions !== undefined) {
       result = await pushSessionCommand(database, rpc, entry, sessions)
     } else continue
     collect(entry.id, result)
+    if (result.outcome === "deferred" && result.failure === UNCONFIRMED_REMOVAL) {
+      waiting.add(entry.sessionId)
+      continue
+    }
     if (result.outcome === "deferred") break
   }
 
@@ -237,8 +245,7 @@ async function pushSessionCommand(
   sessions: RemoteSessions,
 ): Promise<WorkerSettlementResult> {
   const remote = sessions.get(entry.sessionId)
-  if (remote === undefined)
-    return settle(database, entry.id, { _tag: "Settle", verdict: { _tag: "Removed" } })
+  if (remote === undefined) return settleAbsent(database, entry)
   try {
     // Repair interrupted local receipts before removing their only replay evidence.
     const local = (await database.session(entry.sessionId)) ?? remote
@@ -256,10 +263,7 @@ async function pushSessionCommand(
       rejectedOrDeferred(cause, { _tag: "Session", session: remote }),
     )
   }
-  if (updated === undefined) {
-    sessions.delete(entry.sessionId)
-    return settle(database, entry.id, { _tag: "Settle", verdict: { _tag: "Removed" } })
-  }
+  if (updated === undefined) return settleAbsent(database, entry)
   sessions.set(updated.id, updated)
   return settle(database, entry.id, {
     _tag: "Settle",
@@ -267,18 +271,49 @@ async function pushSessionCommand(
   })
 }
 
-function resumeAction(
+/// A resumed verdict finishes with the latest list only as context. A session missing
+/// from that list is `Removed` only with a retirement marker; otherwise the recorded
+/// verdict stands on its own.
+async function resumeAction(
+  database: WorkerDatabase,
   entry: WorkerOutboxEntry,
   sessions: RemoteSessions | undefined,
-): WorkerSettlementAction {
-  if (entry.kind === "session.command" && sessions !== undefined) {
-    const session = sessions.get(entry.sessionId)
-    return {
-      _tag: "Resume",
-      latest: session === undefined ? { _tag: "Removed" } : { _tag: "Session", session },
-    }
+): Promise<WorkerSettlementAction> {
+  if (entry.kind !== "session.command") return { _tag: "Resume" }
+  let retired: boolean
+  try {
+    retired = await database.sessionRetired(entry.sessionId)
+  } catch (cause) {
+    return { _tag: "Defer", cause: "storage", reason: message(cause) }
   }
-  return { _tag: "Resume" }
+  if (retired) return { _tag: "Resume", latest: { _tag: "Removed" } }
+  const session = sessions?.get(entry.sessionId)
+  return session === undefined
+    ? { _tag: "Resume" }
+    : { _tag: "Resume", latest: { _tag: "Session", session } }
+}
+
+/// The core did not list or did not know the session. A stale core, or another core,
+/// proves nothing (D66): only the explicit retirement marker settles it as `Removed`.
+export const UNCONFIRMED_REMOVAL =
+  "the core does not list this session and no retirement was received; its commands stay queued"
+
+async function settleAbsent(
+  database: WorkerDatabase,
+  entry: Extract<WorkerOutboxEntry, { kind: "session.command" }>,
+): Promise<WorkerSettlementResult> {
+  let retired: boolean
+  try {
+    retired = await database.sessionRetired(entry.sessionId)
+  } catch (cause) {
+    return settle(database, entry.id, { _tag: "Defer", cause: "storage", reason: message(cause) })
+  }
+  if (retired) return settle(database, entry.id, { _tag: "Settle", verdict: { _tag: "Removed" } })
+  return settle(database, entry.id, {
+    _tag: "Defer",
+    cause: "storage",
+    reason: UNCONFIRMED_REMOVAL,
+  })
 }
 
 function rejectedOrDeferred(
