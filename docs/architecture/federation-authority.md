@@ -728,7 +728,7 @@ the worked example.
 | `PYXIS_FEDERATION_ROUND_LIMIT` | 512 | Records one round sends in one direction |
 | `PYXIS_FEDERATION_INVITE_SECONDS` | 600 | Ticket and pending-join lifetime, at most 600 |
 | `PYXIS_FEDERATION_SEND_DELAY_MS`, `PYXIS_FEDERATION_REPLAY_ALL` | 0, off | Test settings: slow a round, resend everything |
-| `PYXIS_FEDERATION_PAUSE_FILE` | unset | While this file exists the core starts no round and refuses incoming rounds: federation pauses without stopping the core. Tests use it to cut two running cores apart (limit A) |
+| `PYXIS_FEDERATION_PAUSE_FILE` | unset | While this file exists the core starts no sync round or media pass and refuses incoming rounds and byte requests: federation pauses without stopping the core (D80). Tests use it to cut two running cores apart (limit A) |
 | `PYXIS_FEDERATION_MEDIA_TURN_BYTES` | 268435456 | Bytes one media pass fetches per account before it pauses (at least 4096) |
 | `PYXIS_FEDERATION_MEDIA_PARTIAL_BYTES` | 8589934592 | Bytes all unfinished media transfers of one account may hold |
 | `PYXIS_FEDERATION_MEDIA_SEND_DELAY_MS` | 0 | Test setting: pause before each 64 KiB chunk this core serves |

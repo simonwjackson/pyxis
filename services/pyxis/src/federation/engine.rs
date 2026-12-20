@@ -186,7 +186,7 @@ impl Engine {
         self.node.id()
     }
 
-    /// `PYXIS_FEDERATION_PAUSE_FILE` exists: no round starts and none is served.
+    /// `PYXIS_FEDERATION_PAUSE_FILE` exists: no round or media pass starts and none is served.
     pub(crate) fn paused(&self) -> bool {
         self.config
             .pause_file

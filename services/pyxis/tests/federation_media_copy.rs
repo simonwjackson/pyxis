@@ -327,3 +327,46 @@ async fn a_copy_resumes_soon_after_its_origin_restarts_mid_transfer() {
     })
     .await;
 }
+
+fn partial_bytes(status: &Value) -> u64 {
+    transfers(status)["partials"][0]["bytes"]
+        .as_u64()
+        .unwrap_or(0)
+}
+
+/// The pause file cuts a core off for bytes as well as records (D80): a paused core starts
+/// no media pass, and it finishes the copy once it heals.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paused_core_fetches_no_media_bytes_until_it_heals() {
+    let mut a = Core::with_env("a", &[("PYXIS_FEDERATION_MEDIA_SEND_DELAY_MS", "40")]);
+    let mut b = Core::with_env("b", &[("PYXIS_FEDERATION_MEDIA_TURN_BYTES", "65536")]);
+    b.pausable();
+    let file = audio(4 * 1024 * 1024, 6);
+    seed(&a, ACCOUNT, &["own"], &[Seed::own("own", &file)]);
+    for core in [&mut a, &mut b] {
+        core.start().await;
+        core.claim().await;
+    }
+    pair(&a, ACCOUNT, &b, ACCOUNT).await;
+    eventually("b holds part of the file", || async {
+        partial_bytes(&media(&b, ACCOUNT).await) >= 65536
+    })
+    .await;
+    b.pause();
+    // A pass already in its turn finishes that turn; after it nothing moves.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let held = partial_bytes(&media(&b, ACCOUNT).await);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(
+        partial_bytes(&media(&b, ACCOUNT).await),
+        held,
+        "a paused core kept fetching bytes"
+    );
+    assert!(!has_copy(&b, ACCOUNT, "own").await);
+    b.heal();
+    eventually("b finishes the copy once it heals", || async {
+        has_copy(&b, ACCOUNT, "own").await
+    })
+    .await;
+    assert_eq!(play(&b, ACCOUNT, "own", None).await.body, file);
+}

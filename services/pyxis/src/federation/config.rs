@@ -35,7 +35,8 @@ pub struct FederationConfig {
     /// Send every held record each round, ignoring the peer's summary. Default off. Tests
     /// use it to prove that import is idempotent under full replay.
     pub replay_all: bool,
-    /// While this file exists the core starts no sync round and refuses incoming rounds:
+    /// While this file exists the core starts no sync round or media pass and refuses
+    /// incoming rounds and byte requests:
     /// federation pauses without stopping the core. Default unset. Tests use it to cut two
     /// running cores apart (partition limit A); it is a real setting, not a test double.
     pub pause_file: Option<std::path::PathBuf>,

@@ -46,6 +46,10 @@ pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
             () = stop.cancelled() => break,
             _ = tick.tick() => {}
         }
+        // The pause file cuts this core off from every peer, bytes included (D80).
+        if engine.paused() {
+            continue;
+        }
         for (account, local) in engine.active() {
             if let Err(error) = pass(&engine, account, &local).await {
                 tracing::debug!(%error, "media mirror pass ended");
