@@ -31,6 +31,7 @@ pub mod domain;
 pub mod engine;
 pub mod guard;
 pub mod identity;
+pub mod lane;
 pub mod library_domain;
 mod library_rows;
 mod links;

@@ -1,10 +1,11 @@
-//! Signed records, per-key version vectors and the per-author log (D46).
+//! Signed records, per-key version vectors and the per-lane author logs (D46, D120).
 //!
 //! A record belongs to one federated account and one domain. Its `version` is a per-key
 //! version vector that tells concurrent from causal; it is never compared with a clock.
-//! `author` and `seq` place it in the author's own contiguous log for that account, which
-//! is what sync exchanges. The version-vector rules follow Comics reader-node
-//! `records.rs` (commit 1e29503), rewritten for per-account logs.
+//! `author`, `lane` and `seq` place it in one contiguous log of its author for that
+//! account: each start of a core opens a fresh lane ([`super::lane`]), which is what sync
+//! exchanges. The version-vector rules follow Comics reader-node `records.rs` (commit
+//! 1e29503), rewritten for per-account logs.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -13,14 +14,18 @@ use base64::Engine as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::identity::{self, NodeKey, Purpose};
+pub use super::lane::{Cut, Lane, LogId};
 
 pub type NodeId = iroh::EndpointId;
-/// Per-key counters. Absent counters are zero.
+/// Per-key counters, one clock per (author, lane) that wrote the key (`Lane::clock`).
+/// Absent counters are zero.
 pub type Version = BTreeMap<NodeId, u64>;
 
 pub const MAX_KEY_BYTES: usize = 1024;
 pub const MAX_VALUE_BYTES: usize = 256 * 1024;
-const MAX_VERSION_ENTRIES: usize = 256;
+/// Every start that writes a key adds one clock to its versions (D120), so the bound is
+/// far above what one key gathers; 4096 entries still fit a frame beside a full value.
+const MAX_VERSION_ENTRIES: usize = 4096;
 
 /// A federated account id: 32 bytes derived from the founder and a random nonce, so a
 /// joiner can check that the genesis admission it was given is the account's own (D42).
@@ -99,11 +104,72 @@ pub struct Record {
     pub key: String,
     pub version: Version,
     pub author: NodeId,
+    /// The author's start that wrote it. Absent (zero) for records written before lanes.
+    #[serde(default, skip_serializing_if = "Lane::is_zero")]
+    pub lane: Lane,
     pub seq: u64,
     #[serde(with = "base64_bytes")]
     pub value: Vec<u8>,
     #[serde(with = "base64_bytes")]
     pub signature: Vec<u8>,
+}
+
+/// A short fingerprint of one exact record, so two cores can tell whether they hold the
+/// same record at one position without sending it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Digest(pub [u8; 16]);
+
+impl fmt::Debug for Digest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Digest({})", hex(&self.0))
+    }
+}
+
+impl Serialize for Digest {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&hex(&self.0))
+    }
+}
+
+impl<'de> Deserialize<'de> for Digest {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        unhex(&text)
+            .map(Digest)
+            .ok_or_else(|| serde::de::Error::custom("invalid digest"))
+    }
+}
+
+/// This core's identity and the lane of this start: who signs a new record and which log
+/// it goes to.
+#[derive(Clone)]
+pub struct Writer {
+    key: NodeKey,
+    lane: Lane,
+    clock: NodeId,
+}
+
+impl Writer {
+    pub fn new(key: NodeKey, lane: Lane) -> Self {
+        let clock = lane.clock(&key.id());
+        Writer { key, lane, clock }
+    }
+
+    pub fn id(&self) -> NodeId {
+        self.key.id()
+    }
+
+    pub fn lane(&self) -> Lane {
+        self.lane
+    }
+
+    pub fn log(&self) -> LogId {
+        LogId::new(self.key.id(), self.lane)
+    }
+
+    pub fn node(&self) -> &NodeKey {
+        &self.key
+    }
 }
 
 /// True for equal versions too. Never compare across keys.
@@ -128,8 +194,21 @@ fn signed_bytes(record: &Record) -> Vec<u8> {
     }
     out.extend_from_slice(record.author.as_bytes());
     out.extend_from_slice(&record.seq.to_be_bytes());
+    // Lane zero signs exactly the bytes of builds before lanes; any other lane signs its
+    // lane too, under its own purpose, so neither statement verifies as the other.
+    if !record.lane.is_zero() {
+        out.extend_from_slice(&record.lane.0.to_be_bytes());
+    }
     field(&record.value, &mut out);
     out
+}
+
+fn purpose(lane: Lane) -> Purpose {
+    if lane.is_zero() {
+        Purpose::Record
+    } else {
+        Purpose::LaneRecord
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -163,13 +242,27 @@ impl Record {
         }
         if !identity::verify(
             &self.author,
-            Purpose::Record,
+            purpose(self.lane),
             &signed_bytes(self),
             &self.signature,
         ) {
             return Err(RecordError::Signature);
         }
         Ok(())
+    }
+
+    /// The log this record belongs to.
+    pub fn log(&self) -> LogId {
+        LogId::new(self.author, self.lane)
+    }
+
+    pub fn digest(&self) -> Digest {
+        let mut hash = blake3::Hasher::new();
+        hash.update(&signed_bytes(self));
+        hash.update(&self.signature);
+        let mut out = [0u8; 16];
+        out.copy_from_slice(&hash.finalize().as_bytes()[..16]);
+        Digest(out)
     }
 }
 
@@ -198,47 +291,66 @@ pub enum Appended {
     Equivocation,
 }
 
-/// Every record of one federated account, per author in seq order.
+/// Every record of one federated account, per log (author and lane) in seq order.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Log {
-    authors: BTreeMap<NodeId, Vec<Record>>,
+    /// The field name and lane-zero keys of builds before lanes, so their files read as is.
+    #[serde(rename = "authors")]
+    logs: BTreeMap<LogId, Vec<Record>>,
     #[serde(skip)]
-    index: BTreeMap<(String, String), Vec<(NodeId, u64)>>,
+    index: BTreeMap<(String, String), Vec<(LogId, u64)>>,
 }
 
 impl Log {
     /// Rebuild the key index after loading.
     pub fn reindex(&mut self) {
         self.index.clear();
-        for (author, records) in &self.authors {
+        for (log, records) in &self.logs {
             for record in records {
                 self.index
                     .entry((record.domain.clone(), record.key.clone()))
                     .or_default()
-                    .push((*author, record.seq));
+                    .push((*log, record.seq));
             }
         }
     }
 
-    /// The highest contiguous seq held per author.
-    pub fn held(&self) -> BTreeMap<NodeId, u64> {
-        self.authors
+    /// The highest contiguous seq held per log.
+    pub fn held(&self) -> BTreeMap<LogId, u64> {
+        self.logs
             .iter()
-            .map(|(author, records)| (*author, records.len() as u64))
+            .map(|(log, records)| (*log, records.len() as u64))
             .collect()
     }
 
-    pub fn next_seq(&self, author: &NodeId) -> u64 {
-        self.authors.get(author).map_or(0, Vec::len) as u64 + 1
+    /// The digest of the last record held per log, beside `held` in a summary.
+    pub fn tips(&self) -> BTreeMap<LogId, Digest> {
+        self.logs
+            .iter()
+            .filter_map(|(log, records)| Some((*log, records.last()?.digest())))
+            .collect()
     }
 
-    pub fn get(&self, author: &NodeId, seq: u64) -> Option<&Record> {
+    /// The highest seq held on each lane of one author.
+    pub fn lanes(&self, author: &NodeId) -> BTreeMap<Lane, u64> {
+        self.logs
+            .range(LogId::new(*author, Lane::ZERO)..)
+            .take_while(|(log, _)| log.author == *author)
+            .map(|(log, records)| (log.lane, records.len() as u64))
+            .collect()
+    }
+
+    pub fn next_seq(&self, log: &LogId) -> u64 {
+        self.logs.get(log).map_or(0, Vec::len) as u64 + 1
+    }
+
+    pub fn get(&self, log: &LogId, seq: u64) -> Option<&Record> {
         let index = usize::try_from(seq.checked_sub(1)?).ok()?;
-        self.authors.get(author)?.get(index)
+        self.logs.get(log)?.get(index)
     }
 
     pub fn len(&self) -> usize {
-        self.authors.values().map(Vec::len).sum()
+        self.logs.values().map(Vec::len).sum()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -246,15 +358,32 @@ impl Log {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Record> {
-        self.authors.values().flatten()
+        self.logs.values().flatten()
     }
 
-    /// Records the peer lacks according to `have`, at most `limit`, each author in order.
-    pub fn above(&self, have: &BTreeMap<NodeId, u64>, limit: usize) -> Vec<Record> {
+    /// Records the peer lacks according to its summary (`have`, `tips`), at most `limit`,
+    /// each log in order. Where the peer's last record of a log differs from the record
+    /// this core holds at that seq, the log forked (a cloned key, a buggy writer): this
+    /// core sends its own record at that seq, so the peer holds both and lists the pair,
+    /// and nothing above it, which would extend the peer's other branch.
+    pub fn above(
+        &self,
+        have: &BTreeMap<LogId, u64>,
+        tips: &BTreeMap<LogId, Digest>,
+        limit: usize,
+    ) -> Vec<Record> {
         let mut out = Vec::new();
-        for (author, records) in &self.authors {
-            let from = have.get(author).copied().unwrap_or_default() as usize;
-            for record in records.iter().skip(from) {
+        for (log, records) in &self.logs {
+            let from = have.get(log).copied().unwrap_or_default() as usize;
+            let forked = from
+                .checked_sub(1)
+                .and_then(|index| records.get(index))
+                .filter(|mine| tips.get(log).is_some_and(|tip| *tip != mine.digest()));
+            let send: Box<dyn Iterator<Item = &Record>> = match forked {
+                Some(mine) => Box::new(std::iter::once(mine)),
+                None => Box::new(records.iter().skip(from)),
+            };
+            for record in send {
                 if out.len() >= limit {
                     return out;
                 }
@@ -264,17 +393,18 @@ impl Log {
         out
     }
 
-    /// Every record of one key, in author and seq order.
+    /// Every record of one key, in log and seq order.
     pub fn by_key(&self, domain: &str, key: &str) -> Vec<&Record> {
         self.index
             .get(&(domain.to_string(), key.to_string()))
             .into_iter()
             .flatten()
-            .filter_map(|(author, seq)| self.get(author, *seq))
+            .filter_map(|(log, seq)| self.get(log, *seq))
             .collect()
     }
 
-    /// The heads among one author's own records of a key: what that author wrote last.
+    /// The heads among one author's own records of a key, on every lane: what that author
+    /// wrote last.
     pub fn own_latest(&self, author: &NodeId, domain: &str, key: &str) -> Vec<&Record> {
         let own: Vec<&Record> = self
             .by_key(domain, key)
@@ -293,9 +423,11 @@ impl Log {
             .collect()
     }
 
-    /// Store a checked record. Equal records are idempotent; a gap is refused.
+    /// Store a checked record. Equal records are idempotent; a gap is refused; a different
+    /// record at a held position is refused and reported (the caller keeps it as evidence).
     pub fn append(&mut self, record: Record) -> Appended {
-        let records = self.authors.entry(record.author).or_default();
+        let log = record.log();
+        let records = self.logs.entry(log).or_default();
         let next = records.len() as u64 + 1;
         if record.seq < next {
             return if records[(record.seq - 1) as usize] == record {
@@ -305,31 +437,34 @@ impl Log {
             };
         }
         if record.seq > next {
+            if records.is_empty() {
+                self.logs.remove(&log);
+            }
             return Appended::Gap;
         }
         self.index
             .entry((record.domain.clone(), record.key.clone()))
             .or_default()
-            .push((record.author, record.seq));
+            .push((log, record.seq));
         records.push(record);
         Appended::Stored
     }
 
-    /// Author, sign and store a new record by this node.
+    /// Author, sign and store a new record by this node, on its lane.
     pub fn write(
         &mut self,
-        node: &NodeKey,
+        writer: &Writer,
         account: AccountKey,
         domain: &str,
         key: &str,
         value: Vec<u8>,
         basis: &Basis,
     ) -> Record {
-        let me = node.id();
+        let me = writer.id();
         let existing = self.by_key(domain, key);
         let latest = existing
             .iter()
-            .map(|r| r.version.get(&me).copied().unwrap_or_default())
+            .map(|r| r.version.get(&writer.clock).copied().unwrap_or_default())
             .max()
             .unwrap_or_default();
         let mut version = Version::new();
@@ -354,25 +489,29 @@ impl Log {
                 }
             }
         }
-        // Advancing our own counter past a record the basis did not include would claim
-        // to supersede it. Use a fresh clock lane instead (reader-node `write_from`).
-        let lane = if version.get(&me).copied().unwrap_or_default() < latest {
+        // Advancing this lane's counter past a record the basis did not include would
+        // claim to supersede it. Use a fresh clock instead (reader-node `write_from`).
+        let clock = if version.get(&writer.clock).copied().unwrap_or_default() < latest {
             iroh::SecretKey::generate().public()
         } else {
-            me
+            writer.clock
         };
-        *version.entry(lane).or_default() += 1;
+        *version.entry(clock).or_default() += 1;
         let mut record = Record {
             account,
             domain: domain.into(),
             key: key.into(),
             version,
             author: me,
-            seq: self.next_seq(&me),
+            lane: writer.lane,
+            seq: self.next_seq(&writer.log()),
             value,
             signature: Vec::new(),
         };
-        record.signature = node.sign(Purpose::Record, &signed_bytes(&record)).to_vec();
+        record.signature = writer
+            .key
+            .sign(purpose(record.lane), &signed_bytes(&record))
+            .to_vec();
         let appended = self.append(record.clone());
         debug_assert_eq!(appended, Appended::Stored);
         record

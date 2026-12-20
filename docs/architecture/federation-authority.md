@@ -641,21 +641,36 @@ account received a peer's history, any caller that reaches the core would read i
 
 ### Records
 
-A record is `{ account, domain, key, version, author, seq, value, signature }`.
+A record is `{ account, domain, key, version, author, lane, seq, value, signature }`.
 
 - `account`: the federated account id.
 - `domain`: a stable name (`membership`, `listen`, later `library`, ...). Never reused.
 - `key`: up to 1 KiB of UTF-8 chosen by the domain.
-- `version`: a per-key version vector (`BTreeMap<NodeId, u64>`). It tells concurrent from
-  causal. It is never compared with a clock.
-- `author`, `seq`: the author's node id and its position in the author's own log for
-  this account. Every author log is contiguous from 1.
+- `version`: a per-key version vector (`BTreeMap<NodeId, u64>`, at most 4096 entries). It
+  tells concurrent from causal. It is never compared with a clock. Each (author, lane)
+  counts on its own clock: lane zero on the author's id, any other lane on an id derived
+  from author and lane (`Lane::clock`).
+- `author`: the node id. It decides authorization and every domain rule.
+- `lane`, `seq` (D120): the log the record belongs to and its position there. Each start
+  of a core opens a fresh lane: a new log of the same author, contiguous from 1. The high
+  half of a lane is a generation (one past the highest lane the core holds of its own),
+  so the lanes of one unbroken history sort in start order; the low half is random, so
+  two starts from one copy of a disk never share a lane. A start that writes nothing adds
+  no lane. Records written before lanes are lane zero: the field is absent in JSON and
+  `state.json` keys a lane-zero log by the author id alone, exactly as before.
 - `value`: up to 256 KiB of canonical bytes chosen by the domain.
 - `signature`: Ed25519 by the author over the domain-separated canonical encoding of all
-  other fields (`pyxis/federation/v1/record`).
+  other fields: `pyxis/federation/v1/record` for lane zero (the bytes builds before lanes
+  signed), `pyxis/federation/v2/record` with the lane for any other lane.
 
 The forwarding peer is authenticated by the QUIC connection. The original author is
 authenticated by the signature. A record keeps the same signature on every hop.
+
+Why lanes: a core restored from an older copy of its disk cannot know the records it wrote
+after the copy. Writing on in the same log, it took positions its peers already held with
+other content, the summaries still matched in length, and no core ever sent the other its
+record (limit G before D120). On a fresh lane its new records never collide with the ones
+it forgot, and sync brings those back to it like any peer's records.
 
 ### Sync
 
@@ -665,8 +680,11 @@ the initiator removed learns them before it judges (D107): a core admitted again
 that then went is otherwise refused for ever by every member that missed the admission.
 Each side first checks that the other is a current member (a refused peer gets only the signed membership records about itself and
 their authors' admissions, so it learns its removal); then each sends a summary: for every
-author, the highest contiguous `seq` it holds durably. Each side then sends the records
-above the other's summary, in `seq` order per author, then an end frame. The receiver
+log (author and lane), the highest contiguous `seq` it holds durably. Each side then sends
+the records above the other's summary, in `seq` order per log, then an end frame. The
+protocol is `pyxis/federation/sync/2` since D120; a core of an earlier build speaks `/1`,
+so the two refuse each other's connection instead of misreading a summary. Upgrade every
+core of an account before it syncs again. The receiver
 verifies, stores and fsyncs each batch, then projects it. There are no acknowledgements
 and no send cursor: the next round starts again from durable summaries. A lost
 acknowledgement, a dropped stream or a restart mid-round only repeats work. Import is
@@ -683,24 +701,31 @@ first takes back its own newer records, then writes after them (D100). Local wri
 reads and playback never wait; only their records do, and readiness counts them as
 unsent. Members admitted since the start never block. Membership changes (invite,
 admit, remove) never wait: a core left alone with gone members must still be able to
-remove them. Limit G is the case one member does not cover.
+remove them. Since D120 a restored core writes on a fresh lane, so this wait no longer
+guards a position.
 
 ### Membership
 
 Membership is itself a domain. Key: member node id. Values:
 `Admitted { label, since, addrs }` and `Removed { until }`.
 
-- A record by author `a` at `seq s` is authorized when some admission of `a` has
-  `since <= s` and every removal of `a` that is not causally before that admission has
-  `until >= s`. A removal concurrent with an admission wins.
-- `until` is the highest `seq` of the removed author that the remover holds or that
-  another current member reported holding in its last durable summary (D98). Records
+- `since` and `until` are cuts, one seq per lane of the member (D120): the lane-zero
+  fields of earlier builds, plus `sinceLanes` and `untilLanes` for the other lanes. A
+  value written before lanes reads as a statement about lane zero.
+- A record by author `a` on lane `l` at `seq s` is authorized when some admission of `a`
+  has `since(l) <= s` and every removal of `a` that is not causally before that admission
+  has `until(l) >= s`. A removal concurrent with an admission wins. A lane an admission
+  does not name starts at 1, so a member's later starts are authorized; a lane a removal
+  does not name stops at 0, so a removed core's later starts are cut off.
+- `until` is, per lane, the highest `seq` of the removed author that the remover holds or
+  that another current member reported holding in its last durable summary (D98). Records
   above it are stored (so logs stay contiguous) but not projected, and are listed by
   `conflicts`. Counting the reports keeps a gone core's last writes that reached one
   survivor, also when the survivor that removes it has not received them yet. Remove a
   gone core after a sync round between the survivors, so its summaries are current.
 - Any member may invite, admit and remove (no founder rights). A removed core can return
-  only through a fresh pairing; its new admission has a new `since`. Its records below that
+  only through a fresh pairing; its new admission has a new `since`: past every seq of
+  every lane that the joiner reports or the admitter holds of it. Its records below that
   `since` and past its removal stay unauthorized, and they carry nothing: what it still
   holds locally (a session it hosts, a pending edit) it writes again as new records (D105).
 - Removal closes live streams of that peer for that binding at once.
@@ -979,21 +1004,15 @@ automatically, because stopping one may silence the music that is actually playi
 person retires one. Without a partition the second core is refused
 (`session.outputHeldByPeer`). Nothing else waits.
 
-**G. A core restarted from an older copy of its disk can fork its log when the first
-member it hears missed its newest records.** Counterexample (campaign seed 589 under
-`pyxis-fedsim-gen-1`, kept as the plan `restored_disk_hears_a_stale_member_first` in
-`federation/simulation/regressions.rs`): cores A, B and C. A copy of A's disk is taken.
-A writes record r at its seq n + 1, which reaches C only. A's disk is replaced by the
-copy and A restarts; it hears B first, and B never received r, so B's summary says A
-holds n and A may author (D100). A records listen L at seq n + 1. C holds r at that
-position, A and B hold L there; the summaries match in length, so no side sends the
-other its version and no core lists an equivocation. C never gets L, and A and B never
-get r. The operation that must wait: A's records after the restart, until A has heard
-every member that may hold newer records of A, which A cannot identify. Pyxis waits for
-one member, because waiting for every member stops survivors that restart from
-replicating to each other while a gone member is not yet removed. Everything else works:
-A serves, records and plays locally, and every other core's records replicate normally.
-Restore a core's disk only with its node key removed, so it pairs again as a new node.
+**G (closed by D120). A core restarted from an older copy of its disk once forked its
+log.** Counterexample (campaign seed 589 under `pyxis-fedsim-gen-1`, kept as the plan
+`restored_disk_hears_a_stale_member_first` in `federation/simulation/regressions.rs`):
+cores A, B and C. A copy of A's disk is taken. A writes record r, which reaches C only.
+A's disk is replaced by the copy and A restarts; it hears B first, which never received r.
+A records listen L. Before lanes, L took r's position: C never got L, A and B never got r,
+and no core listed the fork. Now A's restart opens a fresh lane, so L sits on it at seq 1;
+C sends r back to A (A's summary of the old lane stops below r) and L reaches C. Every
+record of both starts reaches every core and each listen counts once. Nothing waits.
 
 ## Readiness before retiring a core
 

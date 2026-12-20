@@ -84,13 +84,6 @@ fn found_defects_stay_fixed() {
             describe(&outcome)
         );
         // A documented limit's plan must show exactly that outcome, counted.
-        if name.starts_with("G:") {
-            assert!(
-                outcome.limits.contains_key("G.restoredDiskForkedItsLog"),
-                "{name}: {}",
-                describe(&outcome)
-            );
-        }
         if name.starts_with("B:") {
             assert!(
                 outcome

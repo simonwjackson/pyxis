@@ -126,8 +126,6 @@ impl World {
                     )
                 {
                     self.oracle.limit("C.writeOnlyOnALostDisk");
-                } else if self.forked_by_restore(a, m, &id).await {
-                    self.oracle.limit("G.restoredDiskForkedItsLog");
                 } else {
                     self.oracle.violate(step, "listenCountsOnce", format!("acknowledged listen {id} of account {a} is not on live member c{m} (acked on {:?}, held by {held:?})", acks.iter().map(|x| x.core).collect::<Vec<_>>()));
                 }
@@ -605,41 +603,6 @@ impl World {
                 }
             }
         }
-    }
-}
-
-impl World {
-    /// Limit G: a core restarted from an older copy of its disk heard first a member that
-    /// had missed its newest records (D100 waits for one member), and wrote at log positions
-    /// another member holds with other content. The documented outcome, checked exactly
-    /// on durable state: a holder of the value has it in a record by a restored core at a
-    /// position where member `m` holds another record of that core.
-    pub(super) async fn forked_by_restore(&self, a: usize, m: usize, key: &str) -> bool {
-        let Some(account) = self.accounts[a].key else {
-            return false;
-        };
-        let hex = account.hex();
-        let restored: BTreeSet<String> = self
-            .oracle
-            .restored
-            .iter()
-            .map(|&c| self.node(c).to_string())
-            .collect();
-        let mine = super::ready::durable_records(&self.cores[m].dir, &hex);
-        self.live_members(a)
-            .into_iter()
-            .filter(|&h| h != m)
-            .any(|h| {
-                super::ready::durable_records(&self.cores[h].dir, &hex)
-                    .iter()
-                    .any(|(author, seq, _, k)| {
-                        k == key
-                            && restored.contains(author)
-                            && mine
-                                .iter()
-                                .any(|(a2, s2, _, k2)| a2 == author && s2 == seq && k2 != key)
-                    })
-            })
     }
 }
 

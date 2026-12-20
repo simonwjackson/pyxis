@@ -161,7 +161,15 @@ pub fn plan_with(
     // One offer per version. An origin may announce a version again under its canonical
     // track after a merge; its first manifest stays the offer (the proof every holder
     // stored), whatever key order or alias state a core has.
-    offers.sort_by_key(|o| (o.origin, o.manifest.version.clone(), o.proof.seq));
+    // Lanes of one origin sort in start order (D120), so "first" survives its restarts.
+    offers.sort_by_key(|o| {
+        (
+            o.origin,
+            o.manifest.version.clone(),
+            o.proof.lane,
+            o.proof.seq,
+        )
+    });
     offers.dedup_by(|later, first| {
         later.origin == first.origin && later.manifest.version == first.manifest.version
     });

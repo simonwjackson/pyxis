@@ -15,7 +15,7 @@ use crate::federation::state::State;
 
 use super::world::World;
 
-/// Every (author, seq) of one account in a core's durable federation state.
+/// Every (log, seq) of one account in a core's durable federation state.
 pub(super) fn durable_records(
     dir: &std::path::Path,
     hex: &str,
@@ -28,7 +28,7 @@ pub(super) fn durable_records(
         .iter()
         .filter(|b| b.account.hex() == hex)
         .flat_map(|b| b.log.iter().chain(b.bootstrap.iter()))
-        .map(|r| (r.author.to_string(), r.seq, r.domain.clone(), r.key.clone()))
+        .map(|r| (r.log().to_string(), r.seq, r.domain.clone(), r.key.clone()))
         .collect()
 }
 

@@ -13,11 +13,11 @@ fn plan(seed: u64, cores: u8, steps: Vec<Step>) -> Plan {
     }
 }
 
-/// D100, from seed 83: a core restarted from an older copy of its disk wrote a new listen
-/// at a log position its peer already held with other content. Both sides kept the other
-/// record only as equivocation evidence, so each lost one acknowledged listen. With D100
-/// the restarted core writes no record before it has heard a member, here the one that
-/// holds its newer records. (Seed 83 itself hears a stale member first: limit G.)
+/// D100, then D120, from seed 83: a core restarted from an older copy of its disk wrote a
+/// new listen at a log position its peer already held with other content. Both sides kept
+/// the other record only as equivocation evidence, so each lost one acknowledged listen.
+/// Since D120 every start writes on a fresh lane, so the two records never share a
+/// position and both replicate.
 pub(super) fn restored_disk_forks_its_log() -> Plan {
     plan(
         83,
@@ -131,9 +131,10 @@ pub(super) fn a_client_resend_after_its_core_was_removed_is_exported() -> Plan {
     )
 }
 
-/// Limit G, from seed 589 (generator 1): the restored core hears a member that missed
-/// its newest record first, and forks its log. This plan passes because the oracle checks
-/// exactly the documented outcome and counts it as G; it fails if any other loss appears.
+/// D120, from seed 589 (generator 1), once limit G: the restored core hears first a member
+/// that missed its newest record r (which reached only c2), then records a listen. Before
+/// lanes it wrote that listen at r.s position: c2 never got the listen, c0 and c1 never got
+/// r, and no core listed the fork. Now both records replicate to every member.
 pub(super) fn restored_disk_hears_a_stale_member_first() -> Plan {
     plan(
         589,
@@ -425,7 +426,7 @@ pub(super) fn all() -> Vec<(&'static str, Plan)> {
             a_cut_listen_is_listed_where_it_is_missing(),
         ),
         (
-            "G:restored_disk_hears_a_stale_member_first",
+            "restored_disk_hears_a_stale_member_first",
             restored_disk_hears_a_stale_member_first(),
         ),
         (

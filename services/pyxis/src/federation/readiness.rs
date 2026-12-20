@@ -52,19 +52,19 @@ impl Engine {
                 .filter(|m| m.id != me)
                 .map(|m| m.id)
                 .collect();
-            let covered = |author: &super::records::NodeId, seq: u64| {
+            let covered = |log: &super::records::LogId, seq: u64| {
                 peers.iter().any(|peer| {
                     binding
                         .peer_heads
                         .get(peer)
-                        .and_then(|held| held.get(author))
+                        .and_then(|held| held.get(log))
                         .is_some_and(|held| *held >= seq)
                 })
             };
             let uncovered = binding
                 .log
                 .iter()
-                .filter(|r| !covered(&r.author, r.seq))
+                .filter(|r| !covered(&r.log(), r.seq))
                 .count();
             let unexported = exports
                 .iter()
@@ -86,7 +86,7 @@ impl Engine {
                                 .log
                                 .by_key(domain, key)
                                 .iter()
-                                .any(|r| !covered(&r.author, r.seq))
+                                .any(|r| !covered(&r.log(), r.seq))
                         })
                         .count()
                 })

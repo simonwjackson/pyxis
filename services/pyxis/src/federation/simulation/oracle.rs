@@ -131,8 +131,6 @@ pub(crate) struct Oracle {
     pub retired_ready: BTreeSet<usize>,
     /// Media files a fault corrupted on disk (not the system's doing).
     pub corrupted: BTreeSet<std::path::PathBuf>,
-    /// Cores restored from an old copy of their disk.
-    pub restored: BTreeSet<usize>,
     /// (core, snapshot step, restore step): writes acknowledged in between were rolled back.
     pub rollbacks: Vec<(usize, usize, usize)>,
     pub violations: Vec<Violation>,

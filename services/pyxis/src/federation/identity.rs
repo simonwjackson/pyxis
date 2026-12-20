@@ -18,13 +18,17 @@ pub const SIGNATURE_BYTES: usize = Signature::LENGTH;
 /// Each purpose is one statement shape. Add a variant; never reuse one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
+    /// A record of lane zero, written before lanes (D120).
     Record,
+    /// A record of any other lane: the same fields plus the lane.
+    LaneRecord,
 }
 
 impl Purpose {
     fn domain(self) -> &'static [u8] {
         match self {
             Purpose::Record => b"pyxis/federation/v1/record",
+            Purpose::LaneRecord => b"pyxis/federation/v2/record",
         }
     }
 }

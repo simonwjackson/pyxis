@@ -4,10 +4,10 @@ use super::*;
 use crate::federation::identity::NodeKey;
 use crate::federation::media::values::{Held, Manifest, Released, Value, Withdrawal};
 use crate::federation::media::DOMAIN;
-use crate::federation::records::{AccountKey, Basis, Log};
+use crate::federation::records::{AccountKey, Basis, Lane, Log, Writer};
 
 pub(crate) struct Node {
-    pub key: NodeKey,
+    pub key: Writer,
     _dir: tempfile::TempDir,
 }
 
@@ -15,7 +15,7 @@ impl Node {
     pub fn new() -> Node {
         let dir = tempfile::tempdir().unwrap();
         Node {
-            key: NodeKey::load_or_create(dir.path()).unwrap(),
+            key: Writer::new(NodeKey::load_or_create(dir.path()).unwrap(), Lane::open([])),
             _dir: dir,
         }
     }

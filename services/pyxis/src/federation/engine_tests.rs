@@ -4,10 +4,10 @@ use crate::federation::membership::{admission, DOMAIN as MEMBERSHIP};
 use crate::federation::records::Log;
 use crate::federation::state::Bytes;
 
-fn key() -> (tempfile::TempDir, NodeKey) {
+fn key() -> (tempfile::TempDir, Writer) {
     let dir = tempfile::tempdir().unwrap();
     let key = NodeKey::load_or_create(dir.path()).unwrap();
-    (dir, key)
+    (dir, Writer::new(key, Lane::open([])))
 }
 
 fn export(value: &str) -> Export {
@@ -141,7 +141,7 @@ fn an_own_latest_record_cut_by_a_removal_carries_nothing() {
         b"v".to_vec(),
         &Basis::OwnLatest,
     );
-    assert_eq!(binding.log.append(summary), Appended::Stored);
+    assert_eq!(binding.log.append(summary.clone()), Appended::Stored);
     assert!(carried(&binding, &b.id(), "sessions", &export("v")));
 
     // A removes B below that summary, then pairs B again with a fresh `since`.
@@ -156,7 +156,9 @@ fn an_own_latest_record_cut_by_a_removal_carries_nothing() {
     );
     binding.refresh();
     assert!(!binding.roster.is_member(&b.id()));
-    let again = admission("b", 2, vec![], &binding.log);
+    let mut since = crate::federation::membership::Roster::fresh_since(&binding.log, &b.id());
+    since.raise(Lane::ZERO, 2);
+    let again = admission("b", since, vec![], &binding.log);
     binding.log.write(
         &a,
         account,
@@ -167,7 +169,7 @@ fn an_own_latest_record_cut_by_a_removal_carries_nothing() {
     );
     binding.refresh();
     assert!(binding.roster.is_member(&b.id()));
-    assert!(!binding.roster.authorized(&b.id(), 1));
+    assert!(!binding.roster.allows(&summary));
     assert!(
         !carried(&binding, &b.id(), "sessions", &export("v")),
         "a post-removal record carries nothing"

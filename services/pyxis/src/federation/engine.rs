@@ -24,13 +24,17 @@ use super::library_domain::{LibraryDomain, LibraryEvents};
 use super::listen_domain::ListenDomain;
 use super::media::MediaMirror;
 use super::membership::{self, DOMAIN as MEMBERSHIP};
-use super::records::{heads, AccountKey, Appended, Basis, NodeId, Record, Version};
+use super::records::{
+    heads, AccountKey, Appended, Basis, Lane, LogId, NodeId, Record, Version, Writer,
+};
 use super::session_domain::SessionDomain;
 use super::state::{Binding, State};
 use crate::library::Library;
 
 pub type Fault = String;
 /// Cancellation tokens of live rounds per (peer, account), each with a registration id.
+/// The members heard since this start, and the most of each own lane they reported (D100).
+pub(crate) type Heard = (BTreeSet<NodeId>, BTreeMap<Lane, u64>);
 pub(crate) type LiveRounds = BTreeMap<(NodeId, AccountKey), Vec<(u64, CancellationToken)>>;
 
 /// The running federation of one core. Dropping it stops every task.
@@ -110,6 +114,8 @@ pub struct Engine {
     pub(crate) dir: PathBuf,
     pub(crate) state_dir: PathBuf,
     pub(crate) node: NodeKey,
+    /// The node key and the lane this start writes on (D120).
+    pub(crate) writer: Writer,
     pub(crate) store: Store,
     state: Mutex<State>,
     domains: Vec<Arc<dyn Domain>>,
@@ -130,8 +136,8 @@ pub struct Engine {
     /// The session service, for readiness. Set right after open.
     pub(crate) sessions: OnceLock<Sessions>,
     /// Per account, since this process opened: the members whose summary of this core's
-    /// own log arrived, and the most of that log any of them said it holds (D100).
-    pub(crate) heard: Mutex<BTreeMap<AccountKey, (BTreeSet<NodeId>, u64)>>,
+    /// own logs arrived, and the most of each own lane any of them said it holds (D100).
+    pub(crate) heard: Mutex<BTreeMap<AccountKey, Heard>>,
     /// Per account, the other members this core had when this process opened (D100).
     at_open: BTreeMap<AccountKey, BTreeSet<NodeId>>,
 }
@@ -197,7 +203,17 @@ impl Engine {
         let node = NodeKey::load_or_create(&dir).map_err(|e| format!("node key: {e}"))?;
         let domains = domains(node.id());
         let state = State::load(&dir).map_err(|e| format!("federation state: {e}"))?;
+        // Every start writes on a fresh lane, after every lane of its own this disk holds:
+        // a disk restored from an older copy cannot know the records it wrote after the
+        // copy, so it must never write at their positions (D120).
         let me = node.id();
+        let lane = Lane::open(
+            state
+                .bindings
+                .iter()
+                .flat_map(|b| b.log.lanes(&me).into_keys()),
+        );
+        let writer = Writer::new(node.clone(), lane);
         let at_open = state
             .bindings
             .iter()
@@ -217,6 +233,7 @@ impl Engine {
             dir,
             state_dir,
             node,
+            writer,
             store,
             state: Mutex::new(state),
             domains,
@@ -356,12 +373,21 @@ impl Engine {
         })
     }
 
-    /// A member's summary arrived: it holds `of_me` of this core's own log (D100).
-    pub(crate) fn note_own_log(&self, account: AccountKey, peer: NodeId, of_me: u64) {
+    /// A member's summary arrived: it holds `held` of this core's own lanes (D100).
+    pub(crate) fn note_own_log(
+        &self,
+        account: AccountKey,
+        peer: NodeId,
+        held: &BTreeMap<LogId, u64>,
+    ) {
+        let me = self.id();
         let mut heard = self.heard.lock().expect("heard poisoned");
         let entry = heard.entry(account).or_default();
         entry.0.insert(peer);
-        entry.1 = entry.1.max(of_me);
+        for (log, seq) in held.iter().filter(|(log, _)| log.author == me) {
+            let slot = entry.1.entry(log.lane).or_default();
+            *slot = (*slot).max(*seq);
+        }
     }
 
     /// Whether this core may author a data record for `binding` now (D100). After every start
@@ -385,8 +411,11 @@ impl Engine {
             .collect();
         let heard = self.heard.lock().expect("heard poisoned");
         let (seen, reported) = heard.get(&binding.account).cloned().unwrap_or_default();
-        let own = binding.log.held().get(&me).copied().unwrap_or_default();
-        if (others.is_empty() || !seen.is_disjoint(&others)) && own >= reported {
+        let own = binding.log.lanes(&me);
+        let caught_up = reported
+            .iter()
+            .all(|(lane, seq)| own.get(lane).copied().unwrap_or_default() >= *seq);
+        if (others.is_empty() || !seen.is_disjoint(&others)) && caught_up {
             return Ok(());
         }
         Err("this core has not yet heard a member since it started; it writes no record until one sync round (D100)".into())
@@ -410,7 +439,7 @@ impl Engine {
             exports.extend(values.into_iter().map(|e| (domain.name(), e)));
         }
         let me = self.id();
-        let node = self.node.clone();
+        let writer = &self.writer;
         let written = self.commit(|state| {
             let binding = state.binding_mut(account).ok_or("binding vanished")?;
             if !binding.roster.is_member(&me) || self.may_author(binding).is_err() {
@@ -422,7 +451,7 @@ impl Engine {
                     continue;
                 }
                 binding.log.write(
-                    &node,
+                    writer,
                     *account,
                     domain,
                     &export.key,
@@ -465,7 +494,7 @@ impl Engine {
         domain.validate(key, &value).map_err(|e| e.0)?;
         let parents: Vec<Version> = heads.iter().map(|h| h.version.clone()).collect();
         let me = self.id();
-        let node = self.node.clone();
+        let writer = &self.writer;
         self.commit(|state| {
             let binding = state.binding_mut(account).ok_or("binding vanished")?;
             if !binding.roster.is_member(&me) {
@@ -484,7 +513,7 @@ impl Engine {
                 return Err("the conflict changed; read it again".into());
             }
             binding.log.write(
-                &node,
+                writer,
                 *account,
                 domain_name,
                 key,
@@ -554,15 +583,21 @@ impl Engine {
         let imported = self.commit(|state| {
             let binding = state.binding_mut(account).ok_or("unknown account")?;
             let mut imported = Imported::default();
-            let mut skipped = BTreeSet::new();
+            let mut skipped: BTreeSet<LogId> = BTreeSet::new();
+            // A log that forked in this batch takes nothing more from it: a record above the
+            // fork would extend this core's branch with the other branch's records.
+            let mut forked: BTreeSet<LogId> = BTreeSet::new();
             let mut pending = checked;
             loop {
                 let before = imported.stored;
                 let mut later = Vec::new();
                 for record in pending {
-                    if skipped.contains(&record.author) || !binding.roster.is_known(&record.author)
-                    {
-                        skipped.insert(record.author);
+                    let log = record.log();
+                    if forked.contains(&log) {
+                        continue;
+                    }
+                    if skipped.contains(&log) || !binding.roster.is_known(&record.author) {
+                        skipped.insert(log);
                         later.push(record);
                         continue;
                     }
@@ -577,9 +612,12 @@ impl Engine {
                         }
                         Appended::Held => {}
                         Appended::Gap => {
-                            skipped.insert(record.author);
+                            skipped.insert(log);
                         }
-                        Appended::Equivocation => binding.note_evidence(record),
+                        Appended::Equivocation => {
+                            forked.insert(log);
+                            binding.note_evidence(record);
+                        }
                     }
                 }
                 // A membership record later in this batch can make an earlier author known.
@@ -789,7 +827,7 @@ impl Engine {
             let post_removal: Vec<Value> = binding
                 .log
                 .iter()
-                .filter(|r| !binding.roster.authorized(&r.author, r.seq))
+                .filter(|r| !binding.roster.allows(r))
                 .map(|r| {
                     let value = self
                         .domains
@@ -802,14 +840,14 @@ impl Engine {
                         .log
                         .by_key(&r.domain, &r.key)
                         .iter()
-                        .any(|o| o.value == r.value && binding.roster.authorized(&o.author, o.seq));
-                    json!({ "author": r.author.to_string(), "seq": r.seq, "domain": r.domain, "key": r.key, "value": value, "shown": shown })
+                        .any(|o| o.value == r.value && binding.roster.allows(o));
+                    json!({ "author": r.author.to_string(), "lane": r.lane, "seq": r.seq, "domain": r.domain, "key": r.key, "value": value, "shown": shown })
                 })
                 .collect();
             let equivocations: Vec<Value> = binding
                 .evidence
                 .iter()
-                .map(|r| json!({ "author": r.author.to_string(), "seq": r.seq }))
+                .map(|r| json!({ "author": r.author.to_string(), "lane": r.lane, "seq": r.seq }))
                 .collect();
             json!({
                 "conflicts": heads_out,
@@ -833,7 +871,7 @@ impl Engine {
 /// write is never re-authored because no domain exports what its projector wrote.
 pub(crate) fn carried(binding: &Binding, author: &NodeId, domain: &str, export: &Export) -> bool {
     let records = binding.log.by_key(domain, &export.key);
-    let authorized = |r: &Record| binding.roster.authorized(&r.author, r.seq);
+    let authorized = |r: &Record| binding.roster.allows(r);
     match export.basis {
         Basis::Independent => records
             .iter()
@@ -853,7 +891,7 @@ pub(crate) fn carried(binding: &Binding, author: &NodeId, domain: &str, export: 
 pub(crate) fn authorized_heads<'a>(binding: &Binding, records: &[&'a Record]) -> Vec<&'a Record> {
     let allowed: Vec<&Record> = records
         .iter()
-        .filter(|r| binding.roster.authorized(&r.author, r.seq))
+        .filter(|r| binding.roster.allows(r))
         .copied()
         .collect();
     heads(&allowed)

@@ -25,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 use super::engine::Engine;
 use super::membership::DOMAIN as MEMBERSHIP;
 use super::network::{self, direct_addrs, ROUND_TIMEOUT, SYNC_ALPN};
-use super::records::{AccountKey, NodeId, Record};
+use super::records::{AccountKey, LogId, NodeId, Record};
 use super::transport::{Dialer, Link, StreamEnd};
 use super::wire;
 
@@ -49,7 +49,7 @@ pub(crate) fn forget(engine: &Engine, peer: NodeId, connection: &Connection) {
 enum Frame {
     Hello {
         account: AccountKey,
-        held: BTreeMap<NodeId, u64>,
+        held: BTreeMap<LogId, u64>,
         addrs: Vec<SocketAddr>,
         /// The sender's signed membership records about itself, with their authors'
         /// admissions (D107): a core that admitted the sender again, then went, may be the
@@ -145,7 +145,7 @@ fn note_peer(
     engine: &Engine,
     account: &AccountKey,
     peer: NodeId,
-    held: &BTreeMap<NodeId, u64>,
+    held: &BTreeMap<LogId, u64>,
     addrs: Vec<SocketAddr>,
 ) {
     // A completed hello: the peer counts as reachable for a few intervals. Session
@@ -154,11 +154,7 @@ fn note_peer(
         let window = (engine.config.interval * 5).max(std::time::Duration::from_secs(2));
         sessions.note_contact(&peer.to_string(), crate::ambient::instant() + window);
     }
-    engine.note_own_log(
-        *account,
-        peer,
-        held.get(&engine.id()).copied().unwrap_or_default(),
-    );
+    engine.note_own_log(*account, peer, held);
     engine.with_hints(|state| {
         if !addrs.is_empty() {
             state
@@ -343,7 +339,7 @@ async fn exchange<S, R>(
     engine: &Arc<Engine>,
     peer: NodeId,
     account: AccountKey,
-    their_held: BTreeMap<NodeId, u64>,
+    their_held: BTreeMap<LogId, u64>,
     mut send: S,
     mut recv: R,
     revoked: &CancellationToken,
@@ -361,7 +357,7 @@ where
         let limit = engine.config.round_limit;
         let records = engine.read(|s| {
             s.binding(&account)
-                .map(|b| b.log.above(&have, limit))
+                .map(|b| b.log.above(&have, &BTreeMap::new(), limit))
                 .unwrap_or_default()
         });
         for record in records {

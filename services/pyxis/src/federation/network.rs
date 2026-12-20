@@ -21,7 +21,9 @@ use super::config::Relay;
 use super::engine::Engine;
 use super::records::{AccountKey, NodeId};
 
-pub const SYNC_ALPN: &[u8] = b"pyxis/federation/sync/1";
+/// Version 2: summaries name logs per lane (D120). A core of an earlier build does not
+/// speak it, so the two never misread each other's summaries.
+pub const SYNC_ALPN: &[u8] = b"pyxis/federation/sync/2";
 pub const PAIR_ALPN: &[u8] = b"pyxis/federation/pair/1";
 const MAX_ROUNDS: usize = 16;
 const MAX_PAIRING: usize = 16;

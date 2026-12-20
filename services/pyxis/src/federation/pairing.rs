@@ -9,6 +9,7 @@
 //!
 //! Nothing here infers a grant from an id, a name, an address or an earlier claim.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -25,7 +26,7 @@ use super::engine::{Engine, Fault};
 use super::guard;
 use super::membership::{self, DOMAIN as MEMBERSHIP};
 use super::network::{PAIR_ALPN, PAIR_TIMEOUT};
-use super::records::{heads, AccountKey, Basis, NodeId, Record};
+use super::records::{heads, AccountKey, Basis, Cut, Lane, NodeId, Record};
 use super::state::{now, Binding, Bytes, Invite, Join, JoinPhase, Pending, State};
 use super::transport::{Dialer, Link, StreamEnd};
 use super::wire;
@@ -96,6 +97,9 @@ enum PairRequest {
         proof: Bytes<32>,
         label: String,
         next_seq: u64,
+        /// Next seq per other lane of the joiner (D120). Absent from earlier builds.
+        #[serde(default)]
+        lanes: BTreeMap<Lane, u64>,
         addrs: Vec<SocketAddr>,
     },
     Poll {
@@ -144,7 +148,7 @@ fn put_member(
         .collect();
     let account = binding.account;
     binding.log.write(
-        &engine.node,
+        &engine.writer,
         account,
         MEMBERSHIP,
         &key,
@@ -317,13 +321,25 @@ impl Engine {
         let host = join.host.id;
         let proof = proof(&join.secret, &host, &me, &join.invite);
         let request = if join.phase == JoinPhase::Asking {
-            let next_seq =
-                self.read(|s| s.binding(&join.account).map_or(1, |b| b.log.next_seq(&me)));
+            // Just past every record this core holds of its own, per lane: an admission
+            // authorizes only what it writes from now on.
+            let held = self.read(|s| {
+                s.binding(&join.account)
+                    .map(|b| b.log.lanes(&me))
+                    .unwrap_or_default()
+            });
+            let next_seq = held.get(&Lane::ZERO).map_or(1, |n| n + 1);
+            let lanes = held
+                .into_iter()
+                .filter(|(lane, _)| !lane.is_zero())
+                .map(|(lane, n)| (lane, n + 1))
+                .collect();
             PairRequest::Join {
                 invite: join.invite,
                 proof,
                 label: join.label.clone(),
                 next_seq,
+                lanes,
                 addrs: own_addrs,
             }
         } else {
@@ -481,7 +497,10 @@ impl Engine {
             binding.pending.remove(index);
             let value = membership::admission(
                 &pending.label,
-                pending.since,
+                Cut {
+                    zero: pending.since,
+                    lanes: pending.since_lanes.clone(),
+                },
                 pending.addrs.clone(),
                 &binding.log,
             );
@@ -515,13 +534,16 @@ impl Engine {
                 return Err("that node is not a member".into());
             }
             // What other current members last said they hold of it counts too (D98).
-            let reported = binding
+            let mut reported = Cut::default();
+            for (_, held) in binding
                 .peer_heads
                 .iter()
                 .filter(|(peer, _)| **peer != subject && binding.roster.is_member(peer))
-                .filter_map(|(_, held)| held.get(&subject).copied())
-                .max()
-                .unwrap_or_default();
+            {
+                for (log, seq) in held.iter().filter(|(log, _)| log.author == subject) {
+                    reported.raise(log.lane, *seq);
+                }
+            }
             let value = membership::removal(&subject, &binding.log, reported);
             put_member(self, binding, &subject, value);
             Ok(binding.account)
@@ -573,6 +595,7 @@ impl Engine {
         if let PairRequest::Join {
             label,
             next_seq,
+            lanes,
             addrs,
             ..
         } = request
@@ -595,7 +618,11 @@ impl Engine {
                         return Err("invite already used".into());
                     }
                     slot.used_by = Some(joiner);
-                    let since = next_seq.max(binding.log.next_seq(&joiner)).max(1);
+                    let mut since = membership::Roster::fresh_since(&binding.log, &joiner);
+                    since.raise(Lane::ZERO, next_seq);
+                    for (lane, next) in lanes.into_iter().take(4096) {
+                        since.raise(lane, next);
+                    }
                     binding.pending.push(Pending {
                         invite: invite_id,
                         peer: joiner,
@@ -604,7 +631,8 @@ impl Engine {
                             .filter(|c| !c.is_control())
                             .take(256)
                             .collect(),
-                        since,
+                        since: since.zero,
+                        since_lanes: since.lanes,
                         addrs: addrs.into_iter().take(16).collect(),
                         code: code(&invite.secret, &me, &joiner, &invite_id),
                         expires_at: now() + lifetime,

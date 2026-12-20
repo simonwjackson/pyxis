@@ -285,7 +285,6 @@ impl World {
         let dir = self.cores[c].dir.clone();
         let _ = std::fs::remove_dir_all(&dir);
         if copy_dir(&snapshot, &dir).is_ok() {
-            self.oracle.restored.insert(c);
             self.oracle.rollbacks.push((c, taken, self.step));
             self.oracle.dirty.insert(c);
             self.reopen(c);

@@ -15,7 +15,7 @@ use std::path::Path;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::membership::{Roster, DOMAIN as MEMBERSHIP};
-use super::records::{hex, unhex, AccountKey, Log, NodeId, Record};
+use super::records::{hex, unhex, AccountKey, Lane, Log, LogId, NodeId, Record};
 
 pub const EVIDENCE_LIMIT: usize = 64;
 
@@ -68,7 +68,11 @@ pub struct Pending {
     pub invite: Bytes<16>,
     pub peer: NodeId,
     pub label: String,
+    /// Where the admission starts on the joiner's lane zero.
     pub since: u64,
+    /// Where it starts on the joiner's other lanes (D120); a lane not named starts at 1.
+    #[serde(default)]
+    pub since_lanes: BTreeMap<Lane, u64>,
     pub addrs: Vec<SocketAddr>,
     pub code: String,
     pub expires_at: u64,
@@ -89,7 +93,7 @@ pub struct Binding {
     pub evidence: Vec<Record>,
     /// The last durable summary each peer sent us. Readiness evidence only.
     #[serde(default)]
-    pub peer_heads: BTreeMap<NodeId, BTreeMap<NodeId, u64>>,
+    pub peer_heads: BTreeMap<NodeId, BTreeMap<LogId, u64>>,
     #[serde(default)]
     pub invites: Vec<Invite>,
     #[serde(default)]
@@ -277,12 +281,13 @@ pub fn now() -> u64 {
 mod tests {
     use super::*;
     use crate::federation::identity::NodeKey;
-    use crate::federation::records::Basis;
+    use crate::federation::records::{Basis, Writer};
 
     #[test]
     fn a_saved_state_reloads_with_its_index_and_roster() {
         let dir = tempfile::tempdir().unwrap();
         let key = NodeKey::load_or_create(dir.path()).unwrap();
+        let key = Writer::new(key, Lane::open([]));
         let nonce = Bytes::<32>::random();
         let account = AccountKey::derive(&key.id(), &nonce.0);
         let mut log = Log::default();
@@ -325,7 +330,9 @@ mod tests {
     fn membership_evidence_includes_records_learned_outside_the_log() {
         let dir = tempfile::tempdir().unwrap();
         let founder = NodeKey::load_or_create(&dir.path().join("a")).unwrap();
+        let founder = Writer::new(founder, Lane::open([]));
         let member = NodeKey::load_or_create(&dir.path().join("s")).unwrap();
+        let member = Writer::new(member, Lane::open([]));
         let nonce = Bytes::<32>::random();
         let account = AccountKey::derive(&founder.id(), &nonce.0);
         let mut founder_log = Log::default();

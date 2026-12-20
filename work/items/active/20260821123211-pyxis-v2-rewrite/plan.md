@@ -128,6 +128,20 @@ everything provider-shaped lives at the edge behind a plugin protocol.
     permitted file back from a peer that holds a verified copy (seed 557 under generator
     3: snapshot c0, alias merge, restore c0).
 
+- **Lane compaction (D120).** Every start that writes adds one lane: one more entry in
+  every summary (about 90 bytes of JSON per lane, so a 1 MiB hello frame holds about
+  11,000 lanes across all members of an account) and one more version-vector clock on
+  every key that start writes (about 75 bytes per record; the bound is 4096 clocks per
+  version). A key one core rewrites at every start, such as a long-lived output session
+  summary or account settings, gathers one clock per start: a core restarted once a day
+  reaches the bound after about eleven years, and its records of that key grow by about
+  27 KiB a year. Nothing compacts yet. A future compaction could let a member that holds
+  every record of a closed lane (a lane whose start has ended and whose last record every
+  current member's summary covers) replace that lane's clock in new versions by a signed
+  checkpoint, and drop fully covered lanes from summaries. Until then a record whose version passes 4096
+  clocks is refused by every receiver, with the rest of its batch, and a hello past the
+  frame bound ends the round;
+  a core that restarts many times a day reaches both sooner.
 - **Federation stage 1 limits (M17).** (The refused-listen evidence and the listen
   resolve are built in U71, D58.) The federation state file is rewritten whole per commit and logs are never
   compacted. Pairing and membership need shell access (D44); the public conflict RPC
@@ -506,6 +520,7 @@ Settled. Do not re-open without the user asking.
 | D106 | A new playable file's media-file row and its local candidate are one durable commit (`CandidateRepository::add_file_with_local`), for an import and for a mirror copy. `add_local` alone only names a row an earlier binary left without a candidate | Found by the campaign (seeds 7167 and 13 under generator 3, once peer playback ran over the simulated network): a crash between the two commits of an import left a ready row that the mirror announced and peers listed `atFetch`, while the origin had no candidate, so it never played its own file and peer playback answered 502. Reproducer `an_import_crash_leaves_row_and_candidate_or_neither`; guard `a_local_candidate_is_added_alone_only_to_repair_an_old_row`. Cost: a row an older binary orphaned is repaired only when the mirror publishes that version again; an orphaned original stays unplayable on its origin until it is imported again |
 | D107 | A sync hello carries the sender's signed membership records about itself and their authors' admissions (an optional field; older cores send none). A responder that holds the sender as a known node but not a member learns those records before it judges, so an admission another member wrote reaches it from the admitted core itself | Found by the campaign (seed 2259 under generator 3): c3 removed c1, c1 paired again through c0, and c0 went for good before any other member heard the admission. c1 was a member in its own view; c3 and c4 refused it at every round and sent only the removal, so neither side ever got the other's writes (c3's tag edit never reached c1). Reproducer `a_member_admitted_again_by_a_gone_core_shows_its_admission`. Cost: up to 64 signed records per hello; a node that membership never named is still refused without reading them |
 | D108 | A listed album conflict that the album key alone would name (a collision with another local account's ids) names the album in its reason: title, artist, album id and key; a removal names the ids it removes. A match override's collision names its pair | Found by the campaign (seed 7190 under generator 3): c0, restored from a copy without an album of account P, added the same upstream album to account Q with the same track ids. c1, which holds both accounts, listed `album/<hash>: an album or track id is already used by another local account` with no alternatives: a person could not tell which album was missing. Reproducer `an_album_collision_names_the_album`. Cost: the reason carries this account's own album title; it still never names the other account |
+| D120 | Each start of a core writes on a fresh log lane under the same node identity. A record carries its `lane`; `seq` counts per (author, lane), each lane contiguous from 1; summaries, `peer_heads` and membership `seen` name logs per lane; each (author, lane) counts on its own version-vector clock (lane zero on the author id, any other lane on an id derived from author and lane). A lane is a generation (one past the highest own lane the disk holds) and 32 random bits. Membership `since` and `until` become cuts: the lane-zero fields plus `sinceLanes` and `untilLanes`; a lane an admission does not name starts at 1, a lane a removal does not name stops at 0. A join reports the joiner's next seq per lane. Records, summaries and membership values written before lanes read as lane zero, unchanged byte for byte; a laned record signs under `pyxis/federation/v2/record`. Sync moves to ALPN `pyxis/federation/sync/2`: federation is off by default and no deployment runs with it on, so no running pair of cores is cut apart by the new protocol. Per (origin, version) the first manifest is the first by (lane, seq) | Limit G (campaign seed 589): a core restored from an older copy of its disk wrote at positions its peers held with other content, and D100's wait for one member could not prevent it when that member had missed the newest records. A fresh lane makes the collision impossible without waiting for anyone, and the forgotten records come back through ordinary sync. Comics `write_from` already allocates a distinct clock lane under the same author. Cost: one version-vector entry per start that writes a key, and one summary entry per start that writes anything (no compaction yet, see Deferred); the version bound rises from 256 to 4096 entries; cores of earlier builds and of this one do not sync with each other until all are upgraded; a fresh admission after a removal starts every lane it does not name at 1, so a lane a removed core wrote that neither it nor the admitter holds at pairing time is authorized again |
 
 ---
 
@@ -2854,9 +2869,28 @@ local names, a peer without the second account, seeded operations and faults, an
 checking safety after every step and convergence after the heal, shrinking and replay.
 `just fedsim` runs N seeds on bounded threads; `just fedsim-replay` replays one. The
 regression seeds and the shrunk reproducers run in `test-rust`. Defects found and fixed:
-D98, D99, D100, D101, D102. Limit G documented.
+D98, D99, D100, D101, D102. Limit G documented, then closed by U81.
 
 **Verification:** `just fedsim 0 10000 6` on aka; `cargo test -p pyxis --lib simulation`.
+
+### U81. Per-start log lanes close limit G
+
+**Goal:** every start of a core writes on a fresh lane of its own log (D120), so a core
+restored from an older copy of its disk never writes at a position its peers hold with
+other content, and every record of both starts replicates. Version vectors, summaries,
+membership cuts, pairing and readiness work per lane; stores and membership values of
+earlier builds read as lane zero.
+
+**Test scenarios:** two starts from one disk copy never share a position and a peer holds
+both records; a restored start's edit never supersedes what it forgot; a lane-zero record
+keeps its JSON shape and signed bytes; a removal cuts the removed core's later lanes and
+an admission authorizes the member's later lanes; a membership value from before lanes
+reads as lane zero. The oracle's G allowance is gone, and the seed-589 plan
+`restored_disk_hears_a_stale_member_first` passes without it (it fails on 1301830 once
+the allowance is removed).
+
+**Verification:** `cargo test -p pyxis --lib federation::` on aka; the campaign over
+seeds 0–9999 and 20000–21999 reports no G.
 
 ### Later federation stages (not scheduled)
 
