@@ -283,6 +283,34 @@ impl LocalMediaStore {
         }))
     }
 
+    /// A ready file as a listing states it: the row says ready and a regular file of the
+    /// recorded length is at its path. Reads no bytes and writes nothing, so listing a
+    /// whole library costs one stat per file. Serving ([`Self::ready`]) still verifies the
+    /// digest, touches the access time and quarantines a file whose bytes changed.
+    pub fn listed(
+        &self,
+        account: &AccountId,
+        id: &str,
+    ) -> Result<Option<ReadyMediaFile>, MediaStoreError> {
+        let Some(record) = self
+            .store
+            .get::<MediaFileRecord>(schema::MEDIA_FILES, account, id)?
+        else {
+            return Ok(None);
+        };
+        if record.status != MediaFileStatus::Ready {
+            return Ok(None);
+        }
+        let path = self.root.join(&record.path);
+        let present = fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == record.bytes);
+        Ok(present.then_some(ReadyMediaFile {
+            id: record.id,
+            absolute_path: path,
+            bytes: record.bytes,
+            format: record.format,
+        }))
+    }
+
     pub fn touch(
         &self,
         account: &AccountId,

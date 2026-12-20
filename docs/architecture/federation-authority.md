@@ -449,6 +449,8 @@ after step 3, so candidate resolution, listings, the output path and `/stream` s
 set, a manifest or a partial is never listed as playable, and a peer that never answers
 delays nothing. A track with no playable candidate here is `unavailable`. The
 quality-first rule that ranks provider candidates is unchanged (`resolve_best`).
+A listing checks a local file by its ready row and one stat, and reads no media bytes;
+only serving verifies the digest and quarantines a changed file (D84).
 
 ## Client outboxes and snapshots
 

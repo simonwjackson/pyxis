@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 
+use pyxis::db::schema;
 use pyxis::db::store::{AccountId, Store};
 use pyxis::media::{
     Fidelity, LocalCandidateInput, Media, MediaFileStatus, PluginCandidateInput, ResolveOutcome,
@@ -325,6 +326,67 @@ fn eviction_removes_the_lru_file_but_never_a_pinned_file() {
     assert!(media.local_exists(&account, &pinned.media_file_id).unwrap());
     assert!(!media.local_exists(&account, &old.media_file_id).unwrap());
     assert!(media.local_exists(&account, &recent.media_file_id).unwrap());
+}
+
+/// A listing (`resolve_many`, behind every album and track listing) states which candidate
+/// `/stream` would pick from the row and one stat, without reading the file's bytes and
+/// without writing its row. Before this, every listed track hashed its whole file and wrote
+/// an access time: 3,832 tracks over 53 GB of real media took more than 300 s per listing.
+/// Serving still verifies the digest and quarantines a tampered file.
+#[test]
+fn a_listing_reads_no_media_bytes_and_writes_no_row() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = Store::open(dir.path()).expect("open store");
+    let media = Media::open(store.clone()).expect("open media");
+    let account = AccountId::new("account-a");
+    let source = dir.path().join("track.flac");
+    fs::write(&source, b"original audio").expect("source");
+    let imported = media
+        .import_local_candidate(
+            &account,
+            "track-1",
+            &source,
+            LocalCandidateInput::lossless("flac", false),
+            "device-a",
+        )
+        .expect("import");
+    // Same length, other bytes: only a digest can tell.
+    fs::write(&imported.absolute_path, b"tampered audio").expect("tamper");
+    let row = |store: &Store| {
+        store
+            .get::<serde_json::Value>(schema::MEDIA_FILES, &account, &imported.media_file_id)
+            .expect("row")
+    };
+    let before = row(&store);
+
+    let mut listed = media
+        .resolve_many(&account, ["track-1"], &BTreeSet::new())
+        .expect("list");
+
+    assert!(matches!(
+        listed
+            .remove("track-1")
+            .and_then(ResolveOutcome::ready)
+            .map(|c| c.location),
+        Some(ResolvedLocation::Local { .. })
+    ));
+    assert_eq!(row(&store), before, "a listing wrote the media row");
+    assert!(
+        imported.absolute_path.exists(),
+        "a listing quarantined the file"
+    );
+
+    // Serving reads the bytes, refuses them and quarantines the file.
+    let served = media
+        .resolve(&account, "track-1", &BTreeSet::new())
+        .expect("resolve");
+    assert_eq!(served, ResolveOutcome::Unavailable);
+    assert_eq!(
+        media
+            .local_status(&account, &imported.media_file_id)
+            .expect("status"),
+        Some(MediaFileStatus::Quarantined)
+    );
 }
 
 #[test]

@@ -299,7 +299,7 @@ impl CandidateRepository {
         if candidate.track_id != track_id {
             return Ok(ResolveOutcome::Unavailable);
         }
-        resolve_candidate(candidate, account, live_plugin_ids, local)
+        resolve_candidate(candidate, account, live_plugin_ids, local, Check::Serve)
     }
 
     pub fn resolve(
@@ -317,12 +317,15 @@ impl CandidateRepository {
             account,
             live_plugin_ids,
             local,
+            Check::Serve,
         )
     }
 
-    /// Resolves many tracks with one read of the candidates and settings. Each requested id
-    /// gets the outcome `resolve` would return for it now; an id with no candidate is
-    /// `Unavailable`.
+    /// Resolves many tracks for a listing, with one read of the candidates and settings.
+    /// Each requested id gets the candidate `resolve` would pick from the same candidates;
+    /// an id with no candidate is `Unavailable`. A local file counts when its row is ready
+    /// and a file of its length is present: a listing reads no media bytes and writes no
+    /// row (D84), so a file whose bytes changed is found out, and quarantined, by `/stream`.
     pub fn resolve_many<'a>(
         &self,
         account: &AccountId,
@@ -352,6 +355,7 @@ impl CandidateRepository {
                     account,
                     live_plugin_ids,
                     local,
+                    Check::List,
                 )?;
                 Ok((track_id, outcome))
             })
@@ -480,6 +484,7 @@ fn resolve_best(
     account: &AccountId,
     live_plugin_ids: &BTreeSet<String>,
     local: &LocalMediaStore,
+    check: Check,
 ) -> Result<ResolveOutcome, CandidateError> {
     let priority = |candidate: &MediaCandidate| match &candidate.location {
         CandidateLocation::Plugin { plugin_id, .. } => source_priority
@@ -499,7 +504,7 @@ fn resolve_best(
 
     for candidate in candidates {
         if let ResolveOutcome::Ready(candidate) =
-            resolve_candidate(candidate, account, live_plugin_ids, local)?
+            resolve_candidate(candidate, account, live_plugin_ids, local, check)?
         {
             return Ok(ResolveOutcome::Ready(candidate));
         }
@@ -508,11 +513,21 @@ fn resolve_best(
     Ok(ResolveOutcome::Unavailable)
 }
 
+/// How much a resolution checks a local file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Check {
+    /// Playback: verify the digest, touch the access time, quarantine changed bytes.
+    Serve,
+    /// A listing: the ready row and a file of its length; no bytes read, no write (D84).
+    List,
+}
+
 fn resolve_candidate(
     candidate: MediaCandidate,
     account: &AccountId,
     live_plugin_ids: &BTreeSet<String>,
     local: &LocalMediaStore,
+    check: Check,
 ) -> Result<ResolveOutcome, CandidateError> {
     let location = match &candidate.location {
         CandidateLocation::Plugin {
@@ -524,7 +539,11 @@ fn resolve_candidate(
         },
         CandidateLocation::Plugin { .. } => return Ok(ResolveOutcome::Unavailable),
         CandidateLocation::Local { media_file_id } => {
-            let Some(file) = local.ready(account, media_file_id)? else {
+            let file = match check {
+                Check::Serve => local.ready(account, media_file_id)?,
+                Check::List => local.listed(account, media_file_id)?,
+            };
+            let Some(file) = file else {
                 return Ok(ResolveOutcome::Unavailable);
             };
             ResolvedLocation::Local {
