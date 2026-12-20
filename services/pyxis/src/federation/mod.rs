@@ -2,7 +2,8 @@
 //!
 //! Each core is usable alone. Pairing another core for one local account adds a peer for
 //! that account; there is no primary. The authority rules for every collection live in
-//! `docs/architecture/federation-authority.md`.
+//! `docs/architecture/federation-authority.md`; this module implements stage 1 (the
+//! listen journal) and the interface later domains plug into.
 //!
 //! Layout:
 //! - [`config`]: opt-in configuration. With `PYXIS_FEDERATION` unset nothing here runs.
@@ -11,15 +12,29 @@
 //! - [`membership`]: admission and removal values and the authorization rule.
 //! - [`state`]: the crash-safe federation state file.
 //! - [`domain`]: the [`domain::Domain`] trait a replicated domain implements.
+//! - [`engine`]: the background loop: export, rounds, joins, projection.
+//! - [`pairing`], [`sync`], [`network`], [`wire`]: the peer protocol over iroh.
+//! - [`control`]: the operator socket and the `pyxis federation` CLI.
 //! - [`guard`]: the auto-claim marker that `accounts` reads; it imports nothing above it.
+//!
+//! Threading: the engine runs on the server's Tokio runtime. Disk commits and ProseQL work
+//! run on the blocking pool. No lock is held across a network await.
 
 pub mod config;
+pub mod control;
 pub mod domain;
+pub mod engine;
 pub mod guard;
 pub mod identity;
 pub mod membership;
+mod network;
+mod pairing;
+mod readiness;
 pub mod records;
 pub mod state;
+mod sync;
+mod wire;
 
 pub use config::FederationConfig;
+pub use engine::Federation;
 pub use records::{AccountKey, NodeId, Record, Version};

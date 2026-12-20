@@ -76,6 +76,10 @@ impl NodeKey {
         self.secret.public()
     }
 
+    pub(crate) fn secret(&self) -> SecretKey {
+        self.secret.clone()
+    }
+
     pub fn sign(&self, purpose: Purpose, message: &[u8]) -> [u8; SIGNATURE_BYTES] {
         self.secret.sign(&framed(purpose, message)).to_bytes()
     }

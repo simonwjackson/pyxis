@@ -1,0 +1,380 @@
+//! One sync round per (peer, account) on one bidirectional QUIC stream (D46).
+//!
+//! 1. The initiator, which only dials members, sends `Hello` with its held summary.
+//! 2. The responder checks that the authenticated peer is a current member. If not, it
+//!    sends `Denied` with the signed membership records about that peer, so a removed
+//!    core learns its removal, and nothing else.
+//! 3. Each side sends the records above the other's summary, per author in seq order,
+//!    then `End`. The receiver stores and fsyncs each batch, then projects it.
+//!
+//! No acknowledgement and no send cursor: the next round starts again from durable
+//! summaries, so a lost answer or a restart mid-round only repeats work. A local
+//! revocation cancels the round at once.
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+use iroh::endpoint::{Connection, RecvStream, SendStream};
+use serde::{Deserialize, Serialize};
+use tokio::sync::Semaphore;
+use tokio_util::sync::CancellationToken;
+
+use super::engine::Engine;
+use super::membership::DOMAIN as MEMBERSHIP;
+use super::network::{self, direct_addrs, ROUND_TIMEOUT, SYNC_ALPN};
+use super::records::{AccountKey, NodeId, Record};
+use super::wire;
+
+const BATCH: usize = 64;
+const STREAMS_PER_CONNECTION: usize = 8;
+const HELLO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+fn forget(engine: &Engine, peer: NodeId, connection: &Connection) {
+    let mut cached = engine.connections.lock().expect("connections poisoned");
+    if cached
+        .get(&peer)
+        .is_some_and(|c| c.stable_id() == connection.stable_id())
+    {
+        cached.remove(&peer);
+    }
+    connection.close(0u32.into(), b"silent");
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "frame", rename_all = "camelCase")]
+enum Frame {
+    Hello {
+        account: AccountKey,
+        held: BTreeMap<NodeId, u64>,
+        addrs: Vec<SocketAddr>,
+    },
+    Denied {
+        evidence: Vec<Record>,
+    },
+    Record {
+        record: Record,
+    },
+    End,
+}
+
+/// A registered live round; dropping it unregisters.
+struct Live<'a> {
+    engine: &'a Engine,
+    key: (NodeId, AccountKey),
+    id: u64,
+    token: CancellationToken,
+}
+
+impl<'a> Live<'a> {
+    fn register(engine: &'a Engine, peer: NodeId, account: AccountKey) -> Self {
+        let id = engine.live_ids.fetch_add(1, Ordering::Relaxed);
+        let token = CancellationToken::new();
+        engine
+            .live
+            .lock()
+            .expect("live rounds poisoned")
+            .entry((peer, account))
+            .or_default()
+            .push((id, token.clone()));
+        Live {
+            engine,
+            key: (peer, account),
+            id,
+            token,
+        }
+    }
+}
+
+impl Drop for Live<'_> {
+    fn drop(&mut self) {
+        let mut live = self.engine.live.lock().expect("live rounds poisoned");
+        if let Some(tokens) = live.get_mut(&self.key) {
+            tokens.retain(|(id, _)| *id != self.id);
+            if tokens.is_empty() {
+                live.remove(&self.key);
+            }
+        }
+    }
+}
+
+fn authorized(engine: &Engine, account: &AccountKey, peer: &NodeId) -> bool {
+    let me = engine.id();
+    engine.read(|s| {
+        s.binding(account)
+            .is_some_and(|b| b.roster.is_member(&me) && b.roster.is_member(peer))
+    })
+}
+
+fn hello(engine: &Engine, account: AccountKey) -> Frame {
+    let held = engine.read(|s| {
+        s.binding(&account)
+            .map(|b| b.log.held())
+            .unwrap_or_default()
+    });
+    let addrs = engine.endpoint.get().map(direct_addrs).unwrap_or_default();
+    Frame::Hello {
+        account,
+        held,
+        addrs,
+    }
+}
+
+/// Peer hints stay in memory and reach disk with the next commit.
+fn note_peer(
+    engine: &Engine,
+    account: &AccountKey,
+    peer: NodeId,
+    held: &BTreeMap<NodeId, u64>,
+    addrs: Vec<SocketAddr>,
+) {
+    engine.with_hints(|state| {
+        if !addrs.is_empty() {
+            state
+                .addresses
+                .insert(peer, addrs.into_iter().take(16).collect());
+        }
+        if let Some(binding) = state.binding_mut(account) {
+            binding.peer_heads.insert(peer, held.clone());
+        }
+    });
+}
+
+async fn connection(engine: &Engine, peer: NodeId) -> Result<Connection, String> {
+    let cached = engine
+        .connections
+        .lock()
+        .expect("connections poisoned")
+        .get(&peer)
+        .filter(|c| c.close_reason().is_none())
+        .cloned();
+    if let Some(connection) = cached {
+        return Ok(connection);
+    }
+    let connection = network::dial(engine, peer, SYNC_ALPN).await?;
+    engine
+        .connections
+        .lock()
+        .expect("connections poisoned")
+        .insert(peer, connection.clone());
+    Ok(connection)
+}
+
+pub async fn initiate(
+    engine: &Arc<Engine>,
+    peer: NodeId,
+    account: AccountKey,
+) -> Result<(), String> {
+    if !authorized(engine, &account, &peer) {
+        return Ok(());
+    }
+    let connection = connection(engine, peer).await?;
+    let live = Live::register(engine, peer, account);
+    // A cached connection to a peer that restarted can look open until QUIC idles it
+    // out. A silent Hello drops it, so the next round dials afresh.
+    let opened = tokio::time::timeout(HELLO_TIMEOUT, async {
+        let (mut send, mut recv) = connection.open_bi().await.map_err(|e| e.to_string())?;
+        wire::send(&mut send, &hello(engine, account))
+            .await
+            .map_err(|e| e.to_string())?;
+        let answer: Frame = wire::receive(&mut recv).await.map_err(|e| e.to_string())?;
+        Ok::<_, String>((send, recv, answer))
+    })
+    .await;
+    let (send, recv, answer) = match opened {
+        Ok(Ok(opened)) => opened,
+        failed => {
+            forget(engine, peer, &connection);
+            return Err(match failed {
+                Ok(Err(error)) => error,
+                _ => "peer did not answer hello".into(),
+            });
+        }
+    };
+    match answer {
+        Frame::Hello {
+            account: answered,
+            held,
+            addrs,
+        } if answered == account => {
+            note_peer(engine, &account, peer, &held, addrs);
+            exchange(engine, peer, account, held, send, recv, &live.token).await
+        }
+        Frame::Denied { evidence } => {
+            let evidence: Vec<Record> = evidence
+                .into_iter()
+                .filter(|r| r.domain == MEMBERSHIP && r.account == account && r.check().is_ok())
+                .take(64)
+                .collect();
+            if evidence.is_empty() {
+                return Ok(());
+            }
+            let worker = engine.clone();
+            tokio::task::spawn_blocking(move || worker.learn(&account, evidence))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        _ => Err("peer answered out of protocol".into()),
+    }
+}
+
+/// Serve the streams of one incoming connection.
+pub async fn serve(engine: Arc<Engine>, connection: Connection) {
+    let peer = connection.remote_id();
+    let streams = Arc::new(Semaphore::new(STREAMS_PER_CONNECTION));
+    let mut tasks = tokio::task::JoinSet::new();
+    loop {
+        let accepted = tokio::select! {
+            accepted = connection.accept_bi() => accepted,
+            Some(_) = tasks.join_next() => continue,
+        };
+        let Ok((send, recv)) = accepted else { break };
+        let Ok(permit) = streams.clone().try_acquire_owned() else {
+            continue;
+        };
+        let engine = engine.clone();
+        tasks.spawn(async move {
+            let _permit = permit;
+            if let Ok(Err(error)) =
+                tokio::time::timeout(ROUND_TIMEOUT, respond(&engine, peer, send, recv)).await
+            {
+                tracing::debug!(%peer, %error, "federation round ended");
+            }
+        });
+    }
+}
+
+async fn respond(
+    engine: &Arc<Engine>,
+    peer: NodeId,
+    mut send: SendStream,
+    mut recv: RecvStream,
+) -> Result<(), String> {
+    let Frame::Hello {
+        account,
+        held,
+        addrs,
+    } = wire::receive(&mut recv).await.map_err(|e| e.to_string())?
+    else {
+        return Err("expected hello".into());
+    };
+    if !authorized(engine, &account, &peer) {
+        // Only to a node that membership names: its own records, and the admissions of
+        // their authors, so it can check a removal by a member it never met.
+        let evidence: Vec<Record> = engine.read(|s| {
+            let Some(binding) = s
+                .binding(&account)
+                .filter(|b| b.roster.is_member(&engine.id()))
+            else {
+                return Vec::new();
+            };
+            let own: Vec<Record> = binding
+                .log
+                .by_key(MEMBERSHIP, &peer.to_string())
+                .into_iter()
+                .cloned()
+                .collect();
+            let authors: std::collections::BTreeSet<NodeId> =
+                own.iter().map(|r| r.author).collect();
+            let chain = authors
+                .iter()
+                .filter(|author| **author != peer)
+                .flat_map(|author| binding.log.by_key(MEMBERSHIP, &author.to_string()))
+                .cloned();
+            own.iter().cloned().chain(chain).take(64).collect()
+        });
+        wire::send(&mut send, &Frame::Denied { evidence })
+            .await
+            .map_err(|e| e.to_string())?;
+        let _ = send.finish();
+        return Ok(());
+    }
+    let live = Live::register(engine, peer, account);
+    note_peer(engine, &account, peer, &held, addrs);
+    wire::send(&mut send, &hello(engine, account))
+        .await
+        .map_err(|e| e.to_string())?;
+    exchange(engine, peer, account, held, send, recv, &live.token).await
+}
+
+async fn exchange(
+    engine: &Arc<Engine>,
+    peer: NodeId,
+    account: AccountKey,
+    their_held: BTreeMap<NodeId, u64>,
+    mut send: SendStream,
+    mut recv: RecvStream,
+    revoked: &CancellationToken,
+) -> Result<(), String> {
+    let push = async {
+        let have = if engine.config.replay_all {
+            BTreeMap::new()
+        } else {
+            their_held
+        };
+        let limit = engine.config.round_limit;
+        let records = engine.read(|s| {
+            s.binding(&account)
+                .map(|b| b.log.above(&have, limit))
+                .unwrap_or_default()
+        });
+        for record in records {
+            if !engine.config.send_delay.is_zero() {
+                tokio::time::sleep(engine.config.send_delay).await;
+            }
+            wire::send(&mut send, &Frame::Record { record })
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        wire::send(&mut send, &Frame::End)
+            .await
+            .map_err(|e| e.to_string())?;
+        send.finish().map_err(|e| e.to_string())
+    };
+    let pull = async {
+        let mut batch = Vec::new();
+        loop {
+            match wire::receive(&mut recv).await.map_err(|e| e.to_string())? {
+                Frame::Record { record } => {
+                    batch.push(record);
+                    if batch.len() >= BATCH {
+                        commit_batch(engine, peer, account, std::mem::take(&mut batch)).await?;
+                    }
+                }
+                Frame::End => return commit_batch(engine, peer, account, batch).await,
+                _ => return Err("peer sent a frame out of protocol".to_string()),
+            }
+        }
+    };
+    tokio::select! {
+        () = revoked.cancelled() => Err("peer lost membership".into()),
+        result = async { tokio::try_join!(push, pull) } => result.map(|_| ()),
+    }
+}
+
+/// Store, then project. The sender must still be a member at commit time.
+async fn commit_batch(
+    engine: &Arc<Engine>,
+    peer: NodeId,
+    account: AccountKey,
+    batch: Vec<Record>,
+) -> Result<(), String> {
+    if batch.is_empty() {
+        return Ok(());
+    }
+    if !authorized(engine, &account, &peer) {
+        return Err("peer lost membership".into());
+    }
+    let worker = engine.clone();
+    let imported = tokio::task::spawn_blocking(move || worker.import(&account, batch))
+        .await
+        .map_err(|e| e.to_string())??;
+    if !imported.keys.is_empty() {
+        let worker = engine.clone();
+        tokio::task::spawn_blocking(move || worker.project(&account, &imported.keys))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}

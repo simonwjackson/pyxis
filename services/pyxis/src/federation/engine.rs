@@ -1,0 +1,544 @@
+//! The federation engine: durable state, export, import, projection and the background
+//! loop that drives rounds and joins.
+//!
+//! Every method that touches disk or ProseQL is synchronous and runs on the blocking
+//! pool. The state lock is a std mutex held only for in-memory work and the state save;
+//! it is never held across a network await or a ProseQL call.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
+
+use crate::db::store::{AccountId, Store};
+
+use super::config::FederationConfig;
+use super::domain::{Domain, Head, Projection};
+use super::identity::NodeKey;
+use super::membership::{self, DOMAIN as MEMBERSHIP};
+use super::records::{heads, AccountKey, Appended, NodeId, Record};
+use super::state::{Binding, State};
+
+pub type Fault = String;
+/// Cancellation tokens of live rounds per (peer, account), each with a registration id.
+pub(crate) type LiveRounds = BTreeMap<(NodeId, AccountKey), Vec<(u64, CancellationToken)>>;
+
+/// The running federation of one core. Dropping it stops every task.
+pub struct Federation {
+    stop: CancellationToken,
+    engine: Arc<OnceLock<Arc<Engine>>>,
+}
+
+impl Drop for Federation {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+
+impl Federation {
+    /// Start in the background and return at once. Local startup never waits for key
+    /// loading, the endpoint, a dial or a peer. A failure is logged and leaves the core
+    /// serving without federation.
+    pub fn start(config: FederationConfig, store: Store) -> Federation {
+        let stop = CancellationToken::new();
+        let slot: Arc<OnceLock<Arc<Engine>>> = Arc::default();
+        let (task_stop, task_slot) = (stop.clone(), slot.clone());
+        tokio::spawn(async move {
+            // Replicated domains register here (see `domain.rs`).
+            let domains: Vec<Arc<dyn Domain>> = Vec::new();
+            let opened =
+                tokio::task::spawn_blocking(move || Engine::open(config, store, domains)).await;
+            let engine = match opened {
+                Ok(Ok(engine)) => Arc::new(engine),
+                Ok(Err(error)) => return tracing::error!(%error, "federation did not start"),
+                Err(error) => return tracing::error!(%error, "federation did not start"),
+            };
+            let _ = task_slot.set(engine.clone());
+            tracing::info!(node = %engine.node.id(), "federation started");
+            super::network::run(engine, task_stop).await;
+        });
+        Federation { stop, engine: slot }
+    }
+
+    /// The engine once it has opened; `None` while starting or after a start failure.
+    pub fn engine(&self) -> Option<Arc<Engine>> {
+        self.engine.get().cloned()
+    }
+}
+
+pub struct Engine {
+    pub(crate) config: FederationConfig,
+    pub(crate) dir: PathBuf,
+    pub(crate) state_dir: PathBuf,
+    pub(crate) node: NodeKey,
+    pub(crate) store: Store,
+    state: Mutex<State>,
+    domains: Vec<Arc<dyn Domain>>,
+    /// Projection conflicts from the latest pass, per (account, domain, key).
+    conflicts: Mutex<BTreeMap<(AccountKey, String, String), String>>,
+    /// Live rounds per (peer, account), cancelled when the peer loses membership.
+    pub(crate) live: Mutex<LiveRounds>,
+    pub(crate) live_ids: std::sync::atomic::AtomicU64,
+    /// Outgoing connections per peer, reused across rounds.
+    pub(crate) connections: Mutex<BTreeMap<NodeId, iroh::endpoint::Connection>>,
+    pub(crate) endpoint: OnceLock<iroh::Endpoint>,
+    pub(crate) wake: tokio::sync::Notify,
+    /// One join attempt at a time, so an explicit `join` and the background poll never
+    /// hold two pairing streams to one inviter.
+    pub(crate) joining: tokio::sync::Mutex<()>,
+}
+
+/// What an import did.
+#[derive(Debug, Default)]
+pub struct Imported {
+    pub stored: usize,
+    pub keys: BTreeSet<(String, String)>,
+    pub membership: bool,
+}
+
+impl Engine {
+    fn open(
+        config: FederationConfig,
+        store: Store,
+        domains: Vec<Arc<dyn Domain>>,
+    ) -> Result<Engine, Fault> {
+        let state_dir = store.state_dir().to_path_buf();
+        let dir = state_dir.join("federation");
+        let node = NodeKey::load_or_create(&dir).map_err(|e| format!("node key: {e}"))?;
+        let state = State::load(&dir).map_err(|e| format!("federation state: {e}"))?;
+        let engine = Engine {
+            config,
+            dir,
+            state_dir,
+            node,
+            store,
+            state: Mutex::new(state),
+            domains,
+            conflicts: Mutex::default(),
+            live: Mutex::default(),
+            live_ids: Default::default(),
+            connections: Mutex::default(),
+            endpoint: OnceLock::new(),
+            wake: tokio::sync::Notify::new(),
+            joining: tokio::sync::Mutex::new(()),
+        };
+        // Projection after commit: a crash between an import and its projection leaves
+        // durable records that this pass applies.
+        for account in engine.accounts() {
+            engine.project_all(&account);
+        }
+        Ok(engine)
+    }
+
+    pub fn id(&self) -> NodeId {
+        self.node.id()
+    }
+
+    pub(crate) fn domains(&self) -> &[Arc<dyn Domain>] {
+        &self.domains
+    }
+
+    /// Node, address, bindings with members, and outgoing joins.
+    pub fn status(&self) -> Value {
+        let me = self.id();
+        let addr = self.endpoint.get().map(super::network::own_addr);
+        self.read(|s| {
+            let bindings: Vec<Value> = s
+                .bindings
+                .iter()
+                .map(|b| {
+                    let members: Vec<Value> = b
+                        .roster
+                        .members()
+                        .iter()
+                        .map(|m| json!({ "node": m.id.to_string(), "label": m.label, "self": m.id == me }))
+                        .collect();
+                    let removed: Vec<String> = b.roster.removed().iter().map(ToString::to_string).collect();
+                    let pending: Vec<Value> = b
+                        .pending
+                        .iter()
+                        .filter(|p| !p.refused && p.expires_at > super::state::now())
+                        .map(|p| json!({ "node": p.peer.to_string(), "label": p.label, "expiresAt": p.expires_at }))
+                        .collect();
+                    json!({
+                        "localAccount": b.local,
+                        "account": b.account.hex(),
+                        "member": b.roster.is_member(&me),
+                        "members": members,
+                        "removed": removed,
+                        "pending": pending,
+                        "records": b.log.len(),
+                    })
+                })
+                .collect();
+            let joins: Vec<Value> = s
+                .joins
+                .iter()
+                .map(|j| json!({ "localAccount": j.local, "host": j.host.id.to_string(), "phase": j.phase, "code": j.code }))
+                .collect();
+            json!({
+                "node": me.to_string(),
+                "addrs": addr.map(|a| a.ip_addrs().map(ToString::to_string).collect::<Vec<_>>()),
+                "bindings": bindings,
+                "joins": joins,
+            })
+        })
+    }
+
+    pub(crate) fn domain(&self, name: &str) -> Option<Arc<dyn Domain>> {
+        self.domains.iter().find(|d| d.name() == name).cloned()
+    }
+
+    /// Read the state under its lock.
+    pub(crate) fn read<R>(&self, f: impl FnOnce(&State) -> R) -> R {
+        f(&self.state.lock().expect("federation state poisoned"))
+    }
+
+    /// Change routing hints in memory only; they reach disk with the next commit.
+    pub(crate) fn with_hints(&self, f: impl FnOnce(&mut State)) {
+        f(&mut self.state.lock().expect("federation state poisoned"));
+    }
+
+    /// Change the state and save it. On an error from `f` or from the save, the
+    /// in-memory state is reloaded from disk, so memory never runs ahead of the file.
+    pub(crate) fn commit<R>(
+        &self,
+        f: impl FnOnce(&mut State) -> Result<R, Fault>,
+    ) -> Result<R, Fault> {
+        let mut state = self.state.lock().expect("federation state poisoned");
+        let result = f(&mut state).and_then(|value| {
+            state
+                .save(&self.dir)
+                .map(|()| value)
+                .map_err(|e| format!("save federation state: {e}"))
+        });
+        if result.is_err() {
+            match State::load(&self.dir) {
+                Ok(fresh) => *state = fresh,
+                Err(error) => tracing::error!(%error, "federation state reload failed"),
+            }
+        }
+        result
+    }
+
+    pub(crate) fn accounts(&self) -> Vec<AccountKey> {
+        self.read(|s| s.bindings.iter().map(|b| b.account).collect())
+    }
+
+    /// Bindings where this core is still a member.
+    pub(crate) fn active(&self) -> Vec<(AccountKey, String)> {
+        let me = self.id();
+        self.read(|s| {
+            s.bindings
+                .iter()
+                .filter(|b| b.roster.is_member(&me))
+                .map(|b| (b.account, b.local.clone()))
+                .collect()
+        })
+    }
+
+    /// Write a record for every exported local value that no head and no stored
+    /// unauthorized record already carries.
+    pub(crate) fn export(&self, account: &AccountKey) -> Result<usize, Fault> {
+        let Some(local) = self.read(|s| s.binding(account).map(|b| b.local.clone())) else {
+            return Ok(0);
+        };
+        let local_id = AccountId::new(&local);
+        let mut exports = Vec::new();
+        for domain in &self.domains {
+            let values = domain.export(&local_id).map_err(|e| e.0)?;
+            exports.extend(values.into_iter().map(|e| (domain.name(), e)));
+        }
+        let me = self.id();
+        let node = self.node.clone();
+        self.commit(|state| {
+            let binding = state.binding_mut(account).ok_or("binding vanished")?;
+            if !binding.roster.is_member(&me) {
+                return Ok(0);
+            }
+            let mut written = 0;
+            for (domain, export) in exports {
+                let records = binding.log.by_key(domain, &export.key);
+                let carried = records.iter().any(|r| {
+                    r.value == export.value && !binding.roster.authorized(&r.author, r.seq)
+                }) || authorized_heads(binding, &records)
+                    .iter()
+                    .any(|r| r.value == export.value);
+                if carried {
+                    continue;
+                }
+                binding.log.write(
+                    &node,
+                    *account,
+                    domain,
+                    &export.key,
+                    export.value,
+                    &export.basis,
+                );
+                written += 1;
+            }
+            Ok(written)
+        })
+    }
+
+    /// Verify and store records from a member. Unknown authors are skipped (with the
+    /// rest of their records in this batch) until their admission arrives.
+    pub(crate) fn import(
+        &self,
+        account: &AccountKey,
+        records: Vec<Record>,
+    ) -> Result<Imported, Fault> {
+        let mut checked = Vec::with_capacity(records.len());
+        for record in records {
+            if record.account != *account || record.check().is_err() {
+                return Err("peer sent an invalid record".into());
+            }
+            if record.domain == MEMBERSHIP {
+                if membership::MemberValue::decode(&record.value).is_none()
+                    || record.key.parse::<NodeId>().is_err()
+                {
+                    return Err("peer sent an invalid membership record".into());
+                }
+            } else if let Some(domain) = self.domain(&record.domain) {
+                domain
+                    .validate(&record.key, &record.value)
+                    .map_err(|e| e.0)?;
+            }
+            checked.push(record);
+        }
+        let imported = self.commit(|state| {
+            let binding = state.binding_mut(account).ok_or("unknown account")?;
+            let mut imported = Imported::default();
+            let mut skipped = BTreeSet::new();
+            let mut pending = checked;
+            loop {
+                let before = imported.stored;
+                let mut later = Vec::new();
+                for record in pending {
+                    if skipped.contains(&record.author) || !binding.roster.is_known(&record.author)
+                    {
+                        skipped.insert(record.author);
+                        later.push(record);
+                        continue;
+                    }
+                    match binding.log.append(record.clone()) {
+                        Appended::Stored => {
+                            imported.stored += 1;
+                            if record.domain == MEMBERSHIP {
+                                imported.membership = true;
+                                binding.refresh();
+                            }
+                            imported.keys.insert((record.domain, record.key));
+                        }
+                        Appended::Held => {}
+                        Appended::Gap => {
+                            skipped.insert(record.author);
+                        }
+                        Appended::Equivocation => binding.note_evidence(record),
+                    }
+                }
+                // A membership record later in this batch can make an earlier author known.
+                if imported.stored == before || later.is_empty() {
+                    break;
+                }
+                skipped.clear();
+                pending = later;
+            }
+            Ok(imported)
+        })?;
+        if imported.membership {
+            self.revoke_lost(account);
+        }
+        Ok(imported)
+    }
+
+    /// Hold checked membership records outside the log (removal evidence), then apply
+    /// what they change.
+    pub(crate) fn learn(&self, account: &AccountKey, records: Vec<Record>) -> Result<(), Fault> {
+        self.commit(|state| {
+            state
+                .binding_mut(account)
+                .ok_or("unknown account")?
+                .learn(records);
+            Ok(())
+        })?;
+        self.revoke_lost(account);
+        Ok(())
+    }
+
+    /// Project the given keys of one account after their records are durable.
+    pub(crate) fn project(&self, account: &AccountKey, keys: &BTreeSet<(String, String)>) {
+        let Some(local) = self.read(|s| s.binding(account).map(|b| b.local.clone())) else {
+            return;
+        };
+        let local = AccountId::new(local);
+        for domain in &self.domains {
+            let name = domain.name();
+            let items: Vec<(String, Vec<Head>)> = self.read(|s| {
+                let Some(binding) = s.binding(account) else {
+                    return Vec::new();
+                };
+                keys.iter()
+                    .filter(|(d, _)| d == name)
+                    .map(|(_, key)| {
+                        let records = binding.log.by_key(name, key);
+                        let heads = authorized_heads(binding, &records)
+                            .into_iter()
+                            .filter(|r| domain.authorize(&r.author, &r.key, &r.value))
+                            .map(|r| Head {
+                                author: r.author,
+                                version: r.version.clone(),
+                                value: r.value.clone(),
+                            })
+                            .collect();
+                        (key.clone(), heads)
+                    })
+                    .collect()
+            });
+            if items.is_empty() {
+                continue;
+            }
+            // Bounded chunks keep one store commit small.
+            for chunk in items.chunks(256) {
+                let outcomes = domain.project_batch(&local, chunk);
+                let mut conflicts = self.conflicts.lock().expect("conflicts poisoned");
+                for ((key, _), outcome) in chunk.iter().zip(outcomes) {
+                    let slot = (*account, name.to_string(), key.clone());
+                    match outcome {
+                        Ok(Projection::Conflict(reason)) => {
+                            conflicts.insert(slot, reason);
+                        }
+                        Ok(_) => {
+                            conflicts.remove(&slot);
+                        }
+                        Err(error) => {
+                            tracing::warn!(domain = %name, %key, %error, "federation projection failed");
+                            conflicts.insert(slot, format!("projection failed: {error}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn project_all(&self, account: &AccountKey) {
+        let keys: BTreeSet<(String, String)> = self.read(|s| {
+            s.binding(account)
+                .map(|b| {
+                    self.domains
+                        .iter()
+                        .flat_map(|d| {
+                            b.log
+                                .keys(d.name())
+                                .into_iter()
+                                .map(|k| (d.name().to_string(), k))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        });
+        self.project(account, &keys);
+    }
+
+    /// Cancel live rounds of peers that are no longer members, and close a peer's
+    /// connection when it is a member of no binding (revocation closes live access).
+    pub(crate) fn revoke_lost(&self, account: &AccountKey) {
+        let members: BTreeSet<NodeId> = self.read(|s| {
+            s.binding(account)
+                .map(|b| b.roster.members().into_iter().map(|m| m.id).collect())
+                .unwrap_or_default()
+        });
+        let mut live = self.live.lock().expect("live rounds poisoned");
+        live.retain(|(peer, acct), tokens| {
+            if acct == account && !members.contains(peer) {
+                tokens.iter().for_each(|(_, token)| token.cancel());
+                return false;
+            }
+            true
+        });
+        drop(live);
+        let me = self.id();
+        let still: BTreeSet<NodeId> = self.read(|s| {
+            s.bindings
+                .iter()
+                .filter(|b| b.roster.is_member(&me))
+                .flat_map(|b| b.roster.members())
+                .map(|m| m.id)
+                .collect()
+        });
+        self.connections
+            .lock()
+            .expect("connections poisoned")
+            .retain(|peer, connection| {
+                let keep = still.contains(peer);
+                if !keep {
+                    connection.close(0u32.into(), b"revoked");
+                }
+                keep
+            });
+        // Re-project: a membership change can authorize or deauthorize stored records.
+        self.project_all(account);
+    }
+
+    /// Open conflicts of one account: concurrent different heads, projection conflicts,
+    /// post-removal records and equivocations.
+    pub fn conflicts(&self, account: &AccountKey) -> Value {
+        let projected: Vec<Value> = self
+            .conflicts
+            .lock()
+            .expect("conflicts poisoned")
+            .iter()
+            .filter(|((acct, _, _), _)| acct == account)
+            .map(|((_, domain, key), reason)| json!({ "domain": domain, "key": key, "reason": reason }))
+            .collect();
+        self.read(|s| {
+            let Some(binding) = s.binding(account) else {
+                return json!({ "conflicts": [], "postRemoval": [], "equivocations": [] });
+            };
+            let mut heads_out = Vec::new();
+            for domain in &self.domains {
+                for key in binding.log.keys(domain.name()) {
+                    let records = binding.log.by_key(domain.name(), &key);
+                    let heads = authorized_heads(binding, &records);
+                    let distinct: BTreeSet<&[u8]> = heads.iter().map(|r| r.value.as_slice()).collect();
+                    if distinct.len() > 1 {
+                        let values: Vec<Value> = heads
+                            .iter()
+                            .map(|r| json!({ "author": r.author.to_string(), "value": domain.describe(&r.value) }))
+                            .collect();
+                        heads_out.push(json!({ "domain": domain.name(), "key": key, "heads": values }));
+                    }
+                }
+            }
+            let post_removal: Vec<Value> = binding
+                .log
+                .iter()
+                .filter(|r| !binding.roster.authorized(&r.author, r.seq))
+                .map(|r| json!({ "author": r.author.to_string(), "seq": r.seq, "domain": r.domain, "key": r.key }))
+                .collect();
+            let equivocations: Vec<Value> = binding
+                .evidence
+                .iter()
+                .map(|r| json!({ "author": r.author.to_string(), "seq": r.seq }))
+                .collect();
+            json!({
+                "conflicts": heads_out,
+                "projection": projected,
+                "postRemoval": post_removal,
+                "equivocations": equivocations,
+            })
+        })
+    }
+}
+
+/// Heads among the records an author was authorized to write.
+pub(crate) fn authorized_heads<'a>(binding: &Binding, records: &[&'a Record]) -> Vec<&'a Record> {
+    let allowed: Vec<&Record> = records
+        .iter()
+        .filter(|r| binding.roster.authorized(&r.author, r.seq))
+        .copied()
+        .collect();
+    heads(&allowed)
+}
