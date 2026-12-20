@@ -268,8 +268,9 @@ authenticated by the signature. A record keeps the same signature on every hop.
 ### Sync
 
 Each round opens one stream per (peer, binding). Each side first checks that the other is
-a current member; then each sends a summary: for every author, the highest contiguous
-`seq` it holds durably, plus a cap for removed authors. Each side then sends the records
+a current member (a refused peer gets only the signed membership records about itself and
+their authors' admissions, so it learns its removal); then each sends a summary: for every
+author, the highest contiguous `seq` it holds durably. Each side then sends the records
 above the other's summary, in `seq` order per author, then an end frame. The receiver
 verifies, stores and fsyncs each batch, then projects it. There are no acknowledgements
 and no send cursor: the next round starts again from durable summaries. A lost
@@ -300,8 +301,8 @@ Membership is itself a domain. Key: member node id. Values:
 
 1. Inviter: `pyxis federation invite --account <id>`. Creates the binding if needed (with
    a self-admission at `seq 1`), writes the auto-claim marker and a single-use invite
-   that expires in 10 minutes. Prints a ticket: the inviter's node address, the invite id
-   and a 32-byte secret.
+   that expires in 10 minutes. Prints a ticket: the federated account id, the inviter's
+   node address, the invite id and a 32-byte secret. Treat it as a secret until it is used.
 2. Joiner: `pyxis federation join --account <id> --ticket <t>`. The joiner names its own
    local account explicitly; that is its confirmation. It writes the marker, dials the
    inviter and proves knowledge of the secret, bound to both node ids. The inviter marks
@@ -312,29 +313,39 @@ Membership is itself a domain. Key: member node id. Values:
 4. The joiner polls the inviter, receives the signed membership records, checks that its
    admission is among them, and binds its account. Normal sync starts with every member.
 
+A local account that was bound to another federated account can only rejoin that one.
+One join attempt runs at a time per core, and every dial is bounded (5 s), so a core that
+was down cannot hold a join or a round open.
+
 A matching id, name, address or earlier device claim never grants anything. A second use
 of a ticket, an expired ticket, a wrong code or a refused request writes no membership.
 
 ## Domain interface (for the library, sessions and media workers)
 
-Module `services/pyxis/src/federation/domain.rs`. A domain is registered once at engine
-start. The engine owns records, membership, sync, signatures and authorization by
-membership. The domain owns the meaning of its keys and values.
+Module `services/pyxis/src/federation/domain.rs`. A domain is one `Arc<dyn Domain>` in the
+list that `Federation::start` (`federation/engine.rs`) builds; add yours there. The engine
+owns records, signatures, membership, sync, authorization by membership, durable storage
+and conflict listing. The domain owns the meaning of its keys and values.
 
 ```rust
 pub trait Domain: Send + Sync + 'static {
-    /// Stable wire name. Never reuse a name.
+    /// Stable wire name. Never reuse a name. `membership` is reserved.
     fn name(&self) -> &'static str;
-    /// Local durable writes this core authored, for one bound local account. Called on
-    /// every round; must be idempotent and read committed state only.
+    /// Local durable writes this core authored for one bound local account. Called once
+    /// per interval; must be idempotent and read committed state only.
     fn export(&self, account: &AccountId) -> Result<Vec<Export>, DomainError>;
-    /// Shape and size check for a value from any peer. Err: not stored.
+    /// Shape and size check for a value from any peer. Err: the whole batch is refused.
     fn validate(&self, key: &str, value: &[u8]) -> Result<(), DomainError>;
-    /// Domain rule on top of membership, e.g. "only the session host". Default: allow.
-    fn authorize(&self, author: &NodeId, key: &str, value: &[u8]) -> bool { true }
+    /// A rule on top of membership, e.g. "only the session host". Default: allow.
+    fn authorize(&self, _author: &NodeId, _key: &str, _value: &[u8]) -> bool { true }
     /// Apply the authorized heads of one key to local state, after they are durable.
-    /// Idempotent; also runs at start and after membership changes.
+    /// Idempotent; also runs at start and after every membership change.
     fn project(&self, account: &AccountId, key: &str, heads: &[Head]) -> Result<Projection, DomainError>;
+    /// Many keys at once (one imported batch, at most 256). Override to commit them in
+    /// one store write; default: `project` per key.
+    fn project_batch(&self, account: &AccountId, items: &[(String, Vec<Head>)]) -> Vec<Result<Projection, DomainError>>;
+    /// How a value reads in `conflicts`. Default: JSON if it parses, else text or size.
+    fn describe(&self, value: &[u8]) -> serde_json::Value;
 }
 
 pub struct Export { pub key: String, pub value: Vec<u8>, pub basis: Basis }
@@ -344,21 +355,48 @@ pub enum Basis {
     /// A successor of exactly these head versions (an edit of what was projected).
     Supersedes(Vec<Version>),
 }
+pub struct Head { pub author: NodeId, pub version: Version, pub value: Vec<u8> }
 pub enum Projection { Applied, Unchanged, Conflict(String) }
 ```
 
 Rules for a domain:
 
 - Export is how a local write enters federation. The engine writes a new record only when
-  the exported value is not already the value of a current head for that key, so a value
-  that the projector wrote is never exported again as a local write.
+  no authorized head, and no stored post-removal record, already carries the exported
+  value. So a value the projector wrote is never exported again as a local write, and a
+  removed peer's write cannot be laundered by re-authoring it.
 - A deletion is an `Export` whose value is the domain's tombstone. The engine never
   infers deletion.
 - `project` must not block on the network and must not hold its own lock across calls.
-- A domain that needs bytes (media) adds a byte channel in `federation/network.rs` with a
+  `Projection::Conflict` keeps the key in `conflicts` until a later pass returns
+  `Applied` or `Unchanged`.
+- A domain that needs bytes (media) adds a byte channel beside `sync.rs` with a
   per-request authorization; it never puts bytes into record values.
-- Keys and values must be canonical: two cores that mean the same fact must produce the
-  same bytes. The listen domain serializes `JournalEvent` with fixed field order.
+- Keys and values must be canonical: two cores that mean the same fact produce the same
+  bytes. The listen domain serializes `JournalEvent` with its fixed field order and
+  `validate` refuses any value that does not re-serialize to itself.
+- Size limits: key 1 KiB, value 256 KiB, frame 1 MiB, round 512 records by default.
+
+The listen domain (`federation/listen_domain.rs`, about 180 lines with its batch path) is
+the worked example.
+
+## Operating
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `PYXIS_FEDERATION` | off | `on` starts the engine. Off: no endpoint, no file, no socket |
+| `PYXIS_FEDERATION_BIND` | `0.0.0.0:0` | UDP address of the iroh endpoint |
+| `PYXIS_FEDERATION_RELAY` | `n0` | `disabled`: direct addresses only (LAN, tests) |
+| `PYXIS_FEDERATION_INTERVAL_MS` | 2000 | Time between rounds and join polls |
+| `PYXIS_FEDERATION_ROUND_LIMIT` | 512 | Records one round sends in one direction |
+| `PYXIS_FEDERATION_INVITE_SECONDS` | 600 | Ticket and pending-join lifetime, at most 600 |
+| `PYXIS_FEDERATION_SEND_DELAY_MS`, `PYXIS_FEDERATION_REPLAY_ALL` | 0, off | Test settings: slow a round, resend everything |
+
+`pyxis federation --state-dir <dir> <command>` talks to the running core:
+`status`, `invite --account`, `join --account --ticket [--label]`, `join-status --account`,
+`admit --account --code`, `refuse --account --code`, `remove --account --node`,
+`conflicts --account`, `readiness --account`. `--account` is always the local account id
+on that core.
 
 ## Partition limits
 
@@ -375,12 +413,16 @@ source with `SourceUnreachable`.)
 **B. A partitioned peer cannot learn a revocation, and delivered copies cannot be
 retracted.** Counterexample, reproduced by
 `a_stale_member_keeps_a_removed_peers_write_that_the_remover_rejects`
-(`services/pyxis/tests/federation_revocation.rs`): A, B and C share an account. B is
-stopped. A removes C with `until = n`. C, which cannot reach A, records listen L at
-`n + 1`. B starts while A is stopped, still sees C as a member, accepts L and projects it.
-A starts, B learns the removal, A rejects L. Final state: B's journal has L, A's does
-not, and both list L as a post-removal record. Removal waits for nothing; A, B and C keep
-recording their own listens throughout.
+(`services/pyxis/tests/federation_revocation.rs`): A, B and C share an account. B and C
+are stopped. A removes C with `until = n` and stops. C and B start; C, which cannot reach
+A, records listen L at `n + 1`. B still sees C as a member, accepts L and projects it. A
+starts; B and C learn the removal from A. Final state: B's journal keeps L and B lists it
+as post-removal; A stores L as evidence but never projects it. Removal waits for nothing;
+every core keeps recording its own listens throughout. The same test first shows a
+forwarded write: C's listen reaches A through B alone, while A was down when C wrote it.
+A removed member that admits a joiner without knowing it was removed is the same limit:
+the joiner and its writes are accepted by that member and by nobody who knows the removal
+(`an_admission_by_a_removed_member_is_never_accepted`).
 
 **C. A write stored only on a destroyed disk is lost.** Counterexample, reproduced by
 `a_write_on_a_destroyed_disk_is_lost_and_readiness_said_so`: A and B share an account.
@@ -389,8 +431,10 @@ Before the deletion, `pyxis federation readiness` on A reported one unsent write
 protocol can replicate a write to a peer that is not reachable before the disk is gone.
 
 **D. A conflicting listen payload stays a conflict.** Two cores accept one event id with
-different content while apart. Both cores keep their own payload in the journal and both
-list the conflict. Nothing waits; a person resolves it later.
+different content while apart (`a_conflicting_listen_is_listed_on_both_cores_and_counted_once`
+in `federation_sync.rs`). Each core keeps the payload it accepted first, counts the event
+once, and lists both payloads with their authors under `conflicts`. Nothing waits; a
+person resolves it later (no resolve operation exists yet).
 
 ## Readiness before retiring a core
 

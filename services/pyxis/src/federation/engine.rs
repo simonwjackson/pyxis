@@ -13,10 +13,12 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::db::store::{AccountId, Store};
+use crate::listen::ListenLog;
 
 use super::config::FederationConfig;
 use super::domain::{Domain, Head, Projection};
 use super::identity::NodeKey;
+use super::listen_domain::ListenDomain;
 use super::membership::{self, DOMAIN as MEMBERSHIP};
 use super::records::{heads, AccountKey, Appended, NodeId, Record};
 use super::state::{Binding, State};
@@ -41,13 +43,12 @@ impl Federation {
     /// Start in the background and return at once. Local startup never waits for key
     /// loading, the endpoint, a dial or a peer. A failure is logged and leaves the core
     /// serving without federation.
-    pub fn start(config: FederationConfig, store: Store) -> Federation {
+    pub fn start(config: FederationConfig, store: Store, listen: ListenLog) -> Federation {
         let stop = CancellationToken::new();
         let slot: Arc<OnceLock<Arc<Engine>>> = Arc::default();
         let (task_stop, task_slot) = (stop.clone(), slot.clone());
         tokio::spawn(async move {
-            // Replicated domains register here (see `domain.rs`).
-            let domains: Vec<Arc<dyn Domain>> = Vec::new();
+            let domains: Vec<Arc<dyn Domain>> = vec![Arc::new(ListenDomain::new(listen))];
             let opened =
                 tokio::task::spawn_blocking(move || Engine::open(config, store, domains)).await;
             let engine = match opened {

@@ -135,7 +135,11 @@ async fn main() -> anyhow::Result<()> {
         .with_allowed_origins(settings.allowed_origins.clone());
     // Opt-in (D41). Starts in the background; serving never waits for it.
     let federation = match FederationConfig::from_env(&ProcessEnv) {
-        Ok(Some(config)) => Some(Federation::start(config, store.clone())),
+        Ok(Some(config)) => Some(Federation::start(
+            config,
+            store.clone(),
+            state.listen.clone(),
+        )),
         Ok(None) => None,
         Err(error) => {
             tracing::error!(%error, "federation configuration is invalid; serving without it");

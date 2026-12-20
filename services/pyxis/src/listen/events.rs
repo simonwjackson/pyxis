@@ -138,6 +138,28 @@ impl ListenLog {
         })
     }
 
+    /// Every journal event of one account, in id order. Federation export reads this.
+    pub fn all_events(&self, account: &AccountId) -> Result<Vec<JournalEvent>, ListenError> {
+        let mut rows = self
+            .store
+            .list::<JournalRecord>(schema::LISTEN_EVENTS, account)?;
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(rows.iter().filter_map(event_of).collect())
+    }
+
+    /// One event of one account by its public id.
+    pub fn event(
+        &self,
+        account: &AccountId,
+        id: &str,
+    ) -> Result<Option<JournalEvent>, ListenError> {
+        Ok(self
+            .store
+            .get::<JournalRecord>(schema::LISTEN_EVENTS, account, id)?
+            .as_ref()
+            .and_then(event_of))
+    }
+
     pub fn history(
         &self,
         account: &AccountId,
@@ -262,6 +284,11 @@ fn record(event: JournalEvent, actor: &str) -> Result<JournalRecord, ListenError
     row.revision = 1;
     row.updated_at = Utc::now().to_rfc3339_opts(SecondsFormat::Nanos, true);
     Ok(row)
+}
+
+/// The checks `append_events` applies to one event: ULID id and RFC 3339 times.
+pub fn check_event(event: &JournalEvent) -> Result<(), ListenError> {
+    record(event.clone(), "check").map(|_| ())
 }
 
 /// The library commits this write in the same transaction as the album add.

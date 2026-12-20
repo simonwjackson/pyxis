@@ -12,6 +12,7 @@
 //! - [`membership`]: admission and removal values and the authorization rule.
 //! - [`state`]: the crash-safe federation state file.
 //! - [`domain`]: the [`domain::Domain`] trait a replicated domain implements.
+//! - [`listen_domain`]: the first domain, the listen journal.
 //! - [`engine`]: the background loop: export, rounds, joins, projection.
 //! - [`pairing`], [`sync`], [`network`], [`wire`]: the peer protocol over iroh.
 //! - [`control`]: the operator socket and the `pyxis federation` CLI.
@@ -26,6 +27,7 @@ pub mod domain;
 pub mod engine;
 pub mod guard;
 pub mod identity;
+pub mod listen_domain;
 pub mod membership;
 mod network;
 mod pairing;

@@ -1,9 +1,90 @@
-//! Real-process proof for pairing (U67): single use, confirmation, expiry, the
-//! auto-claim guard, and federation off.
+//! Real-process proof for stage 1 (U68): pairing, survival of the introducer and
+//! pairing through a survivor.
 mod federation_support;
 
 use federation_support::*;
 use serde_json::json;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn three_cores_survive_the_introducer_and_a_fourth_pairs_through_a_survivor() {
+    let (mut a, mut b, mut c) = (Core::new("a"), Core::new("b"), Core::new("c"));
+    for core in [&mut a, &mut b, &mut c] {
+        core.start().await;
+        core.claim().await;
+    }
+    pair(&a, ACCOUNT, &b, ACCOUNT).await;
+    pair(&a, ACCOUNT, &c, ACCOUNT).await;
+    for core in [&a, &b, &c] {
+        eventually("every core sees three members", || async {
+            core.members(ACCOUNT).await.len() == 3
+        })
+        .await;
+    }
+
+    // One listen accepted on two peers counts once everywhere.
+    let first = listen("track-1");
+    let id1 = event_id(&first);
+    assert_eq!(
+        b.append(ACCOUNT, vec![first.clone()]).await["outcome"]["value"]["accepted"],
+        1
+    );
+    assert_eq!(
+        c.append(ACCOUNT, vec![first]).await["outcome"]["value"]["accepted"],
+        1
+    );
+    for core in [&a, &b, &c] {
+        eventually("the shared listen reaches every core once", || {
+            has_exactly(core, ACCOUNT, ids(&[&id1]))
+        })
+        .await;
+    }
+    let conflicts = a.ok(json!({ "op": "conflicts", "account": ACCOUNT })).await;
+    assert_eq!(conflicts["conflicts"], json!([]), "{conflicts}");
+
+    // The introducer goes away for good. The other two keep syncing, also after restarts.
+    a.destroy();
+    let second = listen("track-2");
+    let id2 = event_id(&second);
+    b.append(ACCOUNT, vec![second]).await;
+    eventually("b's listen reaches c without a", || {
+        has_exactly(&c, ACCOUNT, ids(&[&id1, &id2]))
+    })
+    .await;
+    b.kill();
+    c.kill();
+    b.start().await;
+    c.start().await;
+    let third = listen("track-3");
+    let id3 = event_id(&third);
+    c.append(ACCOUNT, vec![third]).await;
+    eventually("c's listen reaches b after both restarted", || {
+        has_exactly(&b, ACCOUNT, ids(&[&id1, &id2, &id3]))
+    })
+    .await;
+
+    // A fourth core pairs through a survivor; no founder is needed.
+    let mut d = Core::new("d");
+    d.start().await;
+    d.claim().await;
+    pair(&b, ACCOUNT, &d, ACCOUNT).await;
+    eventually("d receives the history", || {
+        has_exactly(&d, ACCOUNT, ids(&[&id1, &id2, &id3]))
+    })
+    .await;
+    let d_node = d.node().await;
+    eventually("c learns d's admission from b", || async {
+        c.members(ACCOUNT).await.contains(&d_node)
+    })
+    .await;
+    b.kill();
+    let fourth = listen("track-4");
+    let id4 = event_id(&fourth);
+    d.append(ACCOUNT, vec![fourth]).await;
+    eventually("d and c sync directly", || {
+        has_exactly(&c, ACCOUNT, ids(&[&id1, &id2, &id3, &id4]))
+    })
+    .await;
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn pairing_is_single_use_confirmed_and_needs_a_principal() {

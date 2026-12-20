@@ -99,7 +99,16 @@ everything provider-shaped lives at the edge behind a plugin protocol.
   worker queue; keep it as server conflict evidence. Listen conflicts have no resolution
   operation yet. The federation state file is rewritten whole per commit and logs are never
   compacted. Pairing and membership need shell access (D44); a public RPC needs the
-  `contract.rs` split first.
+  `contract.rs` split first. Export rereads each bound account's whole journal once per
+  interval (no store change feed yet). Peer summaries for `readiness` live in memory until
+  the next state commit, so readiness after a restart reports unsent writes until one round
+  has run. Inferred, not root-caused: when a pairing stream is in flight to a core that is
+  killed, iroh 1.4.1 dials to that core's restarted process timed out for more than 20 s
+  in 1 of 15 runs; joins are now serialized and every dial and Hello is bounded, and 15 of
+  15 runs then passed in 5.45 s.
+- **D5 holds per core only (M17).** "Append-only merges trivially" is true inside one core
+  because the store refuses a second payload for an id. Across cores the same event id can
+  carry two payloads; D48 adds the conflict rule.
 - **MCP search cannot follow a page (M16 review note).** `clients/mcp/src/tools/library/catalog.ts`
   returns `pages` from `source.search.run`, but the tool's strict input accepts only `query` and
   `limit`, not `page` or `exactMatch`. RPC paging works; the MCP tool is not a continuation path.
