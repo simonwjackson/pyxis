@@ -29,6 +29,15 @@ pub struct Export {
     pub basis: Basis,
 }
 
+/// Whether a head with `value` at `version` carries a local edit to `edited` made on
+/// `basis`: the same value, and its version covers every version of that basis. One rule
+/// for both sides: the engine writes no record for such an edit (`engine::carried`), and a
+/// domain settles the edit's pending row on such a head, whoever authored it. Two rules
+/// that disagree leave an edit pending that no record will ever settle.
+pub fn carries(version: &Version, value: &[u8], edited: &[u8], basis: &[Version]) -> bool {
+    value == edited && basis.iter().all(|p| super::records::covers(version, p))
+}
+
 /// One authorized head of a key, as the domain sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Head {

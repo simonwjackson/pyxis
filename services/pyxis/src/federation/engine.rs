@@ -828,12 +828,9 @@ pub(crate) fn carried(binding: &Binding, author: &NodeId, domain: &str, export: 
         Basis::Independent => records
             .iter()
             .any(|r| r.value == export.value && binding.roster.authorized(&r.author, r.seq)),
-        Basis::Supersedes(ref parents) => authorized_heads(binding, &records).iter().any(|r| {
-            r.value == export.value
-                && parents
-                    .iter()
-                    .all(|p| super::records::covers(&r.version, p))
-        }),
+        Basis::Supersedes(ref parents) => authorized_heads(binding, &records)
+            .iter()
+            .any(|r| super::domain::carries(&r.version, &r.value, &export.value, parents)),
         // What this core wrote last already says it; another author's equal value does not.
         Basis::OwnLatest => {
             let me = binding.log.own_latest(author, domain, &export.key);

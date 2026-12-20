@@ -213,8 +213,52 @@ pub(super) fn a_cut_listen_is_listed_where_it_is_missing() -> Plan {
     )
 }
 
+/// D104, from seed 677 (generator 3): c1 tags an album, c0 removes it and crashes during
+/// the call, c3 removes it too on the same basis (it never heard the tag). The two removals
+/// are byte-identical; c0's record carried c3's, so the engine wrote none for c3, but c3's
+/// pending removal waited for a record of its own and held the key: c3 never showed the
+/// album that the removal-versus-edit rule keeps (D56), nor the conflict.
+pub(super) fn a_removal_another_core_made_identically_settles() -> Plan {
+    plan(
+        677,
+        4,
+        vec![
+            Step::AlbumAdd {
+                core: 1,
+                account: 0,
+                external: 0,
+            },
+            Step::Gossip,
+            Step::AlbumTags {
+                core: 1,
+                account: 0,
+                album: 5,
+                add: true,
+            },
+            Step::Destroy { core: 2 },
+            Step::Crash { core: 0, after: 5 },
+            Step::AlbumRemove {
+                core: 0,
+                account: 0,
+                album: 0,
+            },
+            Step::DeviceContinue { client: 6, core: 3 },
+            Step::MediaPass { core: 0 },
+            Step::AlbumRemove {
+                core: 1,
+                account: 0,
+                album: 1,
+            },
+        ],
+    )
+}
+
 pub(super) fn all() -> Vec<(&'static str, Plan)> {
     vec![
+        (
+            "a_removal_another_core_made_identically_settles",
+            a_removal_another_core_made_identically_settles(),
+        ),
         (
             "B:a_cut_listen_is_listed_where_it_is_missing",
             a_cut_listen_is_listed_where_it_is_missing(),

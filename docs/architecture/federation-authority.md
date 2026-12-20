@@ -162,7 +162,10 @@ projection writes nothing. A head authored by this node with the pending value s
 the row; a head authored by this node whose value is an earlier value of the same
 unexported run is folded into the basis. A peer's head is never folded, even with an
 identical value, and an identical peer value does not carry this core's export unless it
-covers the whole captured basis. Lock order: library mutation, then the replica lock.
+covers the whole captured basis. When it does, the engine writes no record for the edit
+and that peer head settles the pending row (D104): one rule, `domain::carries`, decides
+both, so no edit waits for a record that will never be written. Lock order: library
+mutation, then the replica lock.
 
 **`albums`, `albumTracks`, `albumSourceRefs`, `tracks`** (domain `library`, keys `album/…`)
 - Writer: a principal through `library.album.add` and `library.album.command.run`

@@ -23,7 +23,7 @@ use super::library_rows::{is_library_key, resolve_row};
 use crate::replica::{value_hash, Replica};
 
 use super::domain::{
-    alternative_id, Basis, Domain, DomainError, Export, Head, NodeId, Projection, Version,
+    alternative_id, carries, Basis, Domain, DomainError, Export, Head, NodeId, Projection, Version,
 };
 
 pub const DOMAIN: &str = "library";
@@ -118,8 +118,17 @@ impl LibraryDomain {
         if own.iter().any(|h| value_hash(&h.value) == wanted) {
             return Ok(Some(vec![Replica::pending_delete(account, key)]));
         }
-        // Fold only heads this node wrote whose value is an earlier value of this run.
         let mut basis = parse_versions(&pending.basis)?;
+        // A peer's head that carries this edit (the same value on a version covering its
+        // whole basis) settles it: the engine writes no record for an edit such a head
+        // carries, so no head of this node would ever settle it (`domain::carries`).
+        if heads
+            .iter()
+            .any(|h| carries(&h.version, &h.value, &pending.value, &basis))
+        {
+            return Ok(Some(vec![Replica::pending_delete(account, key)]));
+        }
+        // Fold only heads this node wrote whose value is an earlier value of this run.
         let before = basis.len();
         for head in own
             .iter()

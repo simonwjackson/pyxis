@@ -178,9 +178,10 @@ fn a_peer_head_with_the_same_value_stays_a_peer_head_and_settles_nothing() {
         .set_tags(&core.account, &album, vec!["night".into()], "test")
         .unwrap();
     let pending = only_export(&core);
-    // The peer happens to write byte-identical tags on its own basis.
+    // The peer happens to write byte-identical tags on its own basis, concurrent with
+    // ours: it does not cover the captured basis, so it carries nothing.
     let peer = iroh::SecretKey::generate().public();
-    let p = version(&[(core.me, 1), (peer, 1)]);
+    let p = version(&[(peer, 1)]);
     let held = core
         .domain
         .project(&core.account, &key, &[head(peer, p, pending.value.clone())])
@@ -193,6 +194,39 @@ fn a_peer_head_with_the_same_value_stays_a_peer_head_and_settles_nothing() {
         "no peer version is folded in"
     );
     assert_eq!(still.value, pending.value);
+}
+
+/// D104, from campaign seed 677: two cores removed one album on the same basis, so their
+/// removals are byte-identical. The engine writes no record for an edit that a head with
+/// the same value covering its whole basis carries (`engine::carried`); the pending row
+/// must settle on that head, or the key never projects again.
+#[test]
+fn a_peer_head_that_carries_the_edit_settles_it() {
+    let core = core();
+    let (album, key, v0) = settled(&core);
+    core.library
+        .set_tags(&core.account, &album, vec!["night".into()], "test")
+        .unwrap();
+    let pending = only_export(&core);
+    let Basis::Supersedes(basis) = pending.basis.clone() else {
+        panic!()
+    };
+    let peer = iroh::SecretKey::generate().public();
+    let p = version(&[(core.me, 1), (peer, 1)]);
+    assert!(carries(&p, &pending.value, &pending.value, &basis));
+    let projected = core
+        .domain
+        .project(&core.account, &key, &[head(peer, p, pending.value.clone())])
+        .unwrap();
+    assert!(
+        matches!(projected, Projection::Applied | Projection::Unchanged),
+        "{projected:?}"
+    );
+    assert!(
+        core.domain.export(&core.account).unwrap().is_empty(),
+        "the carried edit is settled"
+    );
+    let _ = v0;
 }
 
 #[test]
