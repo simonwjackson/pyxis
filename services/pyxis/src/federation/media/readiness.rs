@@ -42,6 +42,19 @@ pub struct Assessment {
     pub uncopied_bytes: u64,
     pub uncopied_versions: usize,
     pub unavailable: BTreeMap<String, Reason>,
+    /// Bytes on this core of each track's files, for the tracks a reason names (D90).
+    pub track_bytes: BTreeMap<String, u64>,
+    /// Ready files no peer may receive, by where they came from (`soulseek`, `unknown`,
+    /// an operator's forbidden `operatorImport`): (files, bytes). They stay behind.
+    pub staying: BTreeMap<String, (u64, u64)>,
+}
+
+/// Where a file that may not be copied came from, in the words readiness uses.
+fn origin_label(file: &HeldFile) -> String {
+    match &file.provenance {
+        Provenance::ProviderDownload { plugin_id } => plugin_id.clone(),
+        other => other.kind().unwrap_or("unknown").to_string(),
+    }
 }
 
 /// The version a ready file here holds, if it is a permitted, current or stale offer.
@@ -71,10 +84,17 @@ pub fn assess(
     let mut permitted_here = BTreeSet::new();
     let mut excluded_here = BTreeSet::new();
     for file in files.iter().filter(|f| f.status == MediaFileStatus::Ready) {
+        let offered = version_here(file, me, plan);
+        if offered.is_none() {
+            let slot = assessment.staying.entry(origin_label(file)).or_default();
+            slot.0 += 1;
+            slot.1 += file.bytes;
+        }
         let Some(track) = &file.track_id else {
             continue;
         };
-        match version_here(file, me, plan) {
+        *assessment.track_bytes.entry(track.clone()).or_default() += file.bytes;
+        match offered {
             Some(id) => {
                 permitted_here.insert(track.clone());
                 if !plan.held_elsewhere(&id, me) && counted.insert(id) {
@@ -144,18 +164,71 @@ pub fn by_provenance(files: &[HeldFile]) -> Value {
         .collect::<serde_json::Map<String, Value>>())
 }
 
+/// Media's part of a readiness report: the two checks, and what a switch-off would leave
+/// behind (D90), which never blocks.
+pub(crate) struct MediaReadiness {
+    pub checks: [Value; 2],
+    pub consequences: Value,
+}
+
+const REASONS: [Reason; 4] = [
+    Reason::NotCopied,
+    Reason::ExcludedByPermission,
+    Reason::ProviderOnly,
+    Reason::Missing,
+];
+
+fn reason_name(reason: Reason) -> String {
+    serde_json::to_value(reason)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// Per reason: how many library tracks no other member can play, and this core's bytes of
+/// them; per origin: the files that may never be copied.
+fn consequences(assessment: &Assessment) -> Value {
+    let mut tracks = serde_json::Map::new();
+    for reason in REASONS {
+        let named: Vec<&String> = assessment
+            .unavailable
+            .iter()
+            .filter(|(_, r)| **r == reason)
+            .map(|(t, _)| t)
+            .collect();
+        let bytes: u64 = named
+            .iter()
+            .map(|t| assessment.track_bytes.get(*t).copied().unwrap_or(0))
+            .sum();
+        tracks.insert(
+            reason_name(reason),
+            json!({ "count": named.len(), "bytes": bytes }),
+        );
+    }
+    let staying: serde_json::Map<String, Value> = assessment
+        .staying
+        .iter()
+        .map(|(origin, (files, bytes))| (origin.clone(), json!({ "files": files, "bytes": bytes })))
+        .collect();
+    json!({ "tracks": tracks, "filesStayingBehind": staying })
+}
+
 impl Engine {
-    /// `unreplicatedPermittedBytes` and `excludedOrUnavailableTracks` for one binding.
+    /// `unreplicatedPermittedBytes`, `excludedOrUnavailableTracks` and the media
+    /// consequences for one binding.
     pub(crate) fn media_readiness(
         &self,
         account: &AccountKey,
         local: &AccountId,
-    ) -> Result<[Value; 2], Fault> {
+    ) -> Result<MediaReadiness, Fault> {
         let Some(mirror) = self.mirror() else {
-            return Ok([
-                json!({ "check": "unreplicatedPermittedBytes", "status": "notFederated", "ok": false }),
-                json!({ "check": "excludedOrUnavailableTracks", "status": "notFederated", "ok": false }),
-            ]);
+            return Ok(MediaReadiness {
+                checks: [
+                    json!({ "check": "unreplicatedPermittedBytes", "status": "notFederated", "ok": false }),
+                    json!({ "check": "excludedOrUnavailableTracks", "status": "notFederated", "ok": false }),
+                ],
+                consequences: json!({}),
+            });
         };
         let files = mirror.media.held_files(local).map_err(|e| e.to_string())?;
         let streams = mirror
@@ -170,14 +243,14 @@ impl Engine {
             .map_err(|e| e.to_string())?
             .iter()
             .filter_map(|link| link["trackId"].as_str().map(str::to_owned))
-            .collect::<std::collections::BTreeSet<_>>()
+            .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
         let (plan, _) = self.media_plan(account);
         let assessment = assess(&self.id(), &plan, &files, &tracks, &streams);
-        let mut by_reason: BTreeMap<Reason, usize> = BTreeMap::new();
+        let mut by_reason: BTreeMap<String, usize> = BTreeMap::new();
         for reason in assessment.unavailable.values() {
-            *by_reason.entry(*reason).or_default() += 1;
+            *by_reason.entry(reason_name(*reason)).or_default() += 1;
         }
         let named: Vec<Value> = assessment
             .unavailable
@@ -186,21 +259,24 @@ impl Engine {
             .map(|(track, reason)| json!({ "track": track, "reason": reason }))
             .collect();
         let count = assessment.unavailable.len();
-        Ok([
-            json!({
-                "check": "unreplicatedPermittedBytes",
-                "bytes": assessment.uncopied_bytes,
-                "versions": assessment.uncopied_versions,
-                "byProvenance": by_provenance(&files),
-                "ok": assessment.uncopied_versions == 0,
-            }),
-            json!({
-                "check": "excludedOrUnavailableTracks",
-                "count": count,
-                "byReason": by_reason.iter().map(|(r, n)| (serde_json::to_value(r).unwrap().as_str().unwrap().to_string(), *n)).collect::<BTreeMap<_, _>>(),
-                "tracks": named,
-                "ok": count == 0,
-            }),
-        ])
+        Ok(MediaReadiness {
+            checks: [
+                json!({
+                    "check": "unreplicatedPermittedBytes",
+                    "bytes": assessment.uncopied_bytes,
+                    "versions": assessment.uncopied_versions,
+                    "byProvenance": by_provenance(&files),
+                    "ok": assessment.uncopied_versions == 0,
+                }),
+                json!({
+                    "check": "excludedOrUnavailableTracks",
+                    "count": count,
+                    "byReason": by_reason,
+                    "tracks": named,
+                    "ok": count == 0,
+                }),
+            ],
+            consequences: consequences(&assessment),
+        })
     }
 }

@@ -25,30 +25,6 @@ import {
 
 const FEDERATED = ["acct1", "acct2"]
 
-interface ReadinessCheck {
-  check: string
-  ok: boolean
-  byReason?: Record<string, number>
-  count?: number
-  tracks?: { track: string }[]
-}
-
-/// Ready, or held back only by tracks that have no bytes on any core (metadata the driver
-/// added without audio): each is `missing`, and the driver made no file for it. Retiring
-/// the core loses nothing then; the evidence keeps the full report.
-function readyButMetadata(world: World, report: Record<string, unknown>): boolean {
-  if (report.ready === true) return true
-  const checks = (report.checks as ReadinessCheck[] | undefined) ?? []
-  const audio = [...world.audio.keys()]
-  return checks.every((c) => {
-    if (c.ok) return true
-    if (c.check !== "excludedOrUnavailableTracks") return false
-    const onlyMissing = Object.keys(c.byReason ?? {}).every((r) => r === "missing")
-    const noAudio = (c.tracks ?? []).every((t) => !audio.some((k) => k.endsWith(`/${t.track}`)))
-    return onlyMissing && noAudio && (c.count ?? 0) <= 100
-  })
-}
-
 /// Readiness of the core about to go, for every scope it holds, and digest equality.
 async function beforeRemoval(world: World, absent: Node) {
   const out: Record<string, unknown> = {}
@@ -60,18 +36,20 @@ async function beforeRemoval(world: World, absent: Node) {
       `${absent.name} ${scope} ready`,
       async () => {
         report = await absent.readiness(scope)
-        return readyButMetadata(world, report)
+        return report.ready === true
       },
       90_000,
     ).catch(() => null)
     const digest = await converged(world, scope).catch(() => null)
     out[scope] = {
       ready: report.ready,
-      readyExceptMetadataOnlyTracks: readyButMetadata(world, report),
+      blockers: report.blockers,
+      consequences: report.consequences,
       readyAfterMs: ms && Math.round(ms),
       digest: digest?.digest ?? null,
     }
-    ok = ok && readyButMetadata(world, report) && digest !== null
+    // Metadata-only test tracks are consequences (`missing`), never blockers (D90).
+    ok = ok && report.ready === true && digest !== null
     if (report.ready !== true) out[`${scope}.checks`] = report.checks
   }
   return { ok, ...out }

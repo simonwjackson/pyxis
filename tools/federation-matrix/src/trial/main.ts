@@ -13,6 +13,7 @@ import { parseArgs } from "node:util"
 import { sleep } from "../core"
 import { assertIsolated, type Binaries, decodeSample, freshCopy, grant, trialCore } from "./copies"
 import { inventory } from "./inventory"
+import { readinessAfterSync } from "./readiness"
 import { rollback } from "./rollback"
 import { type Collections, diffStores, type StoreDiff, unexpected } from "./store"
 
@@ -210,6 +211,15 @@ const baseline = await deployedOpen()
 await migrate("migrate-federation-off", {}, false, baseline)
 await migrate("migrate-federation-on", FED_ON, true, baseline)
 await killPoints([30, 150, 600, 1200, 1400, 1600, 1800, 2000, 2200, 2500])
+evidence.readinessAfterSync = await readinessAfterSync({
+  source,
+  work,
+  bins,
+  expectedSoulseek: pre.inventory.provenanceExpected.providerDownload,
+  log,
+})
+save()
+if (!values.keep) rmSync(join(work, "readiness-peer"), { recursive: true, force: true })
 evidence.rollback = await rollback({ source, work, bins, pre: pre.store, log })
 evidence.finishedAt = new Date().toISOString()
 save()

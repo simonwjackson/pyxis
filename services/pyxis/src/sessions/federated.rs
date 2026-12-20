@@ -451,12 +451,25 @@ impl Sessions {
     /// still holding a queue, plus released playback that no target accepted yet and
     /// requests still waiting for an answer. Readiness evidence only.
     pub fn unresolved(&self, account: &AccountId) -> Result<usize, SessionError> {
-        let holding = self
+        let s = self.settlement(account)?;
+        Ok(s.playing + s.queued + s.open)
+    }
+
+    /// The same sessions, split by what a switch-off does to them (D90). `playing` and
+    /// `open` would lose playback: music stops mid-track and a summary carries no live
+    /// position (D67), and a release or request in flight is held only here. `queued`
+    /// (paused or stopped with a queue) loses nothing: every peer holds its summary as a
+    /// view, and `session.continue` there resumes it.
+    pub fn settlement(&self, account: &AccountId) -> Result<Settlement, SessionError> {
+        let rows = self
             .store
-            .list::<SessionRecord>(schema::SESSIONS, account)?
-            .iter()
-            .filter(|row| !row.queue.is_empty())
+            .list::<SessionRecord>(schema::SESSIONS, account)?;
+        let held = rows.iter().filter(|row| !row.queue.is_empty());
+        let playing = held
+            .clone()
+            .filter(|row| row.transport == super::Transport::Playing)
             .count();
+        let queued = held.count() - playing;
         let open = self
             .read_book(|data| {
                 data.account(account.as_str()).map_or(0, |book| {
@@ -484,8 +497,20 @@ impl Sessions {
                 })
             })
             .unwrap_or_default();
-        Ok(holding + open)
+        Ok(Settlement {
+            playing,
+            queued,
+            open,
+        })
     }
+}
+
+/// Hosted sessions by what a switch-off would do to them; see `Sessions::settlement`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Settlement {
+    pub playing: usize,
+    pub queued: usize,
+    pub open: usize,
 }
 
 pub(super) fn tombstone(host: &str, id: &str, epoch: u64) -> Summary {

@@ -32,7 +32,7 @@ use crate::accounts::AuthContext;
 use crate::db::schema;
 use crate::db::store::{Store, StoreError};
 
-pub use federated::{Effect, SessionEvents};
+pub use federated::{Effect, SessionEvents, Settlement};
 pub use machine::{Repeat, Transport};
 
 use apply::{apply_command, command_receipt_id, device_id, output_binding, validate_command_id};

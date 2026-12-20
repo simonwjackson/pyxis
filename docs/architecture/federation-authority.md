@@ -338,7 +338,8 @@ created before federation has no replicated receipts for its older commands.
   playback cannot be taken over, because the host never released it (limit A). The way
   forward needs no repair: cancel the waiting takeover, continue from the view, and
   remove the core (`pyxis federation remove`) so every peer settles its views and queued
-  commands explicitly. `readiness` counts what a switch-off would lose.
+  commands explicitly. `readiness` counts what a switch-off would lose (D90: a session
+  playing here blocks; a paused one with a queue is a consequence, continued from a view).
 
 ### Media (M20, D70–D79)
 
@@ -861,15 +862,32 @@ person retires one. Without a partition the second core is refused
 
 ## Readiness before retiring a core
 
-`pyxis federation readiness --account <id>` answers `ready: true` only when all hold:
+`pyxis federation readiness --account <id>` separates what a switch-off would lose from
+what it would cost (D90). `ready` is `true` exactly when `blockers` is empty. `consequences`
+never block. `summary` says every blocker and every consequence in a sentence, so nothing
+is silent. `checks` keeps every earlier check, each marked `blocking`.
 
-| Check | Stage 1 meaning |
+Blockers (something only this core holds would be lost):
+
+| Check | Meaning |
 |---|---|
-| Unsent writes | Every record this core holds is covered by the last durable summary of at least one other current member, and every local listen is exported |
-| Unreplicated permitted bytes | Judged as if this core were gone (D76): bytes and versions of every permitted version on this core (its offered originals, its copies of current offers) that no other current member holds by an unreleased held record for the signed digest. This core never counts, as holder or origin; a manifest on a peer or a partial file proves nothing |
-| Excluded or unavailable tracks | Each library track (one a live album links; a removed album's tracks are not library tracks, D85) that no other member holds a copy of, by reason: `notCopied`, `excludedByPermission`, `providerOnly`, `missing`; counts and the first 100 track ids |
-| Unresolved sessions | Sessions hosted here that still hold a queue, releases no target accepted yet, and this core's requests still `pending` or released into a busy target. Any is not ready: a switch-off would lose that playback (limit A) |
-| Conflicts | Count of open conflicts and post-removal records; any is not ready |
+| `membership` | This core is not a current member, so nothing can be judged |
+| `unsentWrites` | A record this core holds that no other current member's last durable summary covers, or a local write not exported yet |
+| `unreplicatedPermittedBytes` | Judged as if this core were gone (D76): bytes and versions of every permitted version on this core (its offered originals, its copies of current offers) that no other current member holds by an unreleased held record for the signed digest. This core never counts, as holder or origin; a manifest on a peer or a partial file proves nothing |
+| `unsettledSessions` | A session playing here (the music would stop, and a summary carries no live position, D67), a release no target accepted yet, or this core's request still `pending` or released into a busy target (limit A) |
+| `conflictsOnlyHere` | A listed conflict with a record that no other current member holds |
+
+Consequences (nothing is lost from the account, but something changes):
+
+| Field | Meaning |
+|---|---|
+| `tracks.<reason>` | Library tracks (those a live album links, D85) that no other member can play, by reason, with a count and this core's bytes of them: `excludedByPermission` (bytes here that may not be copied), `providerOnly` (only provider streams; another core plays them with its own plugin or not at all), `missing` (nothing playable anywhere), `notCopied` (a permitted copy not made yet; its bytes are also a blocker) |
+| `filesStayingBehind.<origin>` | Ready files that may never be copied, by origin, with files and bytes: `soulseek` (provider downloads, D79), `unknown`, an operator's forbidden `operatorImport` |
+| `sessionsToContinueFromViews` | Paused or stopped sessions hosted here that hold a queue; every peer holds their summary and continues them with `session.continue` |
+| `conflictsListedOnlyHere` | Projection-only listings (an id held by another local account) and equivocation evidence; the records stay on the peers |
+
+The earlier `excludedOrUnavailableTracks`, `unresolvedSessions` and `conflicts` checks stay
+in `checks`, with `blocking: false`.
 
 The report is evidence, not a lock: a core may still be switched off, and limit C says
 what is lost.
