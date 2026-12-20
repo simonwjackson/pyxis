@@ -1,0 +1,418 @@
+# Federation authority
+
+Status: stage 1 (M17). The listen journal replicates. Every other domain is local-only
+until its own unit lands. This document is the authority specification for every stage:
+a later domain must fit the rules here or change this document in the same commit.
+
+Decisions: D41–D52 in `work/items/active/20260821123211-pyxis-v2-rewrite/plan.md`.
+
+## What federation is, and what it is not
+
+Federation makes each Pyxis core a peer for one account. Each core is usable alone. Pairing
+another core adds a peer for that account. There is no primary, no promotion step and no
+hidden coordinator. When a core is switched off for good, the other peers keep the facts
+they already hold and keep accepting new local writes.
+
+Federation is not failover. No core takes over another core's role, sessions, plugins,
+credentials or byte cache. A client keeps talking to the core it is paired with. A peer
+replicates facts that follow the account; everything else stays where it was made.
+
+Rules that hold for every domain:
+
+1. Local first. Local browsing, playback, RPC and startup never wait for a peer, a dial, a
+   relay or the internet. Federation runs on background tasks. A network wait never holds
+   the ProseQL store lock or the federation state lock.
+2. Opt-in. With `PYXIS_FEDERATION` unset, the core opens no endpoint, writes no federation
+   file and answers every RPC exactly as before. The public RPC contract is unchanged in
+   this stage (`pyxis-rpc-v4`).
+3. Per account. A federated account is an explicit binding of one local account to one
+   random 32-byte federated account id (D42). Membership, records, conflicts and
+   authorization are per binding. A local account id or name never decides anything.
+4. Absence proves nothing. A record that a peer does not send, a snapshot that omits a row,
+   or a peer that is unreachable never deletes local data. Deletion is an explicit,
+   signed tombstone record in the domain that owns the row (D51).
+5. Nothing secret leaves the core. Device and API tokens, pairing codes, plugin
+   credentials, `credentials.key`, sealed cursors and stream tokens, the node key and the
+   byte cache are local-only.
+6. Authorize before disclosure. A core sends a summary, record, conflict or byte only to a
+   peer that is a current member of that binding in its own view, over a connection
+   authenticated by that peer's node key.
+
+## Identities
+
+| Identity | Where it lives | Scope | Replicated |
+|---|---|---|---|
+| Node id (Ed25519 public key, iroh `EndpointId`) | `federation/node.key` (secret, 0600) | one core | the public key only, inside membership records |
+| Federated account id (32 random bytes) | `federation/state.json` binding | one federated account | yes, it names the binding on the wire |
+| Local account id and name | `accounts` collection | one core | never; `default` on two cores are two unrelated accounts |
+| Device id, API token id | `devices`, `apiTokens` | one core | never; a device id inside a listen event is opaque content |
+| Public listen event id (client ULID) | `listenEvents.id` | one federated account | yes, it is the record key |
+
+Two installs can both call their account `default` with id `default` (accounts/mod.rs:200
+auto-creates it). That never links them. Only a completed pairing does.
+
+## Local-only state
+
+Never replicated, never sent to a peer, never copied when a core is retired.
+
+| State | Location | Why it stays local |
+|---|---|---|
+| Accounts rows | `accounts` | Local labels. The binding carries the federated id |
+| Devices (principals, token hashes) | `devices` | A grant on one core is not a grant on another (rule 5) |
+| API tokens | `apiTokens` | As devices |
+| Device pairing codes | in-memory `PairingRegistry` | One-time local secrets |
+| Federation invites, pending joins, node key | `federation/state.json`, `federation/node.key` | Local secrets and local decisions |
+| Plugin credentials | `pluginCredentials`, `credentials.key` | Provider credentials are never copied (goal) |
+| Sealed cursors and stream tokens | derived from `credentials.key` | Bound to this core's key |
+| Session command receipts | `sessionCommandReceipts` | Idempotency of commands this core applied |
+| Playlist command receipts | `playlistCommandReceipts` | Idempotency of commands this core applied |
+| Fidelity upgrade jobs | `fidelityUpgradeJobs` | Work queue of this core's provider plugins |
+| Media file rows and bytes | `mediaFiles`, `media/` | Bytes replicate only through a permitted mirror (stage 4) |
+| Track candidates | `trackCandidates` | Derived from this core's plugins; another core resolves its own |
+| Byte cache | `cache/streams/` | Cache, not truth |
+| Artwork cache | `cache/album-artwork.json` | Cache, not truth |
+| Plugin state and binaries | `plugins/`, plugin state dirs | Per-core installation |
+| Device-scoped settings | `settings` rows with `scope = device` | Belong to one device on one core |
+| Instance lock | `instance.lock` | Process ownership |
+| Peer address book, last peer summaries | `federation/state.json` | Routing hints and readiness evidence only |
+
+## Facts that follow the account
+
+| Collection | Domain | Stage |
+|---|---|---|
+| `listenEvents` (`trackPlayed`, `stationSession`, `capture`) | `listen` | 1, built |
+| `albums`, `albumTracks`, `albumSourceRefs`, `tracks`, `matchOverrides` | `library` | 2 |
+| `shelves`, `playlists`, `bookmarks`, `feedback` | `library` | 2 |
+| `settings` with `scope = account` | `settings` | 2 |
+| `stations` | `library` | 2 |
+| `sessions` (summary and handoff only) | `sessions` | 3 |
+| permitted media bytes | `media` mirror | 4 |
+
+## Authority per collection
+
+Columns: allowed writer; the account key the row is scoped by; the fields that replicate;
+the merge rule; the deletion rule; how a conflict is read; the recovery path.
+"Binding" means the federated account id of the local account.
+
+### Replicated now
+
+**`listenEvents`** (schema.rs `listen_events`, append-only)
+- Writer: a principal of the local account through `listen.events.append`; the library
+  for `capture` (same commit as album add); the federation projector for imported records.
+- Account key: binding plus public event id. The local `accountId` is set by the projector.
+- Replicated fields: the canonical `JournalEvent` (kind and every content field:
+  ids, device id, times, played ms, completed, context). Not replicated: `revision`,
+  `updatedBy`, `updatedAt`, `accountId` (they name the ingesting core).
+- Merge: a record per (author, event id) with an independent basis. Records with equal
+  canonical content are one event. Each core counts it once.
+- Deletion: none. The journal is append-only. A removed member's later records are kept
+  as evidence and not projected; a projected row is never retracted (limit B).
+- Conflict: two authorized records with one event id and different canonical content.
+  `pyxis federation conflicts --account <id>` lists both payloads with their authors.
+  Each core keeps the payload it committed first in `listenEvents`. Neither payload is
+  counted twice and neither is dropped.
+- Collision: an imported event id already used by another local account on this core is
+  not imported (the store refuses cross-account ids). It is listed as a conflict without
+  naming the other account.
+- Recovery: none needed for duplicates. A conflict needs a person; a resolution record is
+  future work (stage 2 adds the generic resolve operation).
+
+### Local-only collections
+
+| Collection | Writer | Account key | Rule |
+|---|---|---|---|
+| `accounts` | `Accounts::open`, `account.create` | none (unscoped) | Local. Binding names the federated id |
+| `devices` | `auth.device.claim`, `auth.device.pair`, `account.create` | local account | Local. Auto-claim guard (below) |
+| `apiTokens` | `auth.token.create/revoke` | local account | Local |
+| `pluginCredentials` | `plugin.config.set/remove` | local account | Local, sealed by `credentials.key` |
+| `mediaFiles` | media store, fidelity upgrades, `media import-local` | local account | Local rows; bytes only by permitted mirror |
+| `trackCandidates` | library add, fidelity upgrades | local account | Local, derived from local plugins |
+| `fidelityUpgradeJobs` | fidelity upgrader | local account | Local |
+| `sessionCommandReceipts` | sessions | local account | Local |
+| `playlistCommandReceipts` | library playlists | local account | Local |
+
+### Stage 2: library (not built; rules the library worker must meet)
+
+**`albums`, `albumTracks`, `albumSourceRefs`, `tracks`**
+- Writer: a principal through `library.album.add` and `library.album.command.run`;
+  the projector for imports.
+- Account key: binding plus album id (ULID, kept identical on every peer so listens that
+  name it resolve everywhere).
+- Replicated fields: album title, artist, year, added-at, tags; album-track order;
+  source refs (plugin id plus external id, no credential); track title, artist, duration,
+  number, artwork URL.
+- Merge: a per-album register with version vectors. Tags today are a scalar revision and
+  a whole-list replace under a local lock (library/mod.rs:495 `set_tags`). That revision
+  is local and must not order peers. The library domain stores tags as one register per
+  album and keeps concurrent heads.
+- Deletion: `remove_album` physically deletes rows (library/mod.rs:530). Under
+  federation it must first commit a tombstone record that names the heads it removes,
+  then delete locally. A concurrent edit that the tombstone did not see survives as a
+  conflict. A peer that lacks the album proves nothing.
+- Conflict: concurrent tag heads, or a tombstone concurrent with an edit, listed by
+  `conflicts`. Projection keeps the local value until a person writes a successor of
+  both heads.
+- Recovery: re-adding a tombstoned album is a new write that descends from the tombstone.
+
+**`shelves`, `playlists`, `bookmarks`, `feedback`, `stations`, `matchOverrides`,
+`settings` (account scope)** follow the same register rule. A station or source ref is
+playable only on a core that has the named plugin; elsewhere it is reported as
+unavailable, never hidden.
+
+### Stage 3: sessions (not built)
+
+**`sessions`**
+- Writer: only the host. A session is hosted by one device on one core (D3). Under
+  federation the authority is the pair (host core node id, session id). Another core may
+  show a read-only summary.
+- Replicated fields: name, host core, queue, cursor, transport, position, repeat, shuffle
+  and a monotonic host lease counter. Not replicated: output refs, sleep timer internals,
+  receipts.
+- Merge: host-authoritative. A record about a session is valid only when its author is
+  the host core named by the current lease. Other cores never merge state into it.
+- Handoff: today `handoff` (sessions/mod.rs:925) checks local socket reachability and
+  rewrites both sessions in one local mixed batch. Across cores this becomes two steps:
+  the source host commits a durable release record (queue moves out, lease counter +1),
+  then the target host commits an acquire record that names that release. Until the
+  target sees the release, the handoff waits (limit A).
+- Deletion: `session.retire` and 30-day expiry stay host-local. A peer never infers a
+  retired session from absence.
+- Conflict: two acquire records for one release are a conflict; the earlier host keeps
+  playing; the conflict is listed.
+
+### Stage 4: media (not built)
+
+Bytes replicate only through a mirror that checks, per file, that the account permits
+replication of that file (local imports and fidelity-upgrade files the user owns, not
+provider streams). Provider stream URLs and headers are never copied. A track whose
+bytes are not on a core and cannot be resolved by its plugins is reported as unavailable.
+Bytes travel on their own federation channel, never through plugin stdio (D8).
+
+## Client outboxes and snapshots
+
+The worker (`clients/app/src/worker`) has two outbox kinds:
+
+| Kind | Server authority | Federation effect |
+|---|---|---|
+| `listen.append` | `listen.events.append` on the paired core | The core commits, then exports a record. The client never talks to a peer |
+| `session.command` | `session.command.run` on the paired core, for a session it hosts or routes | Unchanged; sessions are not federated in stage 1 |
+
+Evidence a federation stage must respect:
+
+- `sync.ts` pulls albums and sessions before it drains the outbox. `database.ts:345`
+  `applyRemoteAlbums` skips rows whose revision is equal or lower and deletes local albums
+  absent from the snapshot. `sync.ts` settles a session command as `Removed` when the
+  session is absent from the list.
+- Therefore a successful snapshot from a core that is merely stale (a peer that has not
+  received the album or session yet) would delete client rows. Rule: a worker database is
+  bound to one core. The worker database name is one constant per browser origin
+  (`proseql-engine.ts:156`), so two cores at two origins already get two databases. A
+  client that changes the core it talks to must open a new database; it must never apply
+  one core's snapshot over another core's rows. Album revisions are core-local and must
+  never be compared across cores.
+- A listen that a core rejects with `listen.eventIdConflict` (because a peer's payload
+  for that id arrived first) is reported to the client and dropped from its queue
+  (`listen-sync.ts`). That conflict is explicit, but the client payload is not kept on
+  the server. Follow-up: keep it as conflict evidence (plan Deferred).
+
+## Relevant RPCs
+
+| RPC | Authority | Federation |
+|---|---|---|
+| `listen.events.append` | local principal, own device events only | exported after commit |
+| `listen.journal.list`, `listen.history.list` | local principal | reads local projection, never waits for peers |
+| `auth.device.claim` | anyone while one account exists | refused for a bound or joining account (guard) |
+| `auth.device.pair`, `auth.pairing.create`, `auth.token.*` | local | local only |
+| `account.create`, `account.list`, `account.settings.*` | local | settings account scope in stage 2 |
+| `library.*` writes | local principal | stage 2 |
+| `session.*`, `output.*` | host / local | stage 3; outputs never federate |
+| `plugin.config.*` | local | never federates |
+| `source.*` | local plugins | never federates |
+
+Federation control is not an RPC in this stage (D44). It is an operator socket at
+`<state>/federation/control.sock` (mode 0600) and the `pyxis federation` CLI.
+
+## Auto-claim guard
+
+`claim_device` adopts the only account for any caller (accounts/mod.rs:200, D9). If that
+account received a peer's history, any caller that reaches the core would read it. So:
+
+1. `invite` and `join` refuse an account that has no device or API token yet. Claim a
+   device first.
+2. Before the first record can be accepted, the core writes a marker file
+   `federation/bound/<hex account id>` and fsyncs it.
+3. `claim_device` returns `pairingRequired` for an account with a marker, also when
+   federation is later switched off. New devices then use `auth.pairing.create` from an
+   existing device.
+
+## The replication model
+
+### Records
+
+A record is `{ account, domain, key, version, author, seq, value, signature }`.
+
+- `account`: the federated account id.
+- `domain`: a stable name (`membership`, `listen`, later `library`, ...). Never reused.
+- `key`: up to 1 KiB of UTF-8 chosen by the domain.
+- `version`: a per-key version vector (`BTreeMap<NodeId, u64>`). It tells concurrent from
+  causal. It is never compared with a clock.
+- `author`, `seq`: the author's node id and its position in the author's own log for
+  this account. Every author log is contiguous from 1.
+- `value`: up to 256 KiB of canonical bytes chosen by the domain.
+- `signature`: Ed25519 by the author over the domain-separated canonical encoding of all
+  other fields (`pyxis/federation/v1/record`).
+
+The forwarding peer is authenticated by the QUIC connection. The original author is
+authenticated by the signature. A record keeps the same signature on every hop.
+
+### Sync
+
+Each round opens one stream per (peer, binding). Each side first checks that the other is
+a current member; then each sends a summary: for every author, the highest contiguous
+`seq` it holds durably, plus a cap for removed authors. Each side then sends the records
+above the other's summary, in `seq` order per author, then an end frame. The receiver
+verifies, stores and fsyncs each batch, then projects it. There are no acknowledgements
+and no send cursor: the next round starts again from durable summaries. A lost
+acknowledgement, a dropped stream or a restart mid-round only repeats work. Import is
+idempotent: a record at or below the held `seq` is skipped; a different record at a held
+`(author, seq)` is equivocation and is kept as evidence, not applied.
+
+Rounds run every interval in both directions, are bounded in records and bytes, and run
+on background tasks. QUIC flow control and bounded frames give backpressure.
+
+### Membership
+
+Membership is itself a domain. Key: member node id. Values:
+`Admitted { label, since, addrs }` and `Removed { until }`.
+
+- A record by author `a` at `seq s` is authorized when some admission of `a` has
+  `since <= s` and every removal of `a` that is not causally before that admission has
+  `until >= s`. A removal concurrent with an admission wins.
+- `until` is the remover's held `seq` for the removed author. Records above it are stored
+  (so logs stay contiguous) but not projected, and are listed by `conflicts`.
+- Any member may invite, admit and remove (no founder rights). A removed core can return
+  only through a fresh pairing; its new admission has a new `since`.
+- Removal closes live streams of that peer for that binding at once.
+- Authorization is re-evaluated whenever membership changes, so a record that arrived
+  before its author's admission is projected once the admission arrives.
+
+### Pairing
+
+1. Inviter: `pyxis federation invite --account <id>`. Creates the binding if needed (with
+   a self-admission at `seq 1`), writes the auto-claim marker and a single-use invite
+   that expires in 10 minutes. Prints a ticket: the inviter's node address, the invite id
+   and a 32-byte secret.
+2. Joiner: `pyxis federation join --account <id> --ticket <t>`. The joiner names its own
+   local account explicitly; that is its confirmation. It writes the marker, dials the
+   inviter and proves knowledge of the secret, bound to both node ids. The inviter marks
+   the invite used before it answers. Both derive the same six-digit code; the joiner
+   prints it.
+3. Inviter: `pyxis federation admit --account <id> --code <six digits>`. A person compares
+   the code shown on the joiner. Only then is the admission record written.
+4. The joiner polls the inviter, receives the signed membership records, checks that its
+   admission is among them, and binds its account. Normal sync starts with every member.
+
+A matching id, name, address or earlier device claim never grants anything. A second use
+of a ticket, an expired ticket, a wrong code or a refused request writes no membership.
+
+## Domain interface (for the library, sessions and media workers)
+
+Module `services/pyxis/src/federation/domain.rs`. A domain is registered once at engine
+start. The engine owns records, membership, sync, signatures and authorization by
+membership. The domain owns the meaning of its keys and values.
+
+```rust
+pub trait Domain: Send + Sync + 'static {
+    /// Stable wire name. Never reuse a name.
+    fn name(&self) -> &'static str;
+    /// Local durable writes this core authored, for one bound local account. Called on
+    /// every round; must be idempotent and read committed state only.
+    fn export(&self, account: &AccountId) -> Result<Vec<Export>, DomainError>;
+    /// Shape and size check for a value from any peer. Err: not stored.
+    fn validate(&self, key: &str, value: &[u8]) -> Result<(), DomainError>;
+    /// Domain rule on top of membership, e.g. "only the session host". Default: allow.
+    fn authorize(&self, author: &NodeId, key: &str, value: &[u8]) -> bool { true }
+    /// Apply the authorized heads of one key to local state, after they are durable.
+    /// Idempotent; also runs at start and after membership changes.
+    fn project(&self, account: &AccountId, key: &str, heads: &[Head]) -> Result<Projection, DomainError>;
+}
+
+pub struct Export { pub key: String, pub value: Vec<u8>, pub basis: Basis }
+pub enum Basis {
+    /// Written without knowledge of other heads (an append, a listen).
+    Independent,
+    /// A successor of exactly these head versions (an edit of what was projected).
+    Supersedes(Vec<Version>),
+}
+pub enum Projection { Applied, Unchanged, Conflict(String) }
+```
+
+Rules for a domain:
+
+- Export is how a local write enters federation. The engine writes a new record only when
+  the exported value is not already the value of a current head for that key, so a value
+  that the projector wrote is never exported again as a local write.
+- A deletion is an `Export` whose value is the domain's tombstone. The engine never
+  infers deletion.
+- `project` must not block on the network and must not hold its own lock across calls.
+- A domain that needs bytes (media) adds a byte channel in `federation/network.rs` with a
+  per-request authorization; it never puts bytes into record values.
+- Keys and values must be canonical: two cores that mean the same fact must produce the
+  same bytes. The listen domain serializes `JournalEvent` with fixed field order.
+
+## Partition limits
+
+Each limit names the operation that must wait and the operations that keep working.
+
+**A. Handoff from an unreachable host must wait.** Counterexample: cores X and Y, one
+account. Session S plays on X. The network between X and Y fails. A person on Y asks to
+take over S. Y cannot tell "X is down" from "X is still playing to a room". If Y takes
+the queue, two hosts play one session. So the take-over waits for X's durable release
+record. Everything else on Y still works: Y browses, plays its own sessions and records
+listens; X keeps playing S. (Stage 3. Today `handoff` already refuses an unreachable
+source with `SourceUnreachable`.)
+
+**B. A partitioned peer cannot learn a revocation, and delivered copies cannot be
+retracted.** Counterexample, reproduced by
+`a_stale_member_keeps_a_removed_peers_write_that_the_remover_rejects`
+(`services/pyxis/tests/federation_revocation.rs`): A, B and C share an account. B is
+stopped. A removes C with `until = n`. C, which cannot reach A, records listen L at
+`n + 1`. B starts while A is stopped, still sees C as a member, accepts L and projects it.
+A starts, B learns the removal, A rejects L. Final state: B's journal has L, A's does
+not, and both list L as a post-removal record. Removal waits for nothing; A, B and C keep
+recording their own listens throughout.
+
+**C. A write stored only on a destroyed disk is lost.** Counterexample, reproduced by
+`a_write_on_a_destroyed_disk_is_lost_and_readiness_said_so`: A and B share an account.
+B is stopped. A records listen L. A's state directory is deleted. B never receives L.
+Before the deletion, `pyxis federation readiness` on A reported one unsent write. No
+protocol can replicate a write to a peer that is not reachable before the disk is gone.
+
+**D. A conflicting listen payload stays a conflict.** Two cores accept one event id with
+different content while apart. Both cores keep their own payload in the journal and both
+list the conflict. Nothing waits; a person resolves it later.
+
+## Readiness before retiring a core
+
+`pyxis federation readiness --account <id>` answers `ready: true` only when all hold:
+
+| Check | Stage 1 meaning |
+|---|---|
+| Unsent writes | Every record this core holds is covered by the last durable summary of at least one other current member, and every local listen is exported |
+| Unreplicated permitted bytes | Media is not federated yet: reported as `notFederated`, which is not ready |
+| Excluded or unavailable tracks | Library is not federated yet: `notFederated` |
+| Unresolved sessions | Count of sessions hosted on this core for the account; sessions are not federated: any session is not ready |
+| Conflicts | Count of open conflicts and post-removal records; any is not ready |
+
+The report is evidence, not a lock: a core may still be switched off, and limit C says
+what is lost.
+
+## Attribution
+
+The record, version-vector and pairing designs follow `nodes/reader-node` in the Comics
+repository (`~/code/sandbox/comics`, commit `1e29503e25163b96ce65947e5827b96a24df7255`,
+files `records.rs`, `sync.rs`, `pairing.rs`, `state.rs`, `signing.rs`). That repository has
+no license file; it is the same owner's project. No Comics code is imported and Pyxis builds
+without that checkout. Comics' reading progress, global group membership and content
+forwarding are deliberately not carried over: Pyxis membership is per account and records
+carry only domain facts.

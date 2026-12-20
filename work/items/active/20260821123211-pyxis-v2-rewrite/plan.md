@@ -94,6 +94,12 @@ everything provider-shaped lives at the edge behind a plugin protocol.
 
 ### Deferred to Follow-Up Work
 
+- **Federation stage 1 limits (M17).** A client listen rejected with
+  `listen.eventIdConflict` because a peer's payload arrived first is dropped from the
+  worker queue; keep it as server conflict evidence. Listen conflicts have no resolution
+  operation yet. The federation state file is rewritten whole per commit and logs are never
+  compacted. Pairing and membership need shell access (D44); a public RPC needs the
+  `contract.rs` split first.
 - **MCP search cannot follow a page (M16 review note).** `clients/mcp/src/tools/library/catalog.ts`
   returns `pages` from `source.search.run`, but the tool's strict input accepts only `query` and
   `limit`, not `page` or `exactMatch`. RPC paging works; the MCP tool is not a continuation path.
@@ -347,6 +353,18 @@ Settled. Do not re-open without the user asking.
 | D38 | M16 pulls in the prior-art checklist (`docs/research/2026-11-24-ytmusic-prior-art.md`), automix included. Radio: the `wAEB` and shuffle params, album, playlist and artist radio from server-issued ids, playlist and album shuffle, automix with the tuner setting, both continuation keys. Robustness: visitorData, retries with backoff, the full browser disguise, a date-based clientVersion. Paging and ids: canonical OLAK, the 2025 POST-body continuations, `music/get_queue`, and Pyxis-side cursors. Catalog: artist discography, related, credits, song details by id. Search: playlists, exact match, suggestions. Metadata: plain and synced lyrics (the `ANDROID_MUSIC` identity), high-resolution artwork, album type | User decisions, 2026-11-24 checklist. Dropped: curated mixes, the consent cookie, the version scrape, the layout canary, the HTML-scrape fallback, top songs, moods/charts, home, video search. Cost: M16 roughly doubles, and synced lyrics adds a second upstream identity that can break on its own. |
 | D39 | Stateless wherever possible, as a project-wide principle. Short-lived server state uses sealed tokens, not server memory or database rows: paging cursors, output stream tokens. Stored state is for product data and one-time records, such as pairing codes. In M16, every paged source read uses sealed cursors (U63) and Sonos stream tokens become sealed (U64) | User decision, 2026-11-24. The user asked for a reason not to be stateless, and none held. Short-lived state forces restarts to drop work, and a sealed token checks the same fences without storage. Cost: cursors get longer (YouTube continuations can be kilobytes), and rotating `credentials.key` invalidates every outstanding token. |
 | D40 | Automix is the next sealed cursor, never a chain inside the plugin. Lyrics, credits, related, suggestions and song details are source-neutral operations that sources declare under D22. Lyrics are one shape with optional per-line timestamps | User decisions, 2026-11-24. Follows D20: no provider-named contract. Cost: more contract surface, and a source that answers none of them shows empty sections. |
+| D41 | Federation is per-account peer replication, opt-in by `PYXIS_FEDERATION`. Each core is usable alone; pairing adds a peer. No primary, no promotion, no failover. Local reads, writes, playback and startup never wait for a peer | User goal, 2026-12-20: turn the original server off for good and keep using the library on the remaining cores. Cost: every replicated domain needs explicit merge and conflict rules, built one domain at a time |
+| D42 | A federated account is a random 32-byte id bound explicitly to one local account on each core. Local account ids and names never decide membership or routing | `accounts/mod.rs` auto-creates `default` with id `default` on every install, so two unrelated cores would otherwise collide. Cost: an operator names the local account on both ends |
+| D43 | Each core has one durable iroh Ed25519 node key in `federation/node.key` (0600). It authenticates connections and signs records under a domain-separated tag | One identity for transport and authorship, as in Comics reader-node. Cost: losing the key file makes the core a new node that must pair again |
+| D44 | Federation control is an operator-only Unix socket (`federation/control.sock`, 0600) and the `pyxis federation` CLI, not public RPC, in stage 1 | Keeps `pyxis-rpc-v4` and every existing client unchanged; `contract.rs` is already past the file-size limit, so new contract surface needs a split first. Cost: pairing needs shell access on both hosts; a third-party client cannot pair |
+| D45 | Pairing: a single-use invite ticket that expires in 10 minutes and is bound to one local account; the joiner names its own local account; both derive a six-digit code from the secret and both node ids; `admit --code` on the inviter writes the admission. Any member may invite, admit and remove | No founder-only rights, so a new peer can pair through any survivor. A stolen ticket yields a code that does not match the joiner's screen. Cost: a person must compare six digits |
+| D46 | Records are signed entries in a contiguous per-author log per federated account, with a per-key version vector. Sync exchanges per-author heads and sends only what the peer lacks; there are no acknowledgements, no wall clock, no global revision and no send cursor. Import is idempotent; projection runs after the durable commit and again at start | Follows Comics reader-node `records.rs`/`sync.rs`. A lost acknowledgement or restart only repeats work. Cost: logs are kept whole; compaction is future work |
+| D47 | Membership is a replicated domain. An author's record at `seq s` is authorized by an admission with `since <= s` and no removal (not causally before it) with `until < s`; a concurrent removal wins. Records above `until` are stored as evidence and never projected by a core that knows the removal. Removal closes live streams | Revocation needs a rule that holds without clocks. Cost: a core that projected a write before it learned the removal keeps it (partition limit B) |
+| D48 | The listen journal is the first replicated domain. Key: public event id. Value: canonical `JournalEvent` without ingest fields. Equal content is one event on every core; different content is a listed conflict; each core keeps the payload it committed first. Event ids used by another local account are not imported | Count each listen once and never drop a conflicting payload. Cost: two cores can show different payloads for one conflicted event until a person resolves it |
+| D49 | `invite` and `join` require the account to have a device or API token first. A bound or joining account gets a durable marker, and `auth.device.claim` refuses auto-adoption for it even when federation is off | D9 lets any caller claim the only account; that must not expose a peer's history. Cost: a fresh core must claim a device before it joins |
+| D50 | Federation state lives in a separate crash-safe file store (`federation/state.json`, atomic rename plus fsync), not in ProseQL. The ProseQL schema is unchanged | Federation off means no schema change and no behavior change. Cost: the file is rewritten per commit, and projection into ProseQL is a second, idempotent commit |
+| D51 | Deletion is never inferred from absence. A peer snapshot, a missing record or an unreachable peer deletes nothing; a domain deletes through an explicit tombstone record | `applyRemoteAlbums` and the session `Removed` verdict show how a stale snapshot destroys rows. Cost: every deleting domain must define a tombstone |
+| D52 | Network: iroh 1.4.1. Default preset N0 (relay and DNS discovery); `PYXIS_FEDERATION_RELAY=disabled` uses direct addresses only (LAN and tests). Both peers run bounded sync rounds every `PYXIS_FEDERATION_INTERVAL_MS` | Same stack as Comics. Cost: the N0 preset depends on n0 relays for NAT traversal; LAN-only cores need reachable direct addresses |
 
 ---
 
@@ -510,6 +528,7 @@ milestone below answers a question the user can only answer by using the thing.
 | M13 | **The core has what an agent needs** | U40, U41, U42, U43, U44, U45 | Can every MCP tool be built on public RPC alone, with names, queries, shelves, regrouping and sleep timers that tell the truth? |
 | M14 | **My agents drive Pyxis over MCP** | U46, U47, U48, U49 | Can my own agents play, queue, search, tag and run the speakers through a stateless `2026-07-28` MCP server? |
 | M16 | **YouTube Music reaches further** (after M14, before M10) | U63, U57, U58, U59, U60, U61, U62, U64 | Do albums stay single, does the plugin back off politely, and can radio start from an album, a playlist or an artist? |
+| M17 | **Peers keep the account when a core is switched off** (stage 1: listen journal) | U65, U66, U67, U68 | Can I pair three cores, stop the first for good, and still have every listen counted once on the others? |
 
 Notes on sequencing:
 
@@ -2357,6 +2376,63 @@ compressed remaining albums in the cursor; refuse a query whose cursor exceeds t
 token is refused; no bearer reaches the speaker.
 
 **Verification:** focused output and stream tests; a Kids Desk check with the user present.
+
+## Federation (D41–D52)
+
+Authority specification: `docs/architecture/federation-authority.md`. Stage 1 is M17;
+stages 2–4 follow as their own milestones and must meet that document.
+
+### U65. Baseline and authority specification
+
+**Goal:** record the inherited `just verify` result at `484fac2` and specify, for every
+collection, outbox kind, relevant RPC and file store, the writer, account key, replicated
+fields, merge, deletion, conflict reading and recovery, with the partition limits and the
+retirement readiness check.
+
+**Verification:** document review; baseline log kept under `/tmp` on the worker host.
+
+### U66. Federation core: identity, records, membership, domain interface
+
+**Goal:** `services/pyxis/src/federation/` with configuration (opt-in), the durable node
+key, the crash-safe state file, signed records with version vectors, membership
+authorization by `since`/`until`, and the `Domain` trait.
+
+**Test scenarios:** record signatures bind every field; equal-content independent heads
+merge; covered versions are skipped; contiguous import is idempotent; equivocation is kept
+as evidence; a removal concurrent with an admission wins; re-admission opens a new
+interval; state survives a crash between write and rename.
+
+### U67. Peers: iroh node, pairing, control socket, auto-claim guard
+
+**Goal:** a background iroh endpoint that never blocks startup; invite, join, admit,
+refuse and remove through the operator socket and `pyxis federation`; the auto-claim
+marker; bounded rounds; live revocation.
+
+**Test scenarios:** single use; expiry; wrong code; account without a principal refused;
+claim refused for a bound account; federation off leaves no files and no endpoint.
+
+### U68. Listen journal replication and real-process proof
+
+**Goal:** the `listen` domain (export, validate, project, conflicts) and real-process tests.
+
+**Test scenarios:** three cores pair over iroh with direct addresses; one listen accepted
+on two peers counts once; the introducer stops and the others still sync after restarts;
+a fourth pairs through a survivor; bidirectional replay; restart mid-sync on either side;
+revocation (delayed removal against stale membership, forwarded writes, pending admission,
+live stream); two isolated accounts with overlapping names and ids never leak; the
+destroyed-disk limit with a readiness report.
+
+### Later federation stages (not scheduled)
+
+- **Library domain (stage 2).** Albums, tracks, tags, shelves, playlists, bookmarks,
+  feedback, stations, match overrides, account settings. Tombstones for `remove_album`;
+  tag registers instead of the scalar revision; a generic resolve operation for conflicts.
+- **Sessions domain (stage 3).** Read-only summaries and durable release/acquire handoff
+  across cores (partition limit A).
+- **Media mirror (stage 4).** Permitted bytes only, on a separate channel, with honest
+  unavailable reports.
+- **Client binding to core identity.** The worker must never apply one core's snapshot
+  over another core's rows.
 
 ## System-Wide Impact
 
