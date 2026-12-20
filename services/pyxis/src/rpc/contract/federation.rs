@@ -1,14 +1,14 @@
 //! Wire shapes of the stage-2 federation operations: conflicts, the library snapshot and
 //! device continuation (D58, D59).
 //!
-//! Part of the protocol source of truth: `contract.rs` names these types in its request
+//! Part of the protocol source of truth: `operations.rs` names these types in its request
 //! and response unions; typeshare and schemars read them from here.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
-use super::contract::{RpcAuthGrant, RpcFailure, RpcLibraryAlbum};
+use super::{RpcAuthGrant, RpcFailure, RpcLibraryAlbum};
 use crate::plugins::protocol::PluginValue;
 
 /// One value a conflict can be settled on.

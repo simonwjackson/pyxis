@@ -96,8 +96,8 @@ everything provider-shaped lives at the edge behind a plugin protocol.
 
 - **Federation stage 1 limits (M17).** (The refused-listen evidence and the listen
   resolve are built in U71, D58.) The federation state file is rewritten whole per commit and logs are never
-  compacted. Pairing and membership need shell access (D44); a public RPC needs the
-  `contract.rs` split first. Export rereads each bound account's whole journal once per
+  compacted. Pairing and membership need shell access (D44); the public conflict RPC
+  came in U71; `rpc/contract/` is a module directory since the stage 2 integration. Export rereads each bound account's whole journal once per
   interval (no store change feed yet). Peer summaries for `readiness` live in memory until
   the next state commit, so readiness after a restart reports unsent writes until one round
   has run. The redial stall after a restart (1 of 15 pairing runs) has its cause found and
@@ -552,7 +552,7 @@ and commands are addressed rather than broadcast.
 ```
 services/pyxis/              Rust core
   src/
-    rpc/                     contract.rs, dispatch.rs, transport.rs
+    rpc/                     contract/, dispatch.rs, dispatch/, transport.rs
     accounts/  sessions/  library/  listen/  media/  matching/  stream/  sync/
     plugins/                 host.rs, protocol.rs, registry.rs, supervisor.rs
     db/                      schema.rs, store.rs
@@ -2653,7 +2653,7 @@ session from a copy of a view, D68); `Domain::membership` and views settled only
 durable removal, with `hostRemoved` refusals and `session.hostRemoved` rejections of
 queued host commands (D69); `session.peers.list` with each view's host state, and worker
 takeover candidates that leave out views of unreachable or removed hosts. Contract
-payloads in `rpc/contract_sessions.rs`; `contract.rs` gains only variants and tags.
+payloads in `rpc/contract_sessions.rs` (now `rpc/contract/peer_sessions.rs`); `contract.rs` gains only variants and tags.
 
 **Test scenarios:** a cancel that reaches the host first is refused and nothing moves; a
 release made before the cancel goes back into the source, once; a returned release into a
@@ -2673,7 +2673,7 @@ include another core's session only while its host answers.
 
 **Goal:** a queue that a cancelled handoff returned into a session that had moved on is
 usable through the same path as a view: `session.stranded.list` and
-`session.stranded.continue` (payloads in `rpc/contract_sessions.rs`), and the worker's
+`session.stranded.continue` (payloads in `rpc/contract_sessions.rs`, now `rpc/contract/peer_sessions.rs`), and the worker's
 `continueCandidates` lists it. The settlement and the new session are one durable book
 write with a create intent (D68).
 

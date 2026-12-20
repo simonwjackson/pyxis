@@ -5,7 +5,7 @@ use crate::accounts::continuation::ContinueOutcome;
 use crate::accounts::AuthContext;
 use crate::api::AppState;
 use crate::rpc::contract::RpcResponse;
-use crate::rpc::contract_federation::{
+use crate::rpc::contract::{
     DeviceContinueOutcome, DeviceContinueRequest, DeviceRevokeOutcome, DeviceRevokeRequest,
 };
 

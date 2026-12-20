@@ -1,5 +1,5 @@
 //! Payload types of the federated session operations (stage 3, D68, D69). The operation
-//! variants and tag lists live in `contract.rs`; the shapes live here so that file only
+//! variants and tag lists live in `operations.rs`; the shapes live here so that file only
 //! gains variants. Without federation every operation here answers as if no peer exists:
 //! `session.peers.list` is empty, `session.continue` names an unknown session and
 //! `session.handoff.cancel` has nothing pending.
@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
-use super::contract::{RpcFailure, RpcSession};
+use super::{RpcFailure, RpcSession};
 
 /// Start a new session on this core from a peer's session view: a copy of its queue,
 /// cursor and position, hosted by the calling device. The peer keeps its own session.

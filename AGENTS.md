@@ -29,8 +29,8 @@ and its verification holds, not when someone ticked a box.
   the client data plane, and a deliberately ugly reference client. A separate model
   designs the real interface later, on top of the documented worker API. Do not spend
   effort on styling, layout, or visual polish.
-- **Generated contracts are read-only.** Edit `services/pyxis/src/rpc/contract.rs`, then
-  regenerate. Never hand-edit `contracts/generated/`.
+- **Generated contracts are read-only.** Edit `services/pyxis/src/rpc/contract/` (one file per area,
+  `operations.rs` for the request and response unions), then regenerate. Never hand-edit `contracts/generated/`.
 - **Soulseek never uploads.** No share directory, no upload path, no ratio negotiation.
 
 ## Working posture

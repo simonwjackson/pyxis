@@ -14,11 +14,11 @@ use super::{library_albums, library_failure, listen_failure};
 use crate::accounts::AuthContext;
 use crate::api::AppState;
 use crate::federation::domain::alternative_id;
-use crate::rpc::contract::{JournalEvent, RpcFailure, RpcResponse};
-use crate::rpc::contract_federation::{
+use crate::rpc::contract::{
     ConflictResolveOutcome, ConflictResolveRequest, ConflictsListOutcome, LibrarySnapshotOutcome,
     RpcConflict, RpcConflictAlternative, RpcConflictResolution, RpcLibrarySnapshot, RpcRetiredId,
 };
+use crate::rpc::contract::{JournalEvent, RpcFailure, RpcResponse};
 
 /// Where a listed conflict can be settled.
 enum Seat {
