@@ -22,10 +22,11 @@ async fn a_verified_copy_plays_and_relays_while_its_origin_is_gone() {
     seed(
         &a,
         ACCOUNT,
-        &["own", "soulseek"],
+        &["own", "soulseek", "mystery"],
         &[
             Seed::own("own", &flac),
             Seed::soulseek("soulseek", b"downloaded"),
+            Seed::unknown("mystery", b"no evidence"),
         ],
     );
     for core in [&mut a, &mut b, &mut c] {
@@ -34,10 +35,17 @@ async fn a_verified_copy_plays_and_relays_while_its_origin_is_gone() {
     }
     let origin = a.node().await;
     pair(&a, ACCOUNT, &b, ACCOUNT).await;
-    eventually("b holds a verified copy", || async {
-        has_copy(&b, ACCOUNT, "own").await
-    })
+    eventually(
+        "b holds verified copies of the import and the download",
+        || async { has_copy(&b, ACCOUNT, "own").await && has_copy(&b, ACCOUNT, "soulseek").await },
+    )
     .await;
+    // D89: the Soulseek file copied between the account's cores; Soulseek itself was
+    // never involved.
+    assert_eq!(
+        play(&b, ACCOUNT, "soulseek", None).await.body,
+        b"downloaded"
+    );
     eventually("b lists the copy as playable", || async {
         formats(&b, ACCOUNT)
             .await
@@ -52,9 +60,9 @@ async fn a_verified_copy_plays_and_relays_while_its_origin_is_gone() {
     assert_eq!(played.status, 200);
     assert_eq!(played.body, flac);
     assert_eq!(played.candidate, Some(candidate(&listed["own"])));
-    // The Soulseek download never left a: honestly unavailable on b.
-    assert_eq!(listed["soulseek"]["status"], "unavailable", "{listed:?}");
-    assert_eq!(play(&b, ACCOUNT, "soulseek", None).await.status, 404);
+    // A file of unknown provenance never left a: honestly unavailable on b.
+    assert_eq!(listed["mystery"]["status"], "unavailable", "{listed:?}");
+    assert_eq!(play(&b, ACCOUNT, "mystery", None).await.status, 404);
 
     // The origin is gone for good.
     a.kill();
@@ -142,11 +150,9 @@ async fn a_copy_plays_at_once_while_a_better_version_never_arrives_then_is_repla
                 lossless: false,
                 ..Seed::own("own", &mp3)
             },
-            // Better, but local only until the operator grants it.
+            // Better, but of unknown provenance: local only until the operator grants it.
             Seed {
-                provenance: Provenance::ProviderDownload {
-                    plugin_id: "soulseek".into(),
-                },
+                provenance: Provenance::Unknown,
                 ..Seed::own("own", &flac)
             },
         ],

@@ -61,7 +61,17 @@ fn each_file_exports_exactly_what_its_provenance_and_state_allow() {
             plugin_id: "soulseek".into(),
         },
     );
-    assert!(exports_of(&soulseek).is_empty(), "D79: never by default");
+    assert_eq!(
+        kinds(&exports_of(&soulseek)),
+        vec!['m', 'h'],
+        "D89: downloads copy between the account's cores"
+    );
+    let mut forbidden = soulseek.clone();
+    forbidden.replication = Replication::LocalOnly;
+    assert!(
+        exports_of(&forbidden).is_empty(),
+        "--forbid keeps a download local"
+    );
     assert!(exports_of(&file("v3", "t3", b"old", Provenance::Unknown)).is_empty());
 
     let mut withdrawn = own.clone();
@@ -214,18 +224,37 @@ fn every_other_track_is_listed_with_why_it_would_be_unavailable() {
     );
     let mut quarantined = file("v5", "t5", b"bad", Provenance::OperatorImport);
     quarantined.status = MediaFileStatus::Quarantined;
+    let mut kept = file(
+        "v6",
+        "t6",
+        b"kept",
+        Provenance::ProviderDownload {
+            plugin_id: "soulseek".into(),
+        },
+    );
+    kept.replication = Replication::LocalOnly;
     let report = assess(
         &a.id(),
         &plan(&Book::default().heads(), &members),
-        &[soulseek, quarantined],
-        &library(&["t2", "t3", "t4", "t5"]),
+        &[soulseek, quarantined, kept],
+        &library(&["t2", "t3", "t4", "t5", "t6"]),
         &["t3".to_string()].into(),
     );
-    assert_eq!(report.unavailable["t2"], Reason::ExcludedByPermission);
+    // D89: a Soulseek file is permitted bytes that must be copied, not a file left behind.
+    assert_eq!(report.unavailable["t2"], Reason::NotCopied);
     assert_eq!(report.unavailable["t3"], Reason::ProviderOnly);
     assert_eq!(report.unavailable["t4"], Reason::Missing);
     assert_eq!(report.unavailable["t5"], Reason::Missing);
-    assert_eq!(report.uncopied_bytes, 0, "no permitted bytes are here");
+    assert_eq!(
+        report.unavailable["t6"],
+        Reason::ExcludedByPermission,
+        "forbidden"
+    );
+    assert_eq!(
+        report.uncopied_bytes, 2,
+        "the download's bytes must be copied"
+    );
+    assert_eq!(report.uncopied_versions, 1);
 }
 
 #[test]
@@ -325,7 +354,7 @@ fn readiness_counts_files_and_bytes_per_provenance_and_permission() {
     let table = super::readiness::by_provenance(&[own, dl, granted, gone]);
     assert_eq!(table["operatorImport"]["replicate"]["files"], 1);
     assert_eq!(table["operatorImport"]["replicate"]["bytes"], 3);
-    assert_eq!(table["providerDownload"]["localOnly"]["bytes"], 8);
+    assert_eq!(table["providerDownload"]["replicate"]["bytes"], 8);
     assert_eq!(table["unknown"]["replicate"]["files"], 1);
     assert!(
         table["operatorImport"].get("localOnly").is_none(),

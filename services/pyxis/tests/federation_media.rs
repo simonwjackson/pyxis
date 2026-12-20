@@ -16,10 +16,11 @@ async fn only_permitted_files_are_announced_and_readiness_counts_what_no_peer_ho
     seed(
         &a,
         ACCOUNT,
-        &["own", "soulseek", "stream-only", "nothing"],
+        &["own", "soulseek", "mystery", "stream-only", "nothing"],
         &[
             Seed::own("own", &bytes),
             Seed::soulseek("soulseek", b"downloaded bytes"),
+            Seed::unknown("mystery", b"unknown bytes"),
         ],
     );
     for core in [&mut a, &mut b] {
@@ -27,38 +28,48 @@ async fn only_permitted_files_are_announced_and_readiness_counts_what_no_peer_ho
         core.claim().await;
     }
     pair(&a, ACCOUNT, &b, ACCOUNT).await;
-    // The permitted original reaches b as a signed offer; the download never does.
-    eventually("b sees a's offer", || async {
-        media(&b, ACCOUNT).await["wanted"]
+    // The operator import and the Soulseek download (D89) reach b as signed offers; the
+    // file of unknown provenance never does.
+    eventually("b sees a's offers", || async {
+        let wanted = media(&b, ACCOUNT).await["wanted"].clone();
+        let mut tracks: Vec<&str> = wanted
             .as_array()
-            .is_some_and(|w| w.len() == 1 && w[0]["track"] == "own")
+            .map(|w| w.iter().filter_map(|o| o["track"].as_str()).collect())
+            .unwrap_or_default();
+        tracks.sort();
+        tracks == ["own", "soulseek"]
     })
     .await;
     let on_b = media(&b, ACCOUNT).await;
-    assert_eq!(on_b["wanted"][0]["bytes"], 4096);
     assert_eq!(
         on_b["forbidden"],
         json!([]),
         "a forbidden file is never announced"
     );
     let on_a = media(&a, ACCOUNT).await;
-    let soulseek = on_a["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|f| f["track"] == "soulseek")
-        .unwrap();
-    assert_eq!(soulseek["replication"], "localOnly");
-    assert_eq!(soulseek["provenance"], "providerDownload");
-    // b holds only a signed manifest: a's bytes are still at risk, judged from a.
+    let row = |track: &str| {
+        on_a["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["track"] == track)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(row("soulseek")["replication"], "replicate");
+    assert_eq!(row("soulseek")["provenance"], "providerDownload");
+    assert_eq!(row("mystery")["replication"], "localOnly");
+    // b holds only signed manifests: a's bytes are still at risk, judged from a. The
+    // Soulseek file counts as permitted bytes to copy, not as a file left behind.
     let report = readiness(&a, ACCOUNT).await;
-    let bytes = check(&report, "unreplicatedPermittedBytes");
-    assert_eq!(bytes["bytes"], 4096, "{report}");
-    assert_eq!(bytes["ok"], false);
+    let at_risk = check(&report, "unreplicatedPermittedBytes");
+    assert_eq!(at_risk["bytes"], 4096 + 16, "{report}");
+    assert_eq!(at_risk["versions"], 2);
+    assert_eq!(at_risk["ok"], false);
     let tracks = check(&report, "excludedOrUnavailableTracks");
-    assert_eq!(tracks["count"], 4, "{report}");
+    assert_eq!(tracks["count"], 5, "{report}");
     let reasons = &tracks["byReason"];
-    assert_eq!(reasons["notCopied"], 1);
+    assert_eq!(reasons["notCopied"], 2);
     assert_eq!(reasons["excludedByPermission"], 1);
     assert_eq!(reasons["missing"], 2);
     assert_eq!(report["ready"], false);

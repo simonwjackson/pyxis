@@ -1,4 +1,4 @@
-//! Where a local media file came from, and whether it may be copied to a peer (D70, D79).
+//! Where a local media file came from, and whether it may be copied to a peer (D70, D89).
 //!
 //! Every media file and candidate states its provenance. A media file row written before
 //! provenance existed has none, which reads as [`Provenance::Unknown`], and an unknown
@@ -90,18 +90,18 @@ impl Provenance {
 /// The policy: the permission a new file of this provenance gets.
 ///
 /// - Operator imports are the user's own files: copy.
-/// - Provider downloads (Soulseek) stay local (D79). There is no switch; an operator who
-///   wants them copied grants them with `pyxis federation media-permit`, per file or for
-///   the whole kind. This one arm is the whole policy for downloads; changing it is the
-///   change (and `only_operator_imports_and_mirror_copies_replicate_by_default` its test).
+/// - Provider downloads (Soulseek) copy between the cores of one account (D89, Simon's
+///   decision; it supersedes D79). Soulseek still never uploads: the copies travel only
+///   between members of the account over the media mirror. `media-permit --forbid`, per
+///   file or for the whole kind, keeps any of them local.
 /// - Unknown rows stay local.
 /// - A provider stream has no bytes of ours to copy.
 /// - A mirror copy may be relayed, always under its origin's signed manifest.
 pub fn default_replication(provenance: &Provenance) -> Replication {
     match provenance {
         Provenance::OperatorImport | Provenance::Mirror { .. } => Replication::Replicate,
-        // D79: Soulseek downloads do not copy between cores by default.
-        Provenance::ProviderDownload { .. } => Replication::LocalOnly,
+        // D89: Soulseek downloads copy between the account's own cores.
+        Provenance::ProviderDownload { .. } => Replication::Replicate,
         Provenance::Unknown | Provenance::ProviderStream { .. } => Replication::LocalOnly,
     }
 }
@@ -146,7 +146,7 @@ mod tests {
     }
 
     #[test]
-    fn only_operator_imports_and_mirror_copies_replicate_by_default() {
+    fn operator_imports_downloads_and_mirror_copies_replicate_by_default() {
         assert_eq!(
             default_replication(&Provenance::OperatorImport),
             Replication::Replicate
@@ -158,7 +158,11 @@ mod tests {
         let soulseek = Provenance::ProviderDownload {
             plugin_id: "soulseek".into(),
         };
-        assert_eq!(default_replication(&soulseek), Replication::LocalOnly);
+        assert_eq!(
+            default_replication(&soulseek),
+            Replication::Replicate,
+            "D89: Soulseek files copy between the account's cores"
+        );
         let stream = Provenance::ProviderStream {
             plugin_id: "ytmusic".into(),
         };
@@ -167,8 +171,13 @@ mod tests {
             origin: "abc".into(),
         };
         assert!(!offerable(&mirror, Replication::Replicate));
-        // An explicit operator grant can make an unknown or downloaded file offerable.
         assert!(offerable(&soulseek, Replication::Replicate));
+        assert!(
+            !offerable(&soulseek, Replication::LocalOnly),
+            "--forbid keeps it local"
+        );
+        // An explicit operator grant can make an unknown file offerable.
+        assert!(offerable(&Provenance::Unknown, Replication::Replicate));
         assert!(!offerable(&Provenance::Unknown, Replication::LocalOnly));
     }
 }

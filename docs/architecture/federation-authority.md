@@ -346,19 +346,20 @@ Bytes replicate only through the media mirror, which checks per file that its pr
 and permission allow a copy. Bytes travel on their own federation channel, never through
 plugin stdio (D8) and never inside a record value.
 
-**Provenance and permission (U76, D70, D79).** Every `mediaFiles` row and every candidate
+**Provenance and permission (U76, D70, D89).** Every `mediaFiles` row and every candidate
 states where its bytes came from and whether a peer may receive a copy:
 
 | Provenance | Written by | Default permission |
 |---|---|---|
 | `unknown` | rows from before D70 without evidence (see below) | local only; never copied by default |
 | `operatorImport` | `media import-local` (the operator's own files) | replicate |
-| `providerDownload` | fidelity upgrades (Soulseek) | local only (D79); no switch |
+| `providerDownload` | fidelity upgrades (Soulseek) | replicate between the account's own cores (D89, superseding D79); Soulseek never uploads |
 | `providerStream` | every plugin candidate | never: no bytes of ours exist |
 | `mirror` | the media mirror | relay only, under the origin's signed manifest |
 
 The policy is one function, `media::provenance::default_replication`; `providerDownload`
-is one arm of it. An operator grants or takes back permission per original file
+is one arm of it. Readiness counts a Soulseek file as permitted bytes to copy before the
+core is ready. An operator grants or takes back (`--forbid`) permission per original file
 (`pyxis federation media-permit --file`) or for every original of one kind
 (`--provenance operatorImport|providerDownload|unknown`, with `--dry-run` listing the
 files and bytes first); taking back a grant marks the file `withdrawn`.

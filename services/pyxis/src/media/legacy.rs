@@ -15,7 +15,8 @@
 //! The candidates that name a classified file restate its provenance and permission in the
 //! same commit. A row with recorded provenance or with evidence is never classified again,
 //! so a second open changes nothing. The permission follows the policy
-//! (`provenance::default_replication`), so operator imports replicate and downloads do not.
+//! (`provenance::default_replication`): operator imports and Soulseek downloads (D89)
+//! replicate.
 
 use std::collections::BTreeMap;
 

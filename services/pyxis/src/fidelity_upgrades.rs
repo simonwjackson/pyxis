@@ -344,7 +344,7 @@ impl FidelityUpgrader {
                 fidelity: probed.fidelity,
                 pinned: false,
             },
-            // A provider download stays local by policy (D79).
+            // A provider download copies between the account's cores by policy (D89).
             Provenance::ProviderDownload {
                 plugin_id: PROVIDER_ID.into(),
             },

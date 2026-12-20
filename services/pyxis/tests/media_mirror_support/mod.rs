@@ -31,6 +31,14 @@ impl<'a> Seed<'a> {
         }
     }
 
+    /// A file with no provenance evidence: local only until an operator grants it.
+    pub fn unknown(track: &'a str, bytes: &'a [u8]) -> Self {
+        Seed {
+            provenance: Provenance::Unknown,
+            ..Seed::own(track, bytes)
+        }
+    }
+
     pub fn soulseek(track: &'a str, bytes: &'a [u8]) -> Self {
         Seed {
             provenance: Provenance::ProviderDownload {

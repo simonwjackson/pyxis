@@ -1,4 +1,4 @@
-//! Provenance and replication permission of local media (U76, D70, D79).
+//! Provenance and replication permission of local media (U76, D70, D89).
 
 use std::fs;
 
@@ -96,8 +96,8 @@ fn each_provenance_gets_its_policy_permission() {
     );
     assert_eq!(
         held(&media, &account, &soulseek).replication,
-        Replication::LocalOnly,
-        "Soulseek downloads stay local by default (D79)"
+        Replication::Replicate,
+        "Soulseek downloads copy between the account's cores (D89)"
     );
     let unstated = held(&media, &account, &unstated);
     assert_eq!(unstated.provenance, Provenance::Unknown);
@@ -442,7 +442,11 @@ fn rows_from_before_provenance_are_classified_once_from_store_evidence() {
             plugin_id: "soulseek".into()
         }
     );
-    assert_eq!(downloaded.replication, Replication::LocalOnly, "D79");
+    assert_eq!(
+        downloaded.replication,
+        Replication::Replicate,
+        "D89: an existing Soulseek row copies without a grant"
+    );
     assert!(downloaded
         .provenance_evidence
         .as_deref()
@@ -491,59 +495,66 @@ fn rows_from_before_provenance_are_classified_once_from_store_evidence() {
 #[test]
 fn a_bulk_grant_by_provenance_lists_its_changes_first_and_withdraws_explicitly() {
     let (dir, _store, media, account) = setup();
-    let ids: Vec<String> = ["t1", "t2"]
-        .iter()
-        .map(|track| {
-            import(
-                &dir,
-                &media,
-                &account,
-                track,
-                track.as_bytes(),
-                Provenance::ProviderDownload {
-                    plugin_id: "soulseek".into(),
-                },
-            )
-        })
-        .collect();
-    let own = import(
-        &dir,
-        &media,
-        &account,
-        "t3",
-        b"own",
-        Provenance::OperatorImport,
+    let import_all = |tracks: &[&str], provenance: Provenance| -> Vec<String> {
+        tracks
+            .iter()
+            .map(|track| {
+                import(
+                    &dir,
+                    &media,
+                    &account,
+                    track,
+                    track.as_bytes(),
+                    provenance.clone(),
+                )
+            })
+            .collect()
+    };
+    let unknown = import_all(&["t1", "t2"], Provenance::Unknown);
+    let downloads = import_all(
+        &["t3", "t4"],
+        Provenance::ProviderDownload {
+            plugin_id: "soulseek".into(),
+        },
     );
+    let own = import_all(&["t5"], Provenance::OperatorImport).remove(0);
+    let replication = |id: &String| held(&media, &account, id).replication;
+    // Unknown rows need a grant; a dry run lists it and changes nothing.
     let planned = media
-        .set_permission_by_kind(&account, "providerDownload", true, true, "operator")
+        .set_permission_by_kind(&account, "unknown", true, true, "operator")
         .unwrap();
     assert_eq!(planned.len(), 2);
     assert_eq!(planned[0].from, Replication::LocalOnly);
     assert!(
-        ids.iter()
-            .all(|id| held(&media, &account, id).replication == Replication::LocalOnly),
+        unknown
+            .iter()
+            .all(|id| replication(id) == Replication::LocalOnly),
         "a dry run changes nothing"
     );
     let granted = media
-        .set_permission_by_kind(&account, "providerDownload", true, false, "operator")
+        .set_permission_by_kind(&account, "unknown", true, false, "operator")
         .unwrap();
     assert_eq!(granted, planned);
-    assert!(ids
+    assert!(unknown
         .iter()
-        .all(|id| held(&media, &account, id).replication == Replication::Replicate));
-    assert_eq!(
-        held(&media, &account, &own).replication,
-        Replication::Replicate
-    );
+        .all(|id| replication(id) == Replication::Replicate));
+    // Soulseek downloads copy by default (D89); a bulk --forbid keeps them local.
+    assert!(downloads
+        .iter()
+        .all(|id| replication(id) == Replication::Replicate));
     let taken = media
         .set_permission_by_kind(&account, "providerDownload", false, false, "operator")
         .unwrap();
     assert_eq!(taken.len(), 2);
-    assert!(ids.iter().all(|id| held(&media, &account, id).withdrawn));
-    assert!(
-        !held(&media, &account, &own).withdrawn,
+    assert!(downloads.iter().all(
+        |id| replication(id) == Replication::LocalOnly && held(&media, &account, id).withdrawn
+    ));
+    assert_eq!(
+        replication(&own),
+        Replication::Replicate,
         "another kind is untouched"
     );
+    assert!(!held(&media, &account, &own).withdrawn);
     assert!(matches!(
         media.set_permission_by_kind(&account, "mirror", true, true, "operator"),
         Err(PermitError::Kind(_))
