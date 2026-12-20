@@ -109,3 +109,13 @@ federation-limits:
     cargo test --release -p pyxis --test federation_devices -- --exact two_partitioned_survivors_both_continue_a_device_and_list_it
     cargo test --release -p pyxis --test federation_media_revocation -- --exact a_holder_that_has_not_heard_a_removal_still_serves_the_removed_peer a_removed_peer_gets_no_bytes_on_a_live_or_a_fresh_connection an_origin_is_not_ready_while_its_only_other_copy_is_released_or_partial
     cargo test --release -p pyxis --test federation_media -- --exact only_permitted_files_are_announced_and_readiness_counts_what_no_peer_holds
+# Federation fault campaign (D97): seeds FROM..FROM+COUNT-1 on JOBS threads, each a
+# deterministic simulation of real cores. Writes a JSON report with coverage per step kind,
+# limits and checks. A failing seed is shrunk and its minimal plan is in the report.
+# The fixed regression seeds run in `test-rust` (federation::simulation::regression_seeds).
+fedsim from="0" count="10000" jobs="6" report="fedsim-report.json":
+    PYXIS_FEDSIM_FROM={{from}} PYXIS_FEDSIM_COUNT={{count}} PYXIS_FEDSIM_JOBS={{jobs}} PYXIS_FEDSIM_REPORT={{justfile_directory()}}/{{report}} cargo test --release -p pyxis --lib federation::simulation::campaign -- --ignored --nocapture
+
+# Replay one campaign seed and shrink it when it fails; the generator version must match.
+fedsim-replay seed generator="pyxis-fedsim-gen-2":
+    PYXIS_FEDSIM_SEED={{seed}} PYXIS_FEDSIM_GENERATOR={{generator}} PYXIS_FEDSIM_DEBUG=1 cargo test --release -p pyxis --lib federation::simulation::replay -- --ignored --nocapture

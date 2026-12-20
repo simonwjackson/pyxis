@@ -207,6 +207,8 @@ mod tests {
         // Real time is the point here: a subprocess timeout, and the CLI waiting for the
         // control socket of a starting core.
         let exempt = ["media/probe.rs", "federation/control.rs"];
+        // The campaign harness itself (test-only) times its own runs.
+        let harness = "federation/simulation/";
         let mut found = Vec::new();
         let mut stack: Vec<std::path::PathBuf> = covered.iter().map(|c| root.join(c)).collect();
         while let Some(path) = stack.pop() {
@@ -219,6 +221,7 @@ mod tests {
                 || name.contains("tests")
                 || name.contains("test_")
                 || exempt.iter().any(|e| name.ends_with(e))
+                || name.contains(harness)
             {
                 continue;
             }

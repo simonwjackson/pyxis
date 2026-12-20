@@ -460,6 +460,7 @@ Settled. Do not re-open without the user asking.
 | D114 | With copies no longer everywhere, the D90 blocker `unreplicatedPermittedBytes` names every permitted file only this core holds (`files`: file, track, origin, version, bytes). The operator settles them per file or all at once, with a dry run: `media-pull --to <node>…` asks named current members that advertise `holdsMedia` to keep them (each pins the versions on itself and answers how many), and the blocker clears when their held records arrive; `media-accept` accepts the loss (kept in `federation/media-accepted.json`), which moves the files from the blocker to the consequence `acceptedLosses`; `--undo` takes it back | Simon, 2026-12-20: readiness must say what only this core holds and offer an explicit way out. Pulling pins on the target, so the copy survives its eviction rules. Cost: a pulled version can evict another unpinned copy on the target, which may then be only here; readiness then names that one |
 | D95 | Wall time, randomness, ids and durable-write points go through one seam, `crate::ambient`: `now`, `instant` (local expiry and back-off hints), `fill`, `below`, `ulid`, and `durable(path)` before every durable write (ProseQL commit, federation state, session book, auto-claim marker, media import, mirror partial chunk and copy rename). With nothing installed every call is the system's. The federation fault campaign installs one seeded ambient per simulated core, on a thread or for one Tokio task; `ambient::blocking` carries it onto the blocking pool. A guard test fails when a covered module calls `Utc::now`, `Ulid::new`, `OsRng` or `SystemTime::now` directly | The campaign must run the shipping code, replay one seed exactly, skew one core's clock and stop a core between any two durable writes; a parallel model of the code would prove nothing about it. Cost: a thread-local lookup per clock read, id and durable write; ProseQL's own row timestamps stay on the system clock (data only, never ordered); a torn write inside one atomic file replace is not simulated |
 | D96 | The peer protocols run over any stream. Sync, pairing and the media channel dial through a `federation::transport::Dialer` and speak over an `AsyncRead`/`AsyncWrite` pair; the serving ends (`sync::respond`, `pairing::answer_on`, `media::channel::respond`) take the authenticated peer id and the two halves. Production's dialer is iroh, which keeps the connection caches, the forget-a-silent-peer rule and the close after a pairing answer; the federation fault campaign's is an in-memory network with seeded faults | The campaign must cut, drop, duplicate, reorder and corrupt frames inside the real round, pairing and byte code, not a copy of it. Cost: three generic protocol entry points, and connection reuse lives in the adapter rather than the protocol |
+| D97 | The federation fault campaign is a deterministic simulation inside the crate (`federation::simulation`, test-only) that drives the shipping `AppState`, `Engine`, domains, store, membership, session book and media mirror. Only time, randomness, transport and process lifecycle are replaced, through D95 and D96. An independent oracle records what was acknowledged and reads raw state (wire frames, journals, ProseQL rows, the session book file, media bytes hashed itself); it checks safety after every step and convergence after a final heal, and counts each documented weaker outcome (B, C, D, F, G) by name. `just fedsim` runs N seeds on bounded threads and writes a report; `just fedsim-replay` replays and shrinks one seed; fixed seeds and the shrunk reproducers of every defect found run in `test-rust` | The goal (stop any core for good, the others converge with no silent loss) is a claim about every interleaving of faults; real processes reach a few. The generator version goes into every report, so a seed names one run. Cost: output sessions (limit E) need an output plugin process and are not simulated; the TypeScript worker is not driven, only the RPC it calls |
 | D98 | A removal's `until` is the highest seq of the removed core that the remover holds or that another current member reported holding in its last durable summary (`Binding::peer_heads`) | Found by the campaign (seed 107): a gone core's last bookmark reached one survivor; the survivor that removed it had not received it, so the removal cut it off on every core, also on the survivor where a client had acknowledged the same bookmark. Records a member already accepted while the core was a member stay. Cost: an operator should remove a gone core after one sync round between the survivors, so their summaries are current |
 | D99 | A withdrawn original is never granted again: `media-permit --file` answers `withdrawn` and a bulk grant leaves it out. Offering the bytes again needs a fresh import, a new version | Found by the campaign (seed 92): publish, withdraw, grant; the core reported the file permitted while its signed withdrawal, which is never taken back (D72), kept every peer from copying it. Cost: a person who changes their mind imports the file again |
 | D100 | After every start a core authors no record for a binding until one member it had at that start (and still has) has sent its summary, and until it holds as much of its own log as that member reported: it first takes back its own newer records. Local writes, reads and playback never wait; only their records do. Members admitted since the start never block | Found by the campaign (seed 83): a core restarted from an older copy of its disk wrote new records at log positions its peers already held with other content. The summaries still matched in length, so no core even listed an equivocation, and acknowledged listens were missing on both sides, silently. Waiting for every member closes it fully, but then survivors that restart stop replicating to each other while a gone member is not yet removed (it broke `three_cores_survive_the_introducer_and_a_fourth_pairs_through_a_survivor` and the limit B, D and F reproducers). Cost: limit G, a restored core that first hears a member which missed its newest records still forks |
@@ -632,6 +633,7 @@ milestone below answers a question the user can only answer by using the thing.
 | M18 | **The library follows the account to every core** (stage 2: library and client sync) | U69, U70, U71, U72 | Can I add, tag, remove and arrange albums and playlists on any core, see one library everywhere, read and settle every conflict, and switch my client to a surviving core without losing a listen or a pin? |
 | M19 | **A session has one host, everywhere** (stage 3: sessions) | U73, U74, U75, U75a, U75b | Can I see every session from any core, hand playback from one core to another without it ever playing twice, and keep using a core while the other is cut off? |
 | M20 | **Permitted media survives the core that made it** (stage 2: verified media mirror) | U76, U77, U78 | Can I stop the core that imported my files and still play verified copies on the others, while nothing that may not be copied ever leaves? |
+| M21 | **Proven by a fault campaign** (stage 2: randomized failures on the shipping code) | U79, U80 | Does a seeded campaign over 10,000 runs, with crashes, partitions, stale disks and cores gone for good, find no silent loss, double count, leak or second host, and does every limit it shows have a counterexample? |
 
 Notes on sequencing:
 
@@ -2792,6 +2794,29 @@ restate it; two reopens change nothing; the original is untouched. A bulk grant 
 changes in a dry run, applies them, and a bulk withdrawal marks them withdrawn.
 
 **Verification:** `tests/media_provenance.rs`, `federation::media` unit tests on aka.
+
+## Federation fault campaign (M21, D95–D102)
+
+### U79. Seams for a deterministic simulation
+
+**Goal:** time, randomness, ids and durable-write points through `crate::ambient` (D95);
+the peer protocols over any stream through `federation::transport` (D96); a core's engine
+opened, and an RPC answered, without the network (`Engine::open_core`,
+`rpc::transport::answer`). No behaviour change.
+
+**Verification:** the guard test in `ambient`, the lib tests and the federation
+real-process suites on aka.
+
+### U80. The campaign, its oracle and the defects it found
+
+**Goal:** `federation::simulation` (D97): 3 to 5 real cores, two accounts with crossed
+local names, a peer without the second account, seeded operations and faults, an oracle
+checking safety after every step and convergence after the heal, shrinking and replay.
+`just fedsim` runs N seeds on bounded threads; `just fedsim-replay` replays one. The
+regression seeds and the shrunk reproducers run in `test-rust`. Defects found and fixed:
+D98, D99, D100, D101, D102. Limit G documented.
+
+**Verification:** `just fedsim 0 10000 6` on aka; `cargo test -p pyxis --lib simulation`.
 
 ### Later federation stages (not scheduled)
 

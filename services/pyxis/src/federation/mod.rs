@@ -42,6 +42,8 @@ mod pairing;
 mod readiness;
 pub mod records;
 pub mod session_domain;
+#[cfg(test)]
+mod simulation;
 pub mod state;
 mod sync;
 mod transport;

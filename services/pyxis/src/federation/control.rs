@@ -118,6 +118,20 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())?
 }
 
+/// Run one operator request, given as the JSON the control socket reads, over `dialer`.
+/// The federation fault campaign drives pairing, removal, readiness and media permits
+/// through here.
+#[cfg(test)]
+pub(crate) async fn operate(
+    engine: &Arc<Engine>,
+    dialer: &impl Dialer,
+    request: Value,
+) -> Result<Value, Fault> {
+    let request: Request =
+        serde_json::from_value(request).map_err(|e| format!("bad request: {e}"))?;
+    dispatch(engine, dialer, request).await
+}
+
 async fn dispatch(
     engine: &Arc<Engine>,
     dialer: &impl Dialer,

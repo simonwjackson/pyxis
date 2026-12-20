@@ -1,0 +1,215 @@
+//! Minimal reproducers of the defects the campaign found, each shrunk from a failing
+//! seed and kept as a plan, so a later change of the generator cannot lose them. Each one
+//! failed before its fix and passes after it.
+
+use super::gen::{ListenKind, Plan, Step, GENERATOR};
+
+fn plan(seed: u64, cores: u8, steps: Vec<Step>) -> Plan {
+    Plan {
+        seed,
+        generator: GENERATOR.to_string(),
+        cores,
+        steps,
+    }
+}
+
+/// D100, from seed 83: a core restarted from an older copy of its disk wrote a new listen
+/// at a log position its peer already held with other content. Both sides kept the other
+/// record only as equivocation evidence, so each lost one acknowledged listen. With D100
+/// the restarted core writes no record before it has heard a member, here the one that
+/// holds its newer records. (Seed 83 itself hears a stale member first: limit G.)
+pub(super) fn restored_disk_forks_its_log() -> Plan {
+    plan(
+        83,
+        3,
+        vec![
+            Step::Snapshot { core: 0 },
+            Step::Round { from: 0, to: 2 },
+            Step::RestoreStale { core: 0 },
+            Step::Listen {
+                client: 0,
+                kind: ListenKind::Distinct,
+            },
+            Step::Round { from: 0, to: 2 },
+        ],
+    )
+}
+
+/// D98, from seed 107: a bookmark written on a core that was then switched off reached
+/// one survivor; the survivor that removed the gone core had not received it, so its
+/// removal cut the write off on every core, also where a client had acknowledged it.
+pub(super) fn removal_rejects_what_a_survivor_held() -> Plan {
+    plan(
+        107,
+        3,
+        vec![
+            Step::CrashNow { core: 0 },
+            Step::Bookmark {
+                core: 1,
+                account: 0,
+                track: 5,
+                add: true,
+            },
+            Step::Gossip,
+            Step::Destroy { core: 2 },
+            Step::Bookmark {
+                core: 0,
+                account: 0,
+                track: 1,
+                add: true,
+            },
+        ],
+    )
+}
+
+/// D99, from seed 92: an original was published, withdrawn and granted again; the grant
+/// reported it permitted while its signed withdrawal kept every peer from copying it.
+pub(super) fn a_regrant_after_withdrawal_copies_nothing() -> Plan {
+    plan(
+        92,
+        4,
+        vec![
+            Step::AlbumAdd {
+                core: 0,
+                account: 1,
+                external: 1,
+            },
+            Step::MediaPublish {
+                core: 0,
+                account: 1,
+                track: 6,
+            },
+            Step::MediaWithdraw {
+                core: 2,
+                account: 1,
+                file: 5,
+            },
+            Step::MediaGrant {
+                core: 0,
+                account: 1,
+                file: 3,
+            },
+        ],
+    )
+}
+
+/// D101, from seed 46: a client's listen reached a core that was then removed, past the
+/// removal's cut. The client sent it again to a current member, which acknowledged it,
+/// but never exported it: the removed core's post-removal record of the same value
+/// counted as carrying it. No other member ever received it.
+pub(super) fn a_client_resend_after_its_core_was_removed_is_exported() -> Plan {
+    plan(
+        46,
+        5,
+        vec![
+            Step::Listen {
+                client: 0,
+                kind: ListenKind::SameIdOtherPayload,
+            },
+            Step::AlbumAdd {
+                core: 0,
+                account: 1,
+                external: 1,
+            },
+            Step::Remove {
+                core: 3,
+                account: 1,
+                target: 1,
+            },
+            Step::AlbumTags {
+                core: 0,
+                account: 1,
+                album: 6,
+                add: true,
+            },
+            Step::Listen {
+                client: 6,
+                kind: ListenKind::Duplicate,
+            },
+            Step::Round { from: 1, to: 2 },
+        ],
+    )
+}
+
+/// Limit G, from seed 589 (generator 1): the restored core hears a member that missed
+/// its newest record first, and forks its log. This plan passes because the oracle checks
+/// exactly the documented outcome and counts it as G; it fails if any other loss appears.
+pub(super) fn restored_disk_hears_a_stale_member_first() -> Plan {
+    plan(
+        589,
+        3,
+        vec![
+            Step::Snapshot { core: 0 },
+            Step::Round { from: 0, to: 2 },
+            Step::RestoreStale { core: 0 },
+            Step::Listen {
+                client: 0,
+                kind: ListenKind::Distinct,
+            },
+        ],
+    )
+}
+
+/// D102, from seed 272: a listen id used by both accounts was a listed collision on the
+/// cores that hold both; a person resolved the key, and those cores dropped the listing
+/// although they still could not import the chosen payload.
+pub(super) fn a_resolved_collision_stays_listed() -> Plan {
+    plan(
+        272,
+        5,
+        vec![
+            Step::Listen {
+                client: 0,
+                kind: ListenKind::Distinct,
+            },
+            Step::Listen {
+                client: 4,
+                kind: ListenKind::Distinct,
+            },
+            Step::Listen {
+                client: 6,
+                kind: ListenKind::Distinct,
+            },
+            Step::Listen {
+                client: 7,
+                kind: ListenKind::Distinct,
+            },
+            Step::Listen {
+                client: 7,
+                kind: ListenKind::SameIdOtherPayload,
+            },
+            Step::Gossip,
+            Step::Resolve {
+                core: 3,
+                account: 1,
+                pick: 4,
+            },
+        ],
+    )
+}
+
+pub(super) fn all() -> Vec<(&'static str, Plan)> {
+    vec![
+        (
+            "G:restored_disk_hears_a_stale_member_first",
+            restored_disk_hears_a_stale_member_first(),
+        ),
+        (
+            "a_client_resend_after_its_core_was_removed_is_exported",
+            a_client_resend_after_its_core_was_removed_is_exported(),
+        ),
+        ("restored_disk_forks_its_log", restored_disk_forks_its_log()),
+        (
+            "a_resolved_collision_stays_listed",
+            a_resolved_collision_stays_listed(),
+        ),
+        (
+            "removal_rejects_what_a_survivor_held",
+            removal_rejects_what_a_survivor_held(),
+        ),
+        (
+            "a_regrant_after_withdrawal_copies_nothing",
+            a_regrant_after_withdrawal_copies_nothing(),
+        ),
+    ]
+}
