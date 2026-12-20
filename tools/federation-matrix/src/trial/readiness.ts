@@ -31,7 +31,9 @@ export async function readinessAfterSync({ source, work, bins, log }: Args) {
   const peerData = join(work, "readiness-peer", "data")
   mkdirSync(peerData, { recursive: true, mode: 0o700 })
   const copy = trialCore("readiness-copy", bins.next, data, bins, FED(18_701))
-  const peer = trialCore("readiness-peer", bins.next, peerData, bins, FED(18_702))
+  // TRIAL_PEER_ENV (JSON) sets the peer's own media placement, e.g. a small disk (D110–D114).
+  const peerEnv = JSON.parse(process.env.TRIAL_PEER_ENV ?? "{}") as Record<string, string>
+  const peer = trialCore("readiness-peer", bins.next, peerData, bins, { ...FED(18_702), ...peerEnv })
   copy.start()
   peer.start()
   try {
@@ -69,16 +71,15 @@ export async function readinessAfterSync({ source, work, bins, log }: Args) {
         if (report.ready !== true) await sleep(2_000)
         return report.ready === true
       },
-      40 * 60_000,
+      Number(process.env.TRIAL_READY_TIMEOUT_MS ?? 40 * 60_000),
     )
       .then((ms) => Math.round(ms))
       .catch(() => null)
-    const peerFiles =
-      (
-        (await peer.control("media", "--account", "default")) as {
-          files?: { provenance: string; playable: boolean }[]
-        }
-      ).files ?? []
+    const peerStatus = (await peer.control("media", "--account", "default")) as {
+      files?: { provenance: string; playable: boolean; bytes?: number }[]
+      transfers?: { short?: Record<string, number>; noSpace?: number; evicted?: number }
+    }
+    const peerFiles = peerStatus.files ?? []
     const consequences = report.consequences as {
       filesStayingBehind?: Record<string, { files: number; bytes: number }>
       tracks?: Record<string, { count: number; bytes: number }>
@@ -135,6 +136,13 @@ export async function readinessAfterSync({ source, work, bins, log }: Args) {
       reasons,
       peer: {
         mirrorCopies: peerFiles.filter((f) => f.provenance === "mirror" && f.playable).length,
+        mirrorBytes: peerFiles
+          .filter((f) => f.provenance === "mirror" && f.playable)
+          .reduce((n, f) => n + (f.bytes ?? 0), 0),
+        // D111: versions that did not fit the peer's disk, and full-disk aborts.
+        versionsShort: Object.keys(peerStatus.transfers?.short ?? {}).length,
+        noSpace: peerStatus.transfers?.noSpace ?? 0,
+        evicted: peerStatus.transfers?.evicted ?? 0,
         albums: albumsOnPeer,
       },
     }
