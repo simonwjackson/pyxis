@@ -228,3 +228,13 @@ impl Engine {
         })
     }
 }
+
+impl Engine {
+    /// The media filesystem's free space and the bytes of copies here, read once (D111).
+    pub(crate) fn media_space(&self) -> Result<(super::space::Disk, u64), Fault> {
+        let mirror = self.mirror().ok_or("no media mirror")?;
+        let root = mirror.media.media_root();
+        let disk = disk(&root).map_err(|e| format!("free space of {}: {e}", root.display()))?;
+        Ok((disk, self.media_copy_bytes()?))
+    }
+}

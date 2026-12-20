@@ -30,8 +30,10 @@ use crate::media::{CopyInput, MediaFileStatus, Provenance};
 use super::fetch::{fetch, Fetched};
 use super::placement::{Class, Targets};
 use super::plan::{Offer, VersionId};
+use super::space::shortfall;
 
-/// Offers one pass works on per account.
+/// Transfers one pass starts per account. A version that does not fit is skipped without
+/// counting, so one large file never keeps smaller ones that fit from being copied.
 const PER_PASS: usize = 4;
 /// How long a holder that sent a wrong proof or wrong bytes is skipped for that version.
 pub const REJECT_FOR: Duration = Duration::from_secs(600);
@@ -80,20 +82,30 @@ async fn blocking<T: Send + 'static>(
 async fn pass(engine: &Arc<Engine>, account: AccountKey, local: &str) -> Result<(), Fault> {
     let mirror = engine.mirror().ok_or("no media mirror")?.clone();
     let owned = local.to_string();
-    let (wants, targets) = blocking(engine, move |e| e.media_settle(&account, &owned)).await?;
+    let (wants, targets, mut partials) =
+        blocking(engine, move |e| e.media_settle(&account, &owned)).await?;
     let targets = Arc::new(targets);
     let mut budget = engine.config.media.turn_bytes;
     let back_off = engine.config.interval * BACK_OFF_INTERVALS;
-    for want in wants.into_iter().take(PER_PASS) {
-        if budget == 0 || mirror.out_of_space(back_off) {
+    let mut started = 0;
+    // Free space and copy bytes are read once and again only after the disk changes, so a
+    // pass over many versions that do not fit costs arithmetic, not a store read each.
+    let mut space = blocking(engine, |e| e.media_space()).await?;
+    let mut measured = 0;
+    for want in wants {
+        if budget == 0 || started >= PER_PASS || mirror.out_of_space(back_off) {
             break;
+        }
+        // A started transfer changed the disk: read it again before the next decision.
+        if measured != started {
+            space = blocking(engine, |e| e.media_space()).await?;
+            measured = started;
         }
         let version = want.offer.manifest.version.clone();
         // D111: the remaining bytes plus the reserve must fit, before any byte is asked for.
         let have = std::fs::metadata(&want.partial).map_or(0, |m| m.len());
         let need = want.offer.manifest.bytes.saturating_sub(have);
-        let owned = local.to_string();
-        let mut short = blocking(engine, move |e| e.media_shortfall(&owned, need)).await?;
+        let mut short = shortfall(&engine.config.media, space.0, space.1, need);
         // D112: a pinned or prefetched version may evict unprotected copies to fit.
         if short > 0 && want.class != Class::Fill {
             let (owned, wanted) = (local.to_string(), targets.clone());
@@ -102,15 +114,23 @@ async fn pass(engine: &Arc<Engine>, account: AccountKey, local: &str) -> Result<
             })
             .await?;
             if made {
-                let owned = local.to_string();
-                short = blocking(engine, move |e| e.media_shortfall(&owned, need)).await?;
+                space = blocking(engine, |e| e.media_space()).await?;
+                short = shortfall(&engine.config.media, space.0, space.1, need);
             }
         }
         if short > 0 {
             mirror.note_short(&version, short);
             continue;
         }
+        // A new transfer must fit beside the partials already held.
+        if have == 0 {
+            if partials + want.offer.manifest.bytes > engine.config.media.partial_budget {
+                continue;
+            }
+            partials += want.offer.manifest.bytes;
+        }
         // One writer per partial: a peer stream may be filling the same one (D113).
+        started += 1;
         let lock = mirror.partial_lock(&want.offer.manifest.digest);
         let _held = lock.lock().await;
         let target = mirror.media.copy_path(
@@ -200,7 +220,7 @@ impl Engine {
         &self,
         account: &AccountKey,
         local: &str,
-    ) -> Result<(Vec<Want>, Targets), Fault> {
+    ) -> Result<(Vec<Want>, Targets, u64), Fault> {
         let mirror = self.mirror().ok_or("no media mirror")?;
         let local_id = AccountId::new(local);
         let (plan, members) = self.media_plan(account);
@@ -225,7 +245,7 @@ impl Engine {
                     self.release_copy(account, local, &file.id)?;
                 }
             }
-            return Ok((Vec::new(), Targets::default()));
+            return Ok((Vec::new(), Targets::default(), 0));
         }
         // Bytes of copies whose release was signed but not finished (a crash between the
         // steps) go now.
@@ -268,6 +288,8 @@ impl Engine {
             .iter()
             .map(|o| format!("{}.partial", o.manifest.digest))
             .collect();
+        // The partial budget counts the partials held; the pass checks a new transfer against
+        // it when it would start one, so a version that never starts reserves nothing.
         let mut used = 0u64;
         for entry in std::fs::read_dir(&partials)
             .map_err(|e| e.to_string())?
@@ -283,13 +305,6 @@ impl Engine {
         let mut wants = Vec::new();
         for offer in wanted {
             let partial = partials.join(format!("{}.partial", offer.manifest.digest));
-            if !partial.exists() {
-                // A new transfer must fit beside the partials already held.
-                if used + offer.manifest.bytes > self.config.media.partial_budget {
-                    continue;
-                }
-                used += offer.manifest.bytes;
-            }
             let id = (offer.origin, offer.manifest.version.clone());
             let mut sources = vec![offer.origin];
             for (holder, _) in plan.holders.get(&id).into_iter().flatten() {
@@ -312,7 +327,7 @@ impl Engine {
         }
         // D112: pins first, then the next tracks of sessions hosted here, then the rest.
         wants.sort_by_key(|w| w.class);
-        Ok((wants, targets))
+        Ok((wants, targets, used))
     }
 
     /// Step 3 of a pass (see the module comment).

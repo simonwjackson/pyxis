@@ -13,16 +13,22 @@ const MIB: usize = 1024 * 1024;
 #[tokio::test(flavor = "multi_thread")]
 async fn the_reserve_is_kept_on_a_small_filesystem() {
     let mut a = Core::new("a");
-    // 32 MiB of disk with a 20 MiB reserve: one 8 MiB copy fits, a second does not.
+    // 32 MiB of disk with a 20 MiB reserve: one 8 MiB copy fits, the next does not, and a
+    // 1 MiB file still fits behind them.
     let mut b = Core::with_env("b", &[("PYXIS_FEDERATION_MEDIA_RESERVE_BYTES", "20971520")]);
     b.mount_media_tmpfs("32m", false);
-    let (one, two) = (audio(8 * MIB, 21), audio(8 * MIB, 22));
-    seed(
-        &a,
-        ACCOUNT,
-        &["one", "two"],
-        &[Seed::own("one", &one), Seed::own("two", &two)],
-    );
+    // Five large files ahead of the small one in offer order: more than one pass starts, so
+    // the small one is reached only if versions that do not fit are skipped.
+    let large: Vec<Vec<u8>> = (0..5).map(|i| audio(8 * MIB, 21 + i)).collect();
+    let small = audio(MIB, 29);
+    let tracks = ["l1", "l2", "l3", "l4", "l5", "small"];
+    let mut seeds: Vec<Seed> = large
+        .iter()
+        .zip(tracks)
+        .map(|(bytes, track)| Seed::own(track, bytes))
+        .collect();
+    seeds.push(Seed::own("small", &small));
+    seed(&a, ACCOUNT, &tracks, &seeds);
     for core in [&mut a, &mut b] {
         core.start().await;
         core.claim().await;
@@ -30,18 +36,21 @@ async fn the_reserve_is_kept_on_a_small_filesystem() {
     pair(&a, ACCOUNT, &b, ACCOUNT).await;
     eventually("b copies what fits and names what does not", || async {
         let status = media(&b, ACCOUNT).await;
-        copies(&b, ACCOUNT).await.len() == 1
+        copies(&b, ACCOUNT).await.len() == 2
+            && has_copy(&b, ACCOUNT, "small").await
             && transfers(&status)["short"]
                 .as_object()
-                .is_some_and(|s| s.len() == 1)
+                .is_some_and(|s| s.len() == 4)
     })
     .await;
     tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(copies(&b, ACCOUNT).await.len(), 1, "the reserve stays free");
+    assert_eq!(copies(&b, ACCOUNT).await.len(), 2, "the reserve stays free");
     let status = media(&b, ACCOUNT).await;
     let short = transfers(&status)["short"].as_object().unwrap().clone();
-    let (_, by) = short.iter().next().unwrap();
-    assert!(by.as_u64().unwrap() > 0, "{status}");
+    assert!(
+        short.values().all(|by| by.as_u64().unwrap() > 0),
+        "{status}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
