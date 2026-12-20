@@ -179,6 +179,24 @@ impl Binding {
         self.refresh();
     }
 
+    /// Each kept fork as its pair: the record the log holds at that position, then the
+    /// other one. A peer that receives both holds one and keeps the other as evidence, so
+    /// every member lists the fork, not only the core that saw it first (D121).
+    pub fn fork_pairs(&self) -> Vec<Record> {
+        self.forks()
+            .into_iter()
+            .flat_map(|(held, other)| [held.clone(), other.clone()])
+            .collect()
+    }
+
+    /// The kept forks: per (author, lane, seq), the record the log holds and the other one.
+    pub fn forks(&self) -> Vec<(&Record, &Record)> {
+        self.evidence
+            .iter()
+            .filter_map(|other| Some((self.log.get(&other.log(), other.seq)?, other)))
+            .collect()
+    }
+
     pub fn note_evidence(&mut self, record: Record) {
         if self.evidence.len() < EVIDENCE_LIMIT && !self.evidence.contains(&record) {
             self.evidence.push(record);

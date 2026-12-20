@@ -688,8 +688,21 @@ core of an account before it syncs again. The receiver
 verifies, stores and fsyncs each batch, then projects it. There are no acknowledgements
 and no send cursor: the next round starts again from durable summaries. A lost
 acknowledgement, a dropped stream or a restart mid-round only repeats work. Import is
-idempotent: a record at or below the held `seq` is skipped; a different record at a held
-`(author, seq)` is equivocation and is kept as evidence, not applied.
+idempotent: a record at or below the held `seq` is skipped.
+
+Forks (D121). Lanes keep a restored core from forking its log, but a cloned node key or
+a buggy writer can still sign two different records at one `(author, lane, seq)`. Each
+summary entry also carries the digest of the last record held on that log. Where a
+peer's last record differs from the one this core holds at that seq, this core sends its
+own record there and nothing above it, which would extend the peer's other branch. A
+receiver keeps the record its log holds and the other one as evidence (up to 64 forks per
+binding), takes nothing more from that log in that batch, and lists the pair under
+`equivocations` in `conflicts`: author, lane, seq, and for both records the domain, key,
+digest and value. Neither record is dropped, applied in place of the other or signed
+again. Every round starts with the fork pairs a core holds, so a member that saw neither
+side learns the fork too. A side that is ahead cannot judge the other's shorter tip; the
+other side sees the difference and sends its record, and the pair then travels back. A
+batch that adds nothing writes no state.
 
 Rounds run every interval in both directions, are bounded in records and bytes, and run
 on background tasks. QUIC flow control and bounded frames give backpressure.

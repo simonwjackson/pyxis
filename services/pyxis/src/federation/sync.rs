@@ -1,11 +1,14 @@
 //! One sync round per (peer, account) on one bidirectional QUIC stream (D46).
 //!
-//! 1. The initiator, which only dials members, sends `Hello` with its held summary.
+//! 1. The initiator, which only dials members, sends `Hello` with its held summary: per
+//!    log (author and lane, D120) the highest contiguous seq and the digest of that record.
 //! 2. The responder checks that the authenticated peer is a current member. If not, it
 //!    sends `Denied` with the signed membership records about that peer, so a removed
 //!    core learns its removal, and nothing else.
-//! 3. Each side sends the records above the other's summary, per author in seq order,
-//!    then `End`. The receiver stores and fsyncs each batch, then projects it.
+//! 3. Each side sends every fork pair it holds, then the records above the other's
+//!    summary, per log in seq order, then `End`. Where the other's last record of a log
+//!    differs from the one held at that seq, it sends its own record there and nothing
+//!    above (D121). The receiver stores and fsyncs each batch, then projects it.
 //!
 //! No acknowledgement and no send cursor: the next round starts again from durable
 //! summaries, so a lost answer or a restart mid-round only repeats work. A local
@@ -25,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 use super::engine::Engine;
 use super::membership::DOMAIN as MEMBERSHIP;
 use super::network::{self, direct_addrs, ROUND_TIMEOUT, SYNC_ALPN};
-use super::records::{AccountKey, LogId, NodeId, Record};
+use super::records::{AccountKey, Digest, LogId, NodeId, Record};
 use super::transport::{Dialer, Link, StreamEnd};
 use super::wire;
 
@@ -50,6 +53,9 @@ enum Frame {
     Hello {
         account: AccountKey,
         held: BTreeMap<LogId, u64>,
+        /// The digest of the last record held per log, so a fork at equal length shows (D121).
+        #[serde(default)]
+        tips: BTreeMap<LogId, Digest>,
         addrs: Vec<SocketAddr>,
         /// The sender's signed membership records about itself, with their authors'
         /// admissions (D107): a core that admitted the sender again, then went, may be the
@@ -117,15 +123,16 @@ pub(crate) fn authorized(engine: &Engine, account: &AccountKey, peer: &NodeId) -
 
 fn hello(engine: &Engine, account: AccountKey) -> Frame {
     let me = engine.id();
-    let (held, evidence) = engine.read(|s| {
+    let (held, tips, evidence) = engine.read(|s| {
         s.binding(&account)
-            .map(|b| (b.log.held(), b.membership_evidence(&me)))
+            .map(|b| (b.log.held(), b.log.tips(), b.membership_evidence(&me)))
             .unwrap_or_default()
     });
     let addrs = engine.endpoint.get().map(direct_addrs).unwrap_or_default();
     Frame::Hello {
         account,
         held,
+        tips,
         addrs,
         evidence,
     }
@@ -223,11 +230,13 @@ pub(crate) async fn initiate<D: Dialer>(
         Frame::Hello {
             account: answered,
             held,
+            tips,
             addrs,
             ..
         } if answered == account => {
             note_peer(engine, &account, peer, &held, addrs);
-            exchange(engine, peer, account, held, send, recv, &live.token).await
+            let summary = (held, tips);
+            exchange(engine, peer, account, summary, send, recv, &live.token).await
         }
         Frame::Denied { evidence } => {
             let evidence = checked_evidence(&account, evidence);
@@ -288,6 +297,7 @@ where
     let Frame::Hello {
         account,
         held,
+        tips,
         addrs,
         evidence,
     } = wire::receive(&mut recv).await.map_err(|e| e.to_string())?
@@ -332,14 +342,14 @@ where
     wire::send(&mut send, &hello(engine, account))
         .await
         .map_err(|e| e.to_string())?;
-    exchange(engine, peer, account, held, send, recv, &live.token).await
+    exchange(engine, peer, account, (held, tips), send, recv, &live.token).await
 }
 
 async fn exchange<S, R>(
     engine: &Arc<Engine>,
     peer: NodeId,
     account: AccountKey,
-    their_held: BTreeMap<LogId, u64>,
+    (their_held, their_tips): (BTreeMap<LogId, u64>, BTreeMap<LogId, Digest>),
     mut send: S,
     mut recv: R,
     revoked: &CancellationToken,
@@ -349,15 +359,21 @@ where
     R: AsyncRead + Unpin + Send,
 {
     let push = async {
-        let have = if engine.config.replay_all {
-            BTreeMap::new()
+        let (have, tips) = if engine.config.replay_all {
+            (BTreeMap::new(), BTreeMap::new())
         } else {
-            their_held
+            (their_held, their_tips)
         };
         let limit = engine.config.round_limit;
+        // Every fork this core knows goes first, as the pair, so every member lists it
+        // (D121); then what the peer lacks, which never extends a forked log.
         let records = engine.read(|s| {
             s.binding(&account)
-                .map(|b| b.log.above(&have, &BTreeMap::new(), limit))
+                .map(|b| {
+                    let mut out = b.fork_pairs();
+                    out.extend(b.log.above(&have, &tips, limit));
+                    out
+                })
                 .unwrap_or_default()
         });
         for record in records {

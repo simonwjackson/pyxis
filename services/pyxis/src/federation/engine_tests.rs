@@ -175,3 +175,153 @@ fn an_own_latest_record_cut_by_a_removal_carries_nothing() {
         "a post-removal record carries nothing"
     );
 }
+
+struct On;
+
+impl crate::settings::EnvSource for On {
+    fn get(&self, key: &str) -> Option<String> {
+        (key == "PYXIS_FEDERATION").then(|| "on".into())
+    }
+}
+
+/// A state directory with its node key, and a writer of that key.
+fn core_dir() -> (tempfile::TempDir, Writer) {
+    let dir = tempfile::tempdir().unwrap();
+    let key = NodeKey::load_or_create(&dir.path().join("federation")).unwrap();
+    (dir, Writer::new(key, Lane::open([])))
+}
+
+/// A core on a real store and state directory, opened from a state written beforehand.
+fn engine_from(dir: &std::path::Path, state: State) -> Engine {
+    state.save(&dir.join("federation")).unwrap();
+    let config = FederationConfig::from_env(&On).unwrap().unwrap();
+    let store = Store::open(dir).unwrap();
+    Engine::open(config, store, |_| Vec::new(), None).unwrap()
+}
+
+/// The fork guard (D121): two signed records at one (author, lane, seq), as a cloned key
+/// or a buggy writer makes them. The summaries match in length, yet each side learns the
+/// other record from the tip digest, keeps both, lists the pair, and passes the pair on to
+/// a member that saw neither side of the fork.
+#[test]
+fn a_fork_at_one_position_is_kept_and_listed_by_every_member() {
+    let ((dir_b, b), (dir_c, c), (dir_a, a)) = (core_dir(), core_dir(), core_dir());
+    let nonce = Bytes::<32>::random();
+    let account = AccountKey::derive(&a.id(), &nonce.0);
+    let mut log = Log::default();
+    for (subject, label) in [(a.id(), "a"), (b.id(), "b"), (c.id(), "c")] {
+        let value = admission(label, 1, vec![], &log).encode();
+        let subject = subject.to_string();
+        log.write(
+            &a,
+            account,
+            MEMBERSHIP,
+            &subject,
+            value,
+            &Basis::Independent,
+        );
+    }
+    let base = log.clone();
+    let mut left = log.clone();
+    let mut right = log;
+    let one = left.write(
+        &a,
+        account,
+        "listen",
+        "one",
+        b"1".to_vec(),
+        &Basis::Independent,
+    );
+    let other = right.write(
+        &a,
+        account,
+        "listen",
+        "two",
+        b"2".to_vec(),
+        &Basis::Independent,
+    );
+    assert_eq!((one.log(), one.seq), (other.log(), other.seq));
+    let state = |log: Log| {
+        let mut binding = Binding::new("default", account, nonce, a.id());
+        binding.log = log;
+        binding.refresh();
+        State {
+            bindings: vec![binding],
+            ..State::default()
+        }
+    };
+    let x = engine_from(dir_b.path(), state(left));
+    let y = engine_from(dir_c.path(), state(right));
+    let z = engine_from(dir_a.path(), state(base));
+    let summary = |e: &Engine| {
+        e.read(|s| {
+            let b = s.binding(&account).unwrap();
+            (b.log.held(), b.log.tips())
+        })
+    };
+    let offer = |from: &Engine, to: &Engine| {
+        let (held, tips) = summary(to);
+        from.read(|s| {
+            let b = s.binding(&account).unwrap();
+            let mut out = b.fork_pairs();
+            out.extend(b.log.above(&held, &tips, 512));
+            out
+        })
+    };
+    assert_eq!(
+        summary(&x).0,
+        summary(&y).0,
+        "equal lengths, different tips"
+    );
+    // x and y exchange one round.
+    let to_y = offer(&x, &y);
+    let to_x = offer(&y, &x);
+    assert_eq!(
+        (to_y.clone(), to_x.clone()),
+        (vec![one.clone()], vec![other.clone()])
+    );
+    x.import(&account, to_x).unwrap();
+    y.import(&account, to_y).unwrap();
+    for (engine, kept) in [(&x, &one), (&y, &other)] {
+        let listed = engine.conflicts(&account);
+        let forks = listed["equivocations"].as_array().unwrap();
+        assert_eq!(forks.len(), 1, "{listed}");
+        let digests: Vec<&Value> = forks[0]["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| &r["digest"])
+            .collect();
+        assert_eq!(
+            digests,
+            [
+                &json!(kept.digest()),
+                &json!(if kept == &one { &other } else { &one }.digest())
+            ]
+        );
+        assert_eq!(forks[0]["seq"], one.seq);
+        // The log keeps its own record; nothing was dropped or signed again.
+        engine.read(|s| {
+            assert_eq!(
+                s.binding(&account).unwrap().log.get(&one.log(), one.seq),
+                Some(kept)
+            )
+        });
+    }
+    // A member that holds neither record gets the pair from x and lists it too.
+    z.import(&account, offer(&x, &z)).unwrap();
+    let listed = z.conflicts(&account);
+    assert_eq!(
+        listed["equivocations"].as_array().unwrap().len(),
+        1,
+        "{listed}"
+    );
+    // A second round adds nothing and writes no state.
+    let before = std::fs::read(dir_b.path().join("federation/state.json")).unwrap();
+    let imported = x.import(&account, offer(&y, &x)).unwrap();
+    assert_eq!(imported.stored, 0);
+    assert_eq!(
+        std::fs::read(dir_b.path().join("federation/state.json")).unwrap(),
+        before
+    );
+}

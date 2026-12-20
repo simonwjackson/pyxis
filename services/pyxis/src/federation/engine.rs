@@ -580,6 +580,17 @@ impl Engine {
             }
             checked.push(record);
         }
+        // Fork pairs come again every round; a batch that adds nothing writes no state.
+        let known = self.read(|s| {
+            s.binding(account).is_some_and(|b| {
+                checked
+                    .iter()
+                    .all(|r| b.log.get(&r.log(), r.seq) == Some(r) || b.evidence.contains(r))
+            })
+        });
+        if known {
+            return Ok(Imported::default());
+        }
         let imported = self.commit(|state| {
             let binding = state.binding_mut(account).ok_or("unknown account")?;
             let mut imported = Imported::default();
@@ -844,10 +855,24 @@ impl Engine {
                     json!({ "author": r.author.to_string(), "lane": r.lane, "seq": r.seq, "domain": r.domain, "key": r.key, "value": value, "shown": shown })
                 })
                 .collect();
+            // A fork: two signed records at one (author, lane, seq). Both are kept and
+            // listed; neither is dropped, applied in place of the other or signed again
+            // (D121).
+            let describe = |r: &Record| {
+                let value = self
+                    .domain(&r.domain)
+                    .map_or_else(|| json!(r.value.len()), |d| d.describe(&r.value));
+                json!({ "domain": r.domain, "key": r.key, "digest": r.digest(), "value": value })
+            };
             let equivocations: Vec<Value> = binding
-                .evidence
-                .iter()
-                .map(|r| json!({ "author": r.author.to_string(), "lane": r.lane, "seq": r.seq }))
+                .forks()
+                .into_iter()
+                .map(|(held, other)| json!({
+                    "author": held.author.to_string(),
+                    "lane": held.lane,
+                    "seq": held.seq,
+                    "records": [describe(held), describe(other)],
+                }))
                 .collect();
             json!({
                 "conflicts": heads_out,
