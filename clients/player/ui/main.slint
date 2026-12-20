@@ -13,6 +13,7 @@ import { Sidebar, Rail, BottomNav, TopTabs } from "nav.slint";
 import { NowPlayingBar, BarMenu } from "bar.slint";
 import { HomeScreen } from "home.slint";
 import { AlbumScreen, AlbumMenu } from "album.slint";
+import { SearchScreen } from "search.slint";
 
 export { Nav, Player, Mock }
 
@@ -67,7 +68,8 @@ export component AppWindow inherits Window {
         clip: true;
         if Nav.screen == "home": HomeScreen { cw: root.cw; ch: root.ch; }
         if Nav.screen == "album": AlbumScreen { cw: root.cw; ch: root.ch; }
-        if Nav.screen != "home" && Nav.screen != "album": Text {
+        if Nav.screen == "search": SearchScreen { cw: root.cw; ch: root.ch; }
+        if Nav.screen != "home" && Nav.screen != "album" && Nav.screen != "search": Text {
             text: "This screen is next in the round.";
             font-size: Theme.t-lg;
             color: Theme.ash;

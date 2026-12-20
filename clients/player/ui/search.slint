@@ -1,0 +1,247 @@
+// Search: one box, three sections at once (albums, artists, songs). When a source fails,
+// the results that did arrive stay, and one line names the source that is missing.
+import { Theme } from "tokens.slint";
+import { Icon } from "icons.slint";
+import { Plan } from "plan.slint";
+import { Cover, IconButton, PillButton, SectionHead } from "components.slint";
+import { FoundAlbum, Artist, FoundTrack, Avail } from "types.slint";
+import { Found } from "search-fixtures.slint";
+import { AvailLabel } from "album.slint";
+
+export component SearchBox inherits Rectangle {
+    height: 48px;
+    border-radius: 24px;
+    background: input.has-focus ? Theme.raised-hi : Theme.raised;
+    border-width: input.has-focus ? 1px : 0;
+    border-color: Theme.ash;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 4px;
+        spacing: 12px;
+        Icon { name: "search"; size: 20px; color: Theme.ash; }
+        input := TextInput {
+            text <=> Found.query;
+            font-size: Theme.t-md;
+            color: Theme.bone;
+            vertical-alignment: center;
+            single-line: true;
+        }
+        if Found.query != "": IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: "close";
+            size: 18px;
+            clicked => { Found.query = ""; }
+        }
+    }
+    if Found.query == "": Text {
+        x: 48px;
+        text: "Albums, artists or songs";
+        font-size: Theme.t-md;
+        color: Theme.smoke;
+        vertical-alignment: center;
+    }
+}
+
+component FailureNote inherits Rectangle {
+    height: lay.preferred-height;
+    border-radius: Theme.r-card;
+    border-width: 1px;
+    border-color: Theme.line;
+    lay := HorizontalLayout {
+        padding: 12px;
+        padding-left: 14px;
+        spacing: 12px;
+        Icon { name: "alert"; size: 20px; color: Theme.bone; }
+        Text {
+            text: Found.failure.message;
+            font-size: Theme.t-sm;
+            color: Theme.bone;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if Found.failure.retryable: PillButton { text: "Try again"; icon: "retry"; h: 36px; }
+    }
+}
+
+component FoundAlbumCard inherits VerticalLayout {
+    in property <FoundAlbum> album;
+    in property <length> size;
+    width: self.size;
+    spacing: 8px;
+    Rectangle {
+        width: root.size;
+        height: root.size;
+        Cover { art: root.album.art; has-art: root.album.has-art; tint: root.album.tint; }
+    }
+    VerticalLayout {
+        spacing: 2px;
+        alignment: start;
+        Text {
+            text: root.album.title;
+            font-size: Theme.t-md;
+            font-weight: 600;
+            color: Theme.bone;
+            wrap: word-wrap;
+            overflow: elide;
+            max-height: 40px;
+        }
+        Text {
+            text: root.album.year + ", " + root.album.artist;
+            font-size: Theme.t-sm;
+            color: Theme.ash;
+            overflow: elide;
+        }
+        HorizontalLayout {
+            spacing: 5px;
+            if root.album.in-library: Icon { name: "check"; size: 14px; weight: 2px; color: Theme.ash; }
+            Text {
+                text: root.album.in-library ? "In your library" : root.album.source;
+                font-size: Theme.t-xs;
+                color: root.album.in-library ? Theme.ash : Theme.smoke;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+component ArtistCard inherits VerticalLayout {
+    in property <Artist> artist;
+    in property <length> size;
+    width: self.size;
+    spacing: 10px;
+    Rectangle {
+        width: root.size;
+        height: root.size;
+        Cover { art: root.artist.art; has-art: root.artist.has-art; tint: root.artist.tint; round: true; }
+    }
+    VerticalLayout {
+        spacing: 2px;
+        Text { text: root.artist.name; font-size: Theme.t-md; font-weight: 600; color: Theme.bone; horizontal-alignment: center; overflow: elide; }
+        Text { text: root.artist.source; font-size: Theme.t-xs; color: Theme.smoke; horizontal-alignment: center; overflow: elide; }
+    }
+}
+
+component SongRow inherits Rectangle {
+    in property <FoundTrack> track;
+    in property <bool> wide;
+    in property <length> album-w;
+    property <bool> off: root.track.avail == Avail.unavailable;
+    height: 60px;
+    border-radius: Theme.r-card;
+    background: ta.has-hover && !root.off ? Theme.raised : transparent;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 4px;
+        spacing: 14px;
+        Rectangle {
+            width: 44px;
+            height: 44px;
+            y: (parent.height - self.height) / 2;
+            opacity: root.off ? 0.5 : 1;
+            Cover { art: root.track.art; has-art: root.track.has-art; tint: root.track.tint; radius: 4px; }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 2;
+            Text { text: root.track.title; font-size: Theme.t-md; font-weight: 500; color: root.off ? Theme.smoke : Theme.bone; overflow: elide; }
+            Text { text: root.track.artist; font-size: Theme.t-sm; color: Theme.ash; overflow: elide; }
+            if !root.wide: AvailLabel { avail: root.track.avail; where: root.track.where; }
+        }
+        if root.wide: Text {
+            width: root.album-w;
+            text: root.track.album;
+            font-size: Theme.t-sm;
+            color: Theme.ash;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.wide: AvailLabel { width: 170px; avail: root.track.avail; where: root.track.where; }
+        Text {
+            text: root.track.duration;
+            font-size: Theme.t-sm;
+            color: root.off ? Theme.smoke : Theme.ash;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            min-width: 40px;
+        }
+        IconButton { y: (parent.height - self.height) / 2; icon: "more"; size: 18px; }
+    }
+    ta := TouchArea { }
+}
+
+export component SearchScreen inherits Rectangle {
+    in property <length> cw;
+    in property <length> ch;
+    property <length> pad: Plan.pad(root.cw);
+    property <bool> short: root.ch < 420px;
+    property <length> size: root.short ? 96px : clamp((root.cw - 2 * root.pad) / 6.2, 128px, 172px);
+    property <[FoundAlbum]> albums: Found.failed ? Found.albums-partial : Found.albums;
+    property <[Artist]> artists: Found.failed ? Found.artists-partial : Found.artists;
+    property <[FoundTrack]> tracks: Found.failed ? Found.tracks-partial : Found.tracks;
+
+    // The box stays put; results scroll under it.
+    box := Rectangle {
+        y: 0;
+        height: root.short ? 64px : 80px;
+        background: Theme.canvas;
+        SearchBox {
+            x: root.pad;
+            width: min(root.cw - 2 * root.pad, 640px);
+            y: (parent.height - self.height) / 2;
+        }
+    }
+
+    Flickable {
+        y: box.height;
+        height: root.height - box.height;
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding-bottom: 32px;
+            spacing: root.short ? 20px : 32px;
+            if Found.failed: HorizontalLayout {
+                padding-left: root.pad;
+                padding-right: root.pad;
+                FailureNote { max-width: 640px; }
+            }
+            VerticalLayout {
+                spacing: 14px;
+                SectionHead { padding-left: root.pad; padding-right: root.pad; title: "Albums"; }
+                Flickable {
+                    height: arow.preferred-height;
+                    content-width: arow.preferred-width;
+                    arow := HorizontalLayout {
+                        padding-left: root.pad;
+                        padding-right: root.pad;
+                        spacing: 20px;
+                        alignment: start;
+                        for a in root.albums: FoundAlbumCard { album: a; size: root.size; }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 14px;
+                SectionHead { padding-left: root.pad; padding-right: root.pad; title: "Artists"; }
+                Flickable {
+                    height: prow.preferred-height;
+                    content-width: prow.preferred-width;
+                    prow := HorizontalLayout {
+                        padding-left: root.pad;
+                        padding-right: root.pad;
+                        spacing: 24px;
+                        alignment: start;
+                        for a in root.artists: ArtistCard { artist: a; size: root.size * 0.8; }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 6px;
+                padding-left: root.pad - 6px;
+                padding-right: root.pad;
+                SectionHead { padding-left: 6px; title: "Songs"; }
+                for t in root.tracks: SongRow { track: t; wide: root.cw >= 760px; album-w: root.cw * 0.22; }
+            }
+        }
+    }
+}

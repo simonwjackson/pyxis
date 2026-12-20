@@ -1,0 +1,38 @@
+// Fixture answer to source.search for "american football" (RpcSourceSearchResult). Data file.
+import { FoundAlbum, Artist, FoundTrack, SourceFailure, Avail } from "types.slint";
+import { Mock } from "fixtures.slint";
+
+export global Found {
+    in-out property <string> query: "american football";
+
+    out property <[FoundAlbum]> albums: [
+        { title: "American Football", artist: "American Football", year: 1999, kind: "Album", source: "YouTube Music", art: @image-url("art/a03.jpg"), has-art: true, tint: #B08A62, in-library: true },
+        { title: "American Football (LP2)", artist: "American Football", year: 2016, kind: "Album", source: "YouTube Music", art: @image-url("art/a33.jpg"), has-art: true, tint: #8A6A4E, in-library: false },
+        { title: "American Football (LP3)", artist: "American Football", year: 2019, kind: "Album", source: "YouTube Music", art: @image-url("art/a25.jpg"), has-art: true, tint: #8E9CCB, in-library: true },
+        { title: "American Football (Deluxe Edition)", artist: "American Football", year: 2014, kind: "Album", source: "Pandora", art: @image-url("art/a03.jpg"), has-art: false, tint: #B08A62, in-library: false },
+        { title: "New Leaves", artist: "Owen", year: 2009, kind: "Album", source: "Pandora", art: @image-url("art/a15.jpg"), has-art: true, tint: #B0703F, in-library: true },
+    ];
+
+    // With Pandora down, only YouTube Music answers.
+    out property <[FoundAlbum]> albums-partial: [self.albums[0], self.albums[1], self.albums[2]];
+
+    out property <[Artist]> artists: [
+        { name: "American Football", source: "YouTube Music", art: @image-url("art/a03.jpg"), has-art: true, tint: #B08A62 },
+        { name: "Owen", source: "Pandora", art: @image-url("art/a15.jpg"), has-art: true, tint: #B0703F },
+        { name: "Cap'n Jazz", source: "YouTube Music", art: @image-url("art/a03.jpg"), has-art: false, tint: #8E9CCB },
+        { name: "Their / They're / Their", source: "Pandora", art: @image-url("art/a03.jpg"), has-art: false, tint: #9FCF2A },
+    ];
+    out property <[Artist]> artists-partial: [self.artists[0], self.artists[2]];
+
+    out property <[FoundTrack]> tracks: [
+        { title: "Never Meant", artist: "American Football", album: "American Football", duration: "4:28", source: "YouTube Music", art: @image-url("art/a03.jpg"), has-art: true, tint: #B08A62, avail: Avail.local, where: "FLAC 24/48" },
+        { title: "Uncomfortably Numb", artist: "American Football, Hayley Williams", album: "American Football (LP3)", duration: "4:39", source: "YouTube Music", art: @image-url("art/a25.jpg"), has-art: true, tint: #8E9CCB, avail: Avail.fetch, where: "YouTube Music" },
+        { title: "My Instincts Are the Enemy", artist: "American Football", album: "American Football (LP2)", duration: "4:27", source: "YouTube Music", art: @image-url("art/a33.jpg"), has-art: true, tint: #8A6A4E, avail: Avail.fetch, where: "YouTube Music" },
+        { title: "The Summer Ends", artist: "American Football", album: "American Football", duration: "5:07", source: "Pandora", art: @image-url("art/a03.jpg"), has-art: true, tint: #B08A62, avail: Avail.device, where: "unzen" },
+        { title: "Never Meant (Live at Webster Hall)", artist: "American Football", album: "", duration: "4:51", source: "Pandora", art: @image-url("art/a03.jpg"), has-art: false, tint: #B08A62, avail: Avail.unavailable, where: "Unavailable" },
+    ];
+    out property <[FoundTrack]> tracks-partial: [self.tracks[0], self.tracks[1], self.tracks[2]];
+
+    out property <bool> failed: Mock.scenario == "search-failure";
+    out property <SourceFailure> failure: { source: "Pandora", message: "Pandora didn't answer, so these results come from YouTube Music only.", retryable: true };
+}

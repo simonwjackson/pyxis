@@ -96,7 +96,7 @@ export component StationCard inherits Rectangle {
         Rectangle {
             width: 64px;
             height: 64px;
-            Cover { art: root.station.art; tint: root.station.tint; round: true; }
+            Cover { art: root.station.art; tint: root.station.tint; round: true; surface: ta.has-hover ? Theme.raised-hi : Theme.raised; }
             Rectangle {
                 x: parent.width - 22px;
                 y: parent.height - 22px;
