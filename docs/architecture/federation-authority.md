@@ -669,8 +669,12 @@ Membership is itself a domain. Key: member node id. Values:
 - A record by author `a` at `seq s` is authorized when some admission of `a` has
   `since <= s` and every removal of `a` that is not causally before that admission has
   `until >= s`. A removal concurrent with an admission wins.
-- `until` is the remover's held `seq` for the removed author. Records above it are stored
-  (so logs stay contiguous) but not projected, and are listed by `conflicts`.
+- `until` is the highest `seq` of the removed author that the remover holds or that
+  another current member reported holding in its last durable summary (D98). Records
+  above it are stored (so logs stay contiguous) but not projected, and are listed by
+  `conflicts`. Counting the reports keeps a gone core's last writes that reached one
+  survivor, also when the survivor that removes it has not received them yet. Remove a
+  gone core after a sync round between the survivors, so its summaries are current.
 - Any member may invite, admit and remove (no founder rights). A removed core can return
   only through a fresh pairing; its new admission has a new `since`.
 - Removal closes live streams of that peer for that binding at once.

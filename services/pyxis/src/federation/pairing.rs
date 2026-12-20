@@ -514,7 +514,15 @@ impl Engine {
             if !binding.roster.is_member(&subject) {
                 return Err("that node is not a member".into());
             }
-            let value = membership::removal(&subject, &binding.log);
+            // What other current members last said they hold of it counts too (D98).
+            let reported = binding
+                .peer_heads
+                .iter()
+                .filter(|(peer, _)| **peer != subject && binding.roster.is_member(peer))
+                .filter_map(|(_, held)| held.get(&subject).copied())
+                .max()
+                .unwrap_or_default();
+            let value = membership::removal(&subject, &binding.log, reported);
             put_member(self, binding, &subject, value);
             Ok(binding.account)
         })?;

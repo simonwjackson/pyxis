@@ -56,7 +56,11 @@ impl Core {
     }
 
     fn remove(&mut self, other: NodeId) {
-        let value = removal(&other, &self.log);
+        self.remove_reported(other, 0);
+    }
+
+    fn remove_reported(&mut self, other: NodeId, reported: u64) {
+        let value = removal(&other, &self.log, reported);
         self.put(other, value);
     }
 
@@ -209,5 +213,32 @@ fn concurrent_removals_of_each_other_both_take_effect() {
         assert!(roster.is_member(&a.id()));
         assert!(!roster.is_member(&b.id()));
         assert!(!roster.is_member(&c.id()));
+    }
+}
+
+/// A gone core's last writes reached member B but not the remover A. A's removal counts
+/// what B reported holding (D98), so B and everyone else keep them, rather than every
+/// member that learns the removal first rejecting them.
+#[test]
+fn a_removal_keeps_what_another_member_reported_holding() {
+    let (mut a, mut b, mut c) = (core(), core(), core());
+    a.found();
+    a.admit(&b);
+    a.admit(&c);
+    b.pull(&a);
+    c.pull(&a);
+    let last = c.data("last-before-going");
+    b.pull(&c);
+    let reported = b.log.held()[&c.id()];
+    a.remove_reported(c.id(), reported);
+    b.pull(&a);
+    a.pull(&b);
+    for core in [&a, &b] {
+        let roster = core.roster(&a);
+        assert!(!roster.is_member(&c.id()));
+        assert!(
+            roster.authorized(&c.id(), last.seq),
+            "the write B already held stays"
+        );
     }
 }

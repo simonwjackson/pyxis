@@ -300,9 +300,19 @@ pub fn admission(label: &str, since: u64, addrs: Vec<SocketAddr>, log: &Log) -> 
     }
 }
 
-pub fn removal(subject: &NodeId, log: &Log) -> MemberValue {
+/// `reported` is the highest seq of `subject` that another current member said, in its
+/// last durable summary, it holds (D98). Those records were accepted while `subject` was a
+/// member, so the removal keeps them everywhere rather than only where they already
+/// arrived: a remover that has not yet received a gone core's last writes must not
+/// reject them on every member that learns the removal first.
+pub fn removal(subject: &NodeId, log: &Log, reported: u64) -> MemberValue {
     MemberValue::Removed {
-        until: log.held().get(subject).copied().unwrap_or_default(),
+        until: log
+            .held()
+            .get(subject)
+            .copied()
+            .unwrap_or_default()
+            .max(reported),
         seen: log.held(),
     }
 }
