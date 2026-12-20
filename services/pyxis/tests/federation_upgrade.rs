@@ -143,7 +143,18 @@ async fn a_store_from_before_lanes_opens_syncs_and_loses_nothing() {
         .keys()
         .cloned()
         .collect();
-    assert!(logs.contains(&node("a")) && logs.contains(&node("b")), "{logs:?}");
-    assert!(logs.iter().any(|l| l.starts_with(&format!("{}/", node("a")))), "{logs:?}");
-    assert!(logs.iter().any(|l| l.starts_with(&format!("{}/", node("b")))), "{logs:?}");
+    assert!(
+        logs.contains(&node("a")) && logs.contains(&node("b")),
+        "{logs:?}"
+    );
+    assert!(
+        logs.iter()
+            .any(|l| l.starts_with(&format!("{}/", node("a")))),
+        "{logs:?}"
+    );
+    assert!(
+        logs.iter()
+            .any(|l| l.starts_with(&format!("{}/", node("b")))),
+        "{logs:?}"
+    );
 }

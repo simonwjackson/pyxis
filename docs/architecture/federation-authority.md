@@ -180,7 +180,9 @@ mutation, then the replica lock.
   `updatedBy`, `updatedAt`, `accountId`, candidates, media files.
 - Merge: concurrent live values keep the smallest album id; every other id is an alias and
   each aliased track maps by position to the canonical track; added-at is the earliest;
-  tags merge as an observed-remove set (dots: a per-core random origin and a counter), so
+  tags merge as an observed-remove set (dots: an origin and a counter; the origin is the
+  core's stored random origin plus an id of the start that wrote the edit, D123, so a disk
+  restored from an older copy never gives out a dot again), so
   concurrent tag edits never conflict and an unseen add survives a removal. Other facts
   come from the canonical value. The merge is deterministic: every core shows the same.
 - Deletion: `remove_album` commits, with its deletes, a `libraryRetired` tombstone per id

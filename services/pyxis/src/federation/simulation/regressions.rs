@@ -151,6 +151,40 @@ pub(super) fn restored_disk_hears_a_stale_member_first() -> Plan {
     )
 }
 
+/// D123, from seed 537 (generator 3), shrunk by the campaign worker: a core restored from a
+/// copy taken before a tag edit edits the same album's tags again. Its stored replica origin
+/// and counters came back with the disk, so it gave a new add the dot the forgotten edit
+/// had used; every core then read that add as already removed and lost an acknowledged
+/// tag. Lanes alone did not fix it; tag dots now take a per-start origin.
+pub(super) fn a_restored_core_never_reuses_a_tag_dot() -> Plan {
+    plan(
+        537,
+        5,
+        vec![
+            Step::AlbumAdd {
+                core: 1,
+                account: 0,
+                external: 3,
+            },
+            Step::Snapshot { core: 1 },
+            Step::AlbumTags {
+                core: 1,
+                account: 0,
+                album: 6,
+                add: false,
+            },
+            Step::Gossip,
+            Step::RestoreStale { core: 1 },
+            Step::AlbumTags {
+                core: 1,
+                account: 0,
+                album: 4,
+                add: false,
+            },
+        ],
+    )
+}
+
 /// D102, from seed 272: a listen id used by both accounts was a listed collision on the
 /// cores that hold both; a person resolved the key, and those cores dropped the listing
 /// although they still could not import the chosen payload.
@@ -434,6 +468,10 @@ pub(super) fn all() -> Vec<(&'static str, Plan)> {
             a_client_resend_after_its_core_was_removed_is_exported(),
         ),
         ("restored_disk_forks_its_log", restored_disk_forks_its_log()),
+        (
+            "a_restored_core_never_reuses_a_tag_dot",
+            a_restored_core_never_reuses_a_tag_dot(),
+        ),
         (
             "a_resolved_collision_stays_listed",
             a_resolved_collision_stays_listed(),

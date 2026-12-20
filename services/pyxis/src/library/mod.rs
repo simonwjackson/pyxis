@@ -485,7 +485,7 @@ impl Library {
             }
         }
         append_capture(&mut writes, album_id, entry_context, updated_by)?;
-        let origin = self.replica.origin(account)?;
+        let origin = self.replica.edit_origin(account)?;
         let _replica = self.replica.lock();
         if aggregate_changed {
             album.revision += 1;
@@ -643,7 +643,7 @@ impl Library {
             return Ok(None);
         };
         if record.tags != tags {
-            let origin = self.replica.origin(account)?;
+            let origin = self.replica.edit_origin(account)?;
             let _replica = self.replica.lock();
             let key = self.album_key_of(account, &record)?;
             let base = self.album_base(account, &key)?;

@@ -97,6 +97,8 @@ pub struct Replica {
     store: Store,
     /// Held by every register writer and by projection across read, capture and commit.
     lock: Arc<Mutex<()>>,
+    /// A random id of this start, made at first use (D123).
+    start: Arc<std::sync::OnceLock<String>>,
 }
 
 impl Replica {
@@ -104,7 +106,20 @@ impl Replica {
         Replica {
             store,
             lock: Arc::default(),
+            start: Arc::default(),
         }
+    }
+
+    /// The origin of add identities (tag dots) this start writes: the stored origin plus
+    /// an id of this start. A disk restored from an older copy keeps the stored origin and
+    /// its counters, so with the stored origin alone it would hand out again a dot it had
+    /// already given another add, and a peer that saw the forgotten add would read the new
+    /// one as already removed (D123, the same cause as limit G).
+    pub fn edit_origin(&self, account: &AccountId) -> Result<String, StoreError> {
+        let start = self
+            .start
+            .get_or_init(|| crate::ambient::ulid().to_string());
+        Ok(format!("{}~{start}", self.origin(account)?))
     }
 
     pub fn lock(&self) -> MutexGuard<'_, ()> {
@@ -334,5 +349,22 @@ mod tests {
         let origin = replica.origin(&account).unwrap();
         assert_eq!(replica.origin(&account).unwrap(), origin);
         assert_ne!(replica.origin(&AccountId::new("other")).unwrap(), origin);
+    }
+
+    /// A restart, or a disk restored from a copy, keeps the stored origin; add identities
+    /// get a fresh origin per start, so no start reissues a dot another start gave out.
+    #[test]
+    fn every_start_gives_out_add_identities_under_its_own_origin() {
+        let (_dir, replica, account) = replica();
+        let first = replica.edit_origin(&account).unwrap();
+        assert_eq!(replica.clone().edit_origin(&account).unwrap(), first);
+        assert!(first.starts_with(&replica.origin(&account).unwrap()));
+        let restarted = Replica::new(replica.store.clone());
+        let second = restarted.edit_origin(&account).unwrap();
+        assert_eq!(
+            restarted.origin(&account).unwrap(),
+            replica.origin(&account).unwrap()
+        );
+        assert_ne!(second, first);
     }
 }
