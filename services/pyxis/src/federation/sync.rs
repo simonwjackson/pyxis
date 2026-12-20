@@ -230,6 +230,11 @@ pub async fn serve(engine: Arc<Engine>, connection: Connection) {
             Some(_) = tasks.join_next() => continue,
         };
         let Ok((send, recv)) = accepted else { break };
+        if engine.paused() {
+            // Paused: close the connection, so the peer sees this core as unreachable.
+            connection.close(0u32.into(), b"paused");
+            break;
+        }
         let Ok(permit) = streams.clone().try_acquire_owned() else {
             continue;
         };

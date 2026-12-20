@@ -175,6 +175,14 @@ impl Engine {
         self.node.id()
     }
 
+    /// `PYXIS_FEDERATION_PAUSE_FILE` exists: no round starts and none is served.
+    pub(crate) fn paused(&self) -> bool {
+        self.config
+            .pause_file
+            .as_ref()
+            .is_some_and(|path| path.exists())
+    }
+
     pub(crate) fn domains(&self) -> &[Arc<dyn Domain>] {
         &self.domains
     }

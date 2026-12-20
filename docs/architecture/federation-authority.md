@@ -501,6 +501,7 @@ the worked example.
 | `PYXIS_FEDERATION_ROUND_LIMIT` | 512 | Records one round sends in one direction |
 | `PYXIS_FEDERATION_INVITE_SECONDS` | 600 | Ticket and pending-join lifetime, at most 600 |
 | `PYXIS_FEDERATION_SEND_DELAY_MS`, `PYXIS_FEDERATION_REPLAY_ALL` | 0, off | Test settings: slow a round, resend everything |
+| `PYXIS_FEDERATION_PAUSE_FILE` | unset | While this file exists the core starts no round and refuses incoming rounds: federation pauses without stopping the core. Tests use it to cut two running cores apart (limit A) |
 
 `pyxis federation --state-dir <dir> <command>` talks to the running core:
 `status`, `invite --account`, `join --account --ticket [--label]`, `join-status --account`,
@@ -519,8 +520,15 @@ the queue, two hosts play one session. So the take-over waits for X's durable re
 record: `session.handoff` on Y answers `pending` and keeps answering it, durably, until
 X's release or refusal arrives; no timeout turns it into a release. Everything else on Y
 still works: Y creates and plays its own sessions, browses and edits the library and
-records listens; X keeps playing S. If X never returns, S can never be taken over: its view on Y stays read-only. The
-real-process reproducer lands with U74.
+records listens; X keeps playing S. Reproduced by
+`a_takeover_from_an_unreachable_host_waits_while_both_cores_keep_working`
+(`services/pyxis/tests/federation_sessions.rs`): X and Y are cut apart with
+`PYXIS_FEDERATION_PAUSE_FILE`; Y's request stays `pending` while Y creates a session,
+adds an album, edits its tags and plays that album's track in its own session, and X
+keeps S; after the heal Y
+holds the queue and X is empty. If X never returns, S can never be taken over: its view
+on Y stays read-only. Two targets that ask during the partition get one release and one
+`superseded` (`two_cores_take_one_session_during_a_partition_and_exactly_one_wins`).
 
 **B. A partitioned peer cannot learn a revocation, and delivered copies cannot be
 retracted.** Counterexample, reproduced by
