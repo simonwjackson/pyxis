@@ -205,7 +205,8 @@ export class Core {
       execFile(
         o.binary,
         ["federation", "--state-dir", o.stateDir, ...args],
-        { env: { ...this.env }, timeout: 15_000 },
+        // `media` on a real library lists every file: far over the 1 MiB default.
+        { env: { ...this.env }, timeout: 15_000, maxBuffer: 256 * 1024 * 1024 },
         (error, stdout, stderr) => {
           if (error)
             fail(new Error(`${this.name} federation ${args.join(" ")}: ${stderr || error.message}`))
