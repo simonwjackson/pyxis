@@ -12,6 +12,7 @@ use crate::db::schema;
 use crate::db::store::{AccountId, Store, StoreError};
 
 use super::fidelity::Fidelity;
+use super::provenance::{default_replication, Provenance, Replication};
 use super::store::{LocalMediaStore, MediaStoreError};
 
 #[derive(Debug, thiserror::Error)]
@@ -28,6 +29,15 @@ pub struct PluginCandidateInput {
     pub external_id: String,
     pub format: Option<String>,
     pub fidelity: Fidelity,
+}
+
+/// A local media file to register as a candidate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalFileCandidate {
+    pub media_file_id: String,
+    pub format: Option<String>,
+    pub fidelity: Fidelity,
+    pub provenance: Provenance,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +70,8 @@ pub struct MediaCandidate {
     pub format: Option<String>,
     pub fidelity: Fidelity,
     pub discovered_at: String,
+    /// Where the bytes come from (D70). A plugin candidate is a provider stream.
+    pub provenance: Provenance,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,6 +133,14 @@ struct CandidateRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sample_rate_hz: Option<u32>,
     discovered_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provenance: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provenance_detail: Option<String>,
+    /// Absent means local only. For a local candidate the media file's own permission
+    /// decides; this field states it beside the candidate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replication: Option<Replication>,
     revision: u64,
     updated_by: String,
     updated_at: String,
@@ -190,6 +210,9 @@ impl CandidateRepository {
                 metadata: Some(metadata),
                 id: Ulid::new().to_string(),
                 track_id,
+                provenance: Provenance::ProviderStream {
+                    plugin_id: input.plugin_id.clone(),
+                },
                 location: CandidateLocation::Plugin {
                     plugin_id: input.plugin_id,
                     external_id: input.external_id,
@@ -220,6 +243,9 @@ impl CandidateRepository {
             metadata: None,
             id: Ulid::new().to_string(),
             track_id: track_id.into(),
+            provenance: Provenance::ProviderStream {
+                plugin_id: input.plugin_id.clone(),
+            },
             location: CandidateLocation::Plugin {
                 plugin_id: input.plugin_id,
                 external_id: input.external_id,
@@ -236,19 +262,20 @@ impl CandidateRepository {
         &self,
         account: &AccountId,
         track_id: &str,
-        media_file_id: String,
-        format: Option<String>,
-        fidelity: Fidelity,
+        file: LocalFileCandidate,
         updated_by: &str,
     ) -> Result<MediaCandidate, CandidateError> {
         let candidate = MediaCandidate {
             metadata: None,
             id: Ulid::new().to_string(),
             track_id: track_id.into(),
-            location: CandidateLocation::Local { media_file_id },
-            format,
-            fidelity,
+            location: CandidateLocation::Local {
+                media_file_id: file.media_file_id,
+            },
+            format: file.format,
+            fidelity: file.fidelity,
             discovered_at: now(),
+            provenance: file.provenance,
         };
         self.put(account, &candidate, updated_by)?;
         Ok(candidate)
@@ -362,6 +389,48 @@ impl CandidateRepository {
             ) {
                 self.store
                     .delete(schema::TRACK_CANDIDATES, account, &candidate.id)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Every local candidate of the account, for the media mirror.
+    pub(crate) fn locals(
+        &self,
+        account: &AccountId,
+    ) -> Result<Vec<MediaCandidate>, CandidateError> {
+        Ok(self.list(account)?.into_iter().filter(is_local).collect())
+    }
+
+    /// Tracks that have at least one plugin candidate.
+    pub(crate) fn tracks_with_streams(
+        &self,
+        account: &AccountId,
+    ) -> Result<BTreeSet<String>, CandidateError> {
+        Ok(self
+            .list(account)?
+            .into_iter()
+            .filter(|candidate| !is_local(candidate))
+            .map(|candidate| candidate.track_id)
+            .collect())
+    }
+
+    /// Restate the permission of every local candidate of one media file.
+    pub(crate) fn set_replication(
+        &self,
+        account: &AccountId,
+        media_file_id: &str,
+        replication: Replication,
+        updated_by: &str,
+    ) -> Result<(), CandidateError> {
+        let _guard = self.mutation.lock().expect("candidate mutation poisoned");
+        for candidate in self.list(account)? {
+            if matches!(&candidate.location, CandidateLocation::Local { media_file_id: id } if id == media_file_id)
+            {
+                let mut record = candidate_record(&candidate, updated_by);
+                record.replication = Some(replication);
+                self.store
+                    .put(schema::TRACK_CANDIDATES, account, &candidate.id, &record)?;
             }
         }
         Ok(())
@@ -489,6 +558,9 @@ fn candidate_record(candidate: &MediaCandidate, updated_by: &str) -> CandidateRe
         }
     };
     CandidateRecord {
+        provenance: candidate.provenance.kind().map(str::to_owned),
+        provenance_detail: candidate.provenance.detail().map(str::to_owned),
+        replication: Some(default_replication(&candidate.provenance)),
         metadata: candidate.metadata.clone(),
         id: candidate.id.clone(),
         account_id: String::new(),
@@ -512,6 +584,10 @@ impl TryFrom<CandidateRecord> for MediaCandidate {
     type Error = CandidateError;
 
     fn try_from(record: CandidateRecord) -> Result<Self, Self::Error> {
+        let mut provenance = Provenance::from_stored(
+            record.provenance.as_deref(),
+            record.provenance_detail.as_deref(),
+        );
         let location = match record.kind.as_str() {
             "plugin" => CandidateLocation::Plugin {
                 plugin_id: record.plugin_id.ok_or_else(invalid_candidate)?,
@@ -522,7 +598,16 @@ impl TryFrom<CandidateRecord> for MediaCandidate {
             },
             _ => return Err(invalid_candidate()),
         };
+        // A plugin candidate from before D70 is still a provider stream: its kind says so.
+        if let CandidateLocation::Plugin { plugin_id, .. } = &location {
+            if provenance == Provenance::Unknown {
+                provenance = Provenance::ProviderStream {
+                    plugin_id: plugin_id.clone(),
+                };
+            }
+        }
         Ok(MediaCandidate {
+            provenance,
             metadata: record.metadata,
             id: record.id,
             track_id: record.track_id,

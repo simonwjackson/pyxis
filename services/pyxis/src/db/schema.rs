@@ -289,6 +289,11 @@ pub fn track_candidates() -> CollectionDescriptor {
             field("sampleRateHz", optional(SchemaNode::Num)),
             field("sourcePriority", optional(SchemaNode::Num)),
             field("discoveredAt", SchemaNode::Str),
+            // Provenance and replication permission (D70). Optional: rows from before
+            // D70 read as unknown and local only.
+            field("provenance", optional(SchemaNode::Str)),
+            field("provenanceDetail", optional(SchemaNode::Str)),
+            field("replication", optional(SchemaNode::Str)),
         ],
     )
 }
@@ -435,6 +440,15 @@ pub fn media_files() -> CollectionDescriptor {
             field("pinned", SchemaNode::Bool),
             field("status", SchemaNode::Str),
             field("quarantinedAt", optional(SchemaNode::Str)),
+            // Provenance, replication permission and mirror proof (D70, D71). Optional:
+            // rows from before D70 read as unknown and local only.
+            field("trackId", optional(SchemaNode::Str)),
+            field("provenance", optional(SchemaNode::Str)),
+            field("provenanceDetail", optional(SchemaNode::Str)),
+            field("replication", optional(SchemaNode::Str)),
+            field("withdrawn", optional(SchemaNode::Bool)),
+            field("mirrorVersion", optional(SchemaNode::Str)),
+            field("mirrorProof", optional(SchemaNode::Str)),
         ],
     )
 }

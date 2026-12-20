@@ -68,8 +68,8 @@ Never replicated, never sent to a peer, never copied when a core is retired.
 | Session command receipts | `sessionCommandReceipts` | Idempotency of commands this core applied |
 | Playlist command receipts | `playlistCommandReceipts` | Idempotency of commands this core applied |
 | Fidelity upgrade jobs | `fidelityUpgradeJobs` | Work queue of this core's provider plugins |
-| Media file rows and bytes | `mediaFiles`, `media/` | Bytes replicate only through a permitted mirror (stage 4) |
-| Track candidates | `trackCandidates` | Derived from this core's plugins; another core resolves its own |
+| Media file rows and bytes | `mediaFiles`, `media/` | Rows stay local. Bytes of a file whose provenance and permission allow it travel only through the media mirror (M20, below) |
+| Track candidates | `trackCandidates` | Derived from this core's plugins and files; another core resolves its own. A mirror copy gets its own local candidate on the receiving core |
 | Byte cache | `cache/streams/` | Cache, not truth |
 | Artwork cache | `cache/album-artwork.json` | Cache, not truth |
 | Plugin state and binaries | `plugins/`, plugin state dirs | Per-core installation |
@@ -126,8 +126,8 @@ the merge rule; the deletion rule; how a conflict is read; the recovery path.
 | `devices` | `auth.device.claim`, `auth.device.pair`, `account.create` | local account | Local. Auto-claim guard (below) |
 | `apiTokens` | `auth.token.create/revoke` | local account | Local |
 | `pluginCredentials` | `plugin.config.set/remove` | local account | Local, sealed by `credentials.key` |
-| `mediaFiles` | media store, fidelity upgrades, `media import-local` | local account | Local rows; bytes only by permitted mirror |
-| `trackCandidates` | library add, fidelity upgrades | local account | Local, derived from local plugins |
+| `mediaFiles` | media store, fidelity upgrades, `media import-local`, the media mirror | local account | Local rows with provenance and permission (D70); bytes only by the media mirror |
+| `trackCandidates` | library add, fidelity upgrades, the media mirror | local account | Local, with provenance; a plugin candidate is a provider stream and never copies |
 | `fidelityUpgradeJobs` | fidelity upgrader | local account | Local |
 | `sessionCommandReceipts` | sessions | local account | Local |
 | `playlistCommandReceipts` | library playlists | local account | Local |
@@ -208,13 +208,31 @@ unavailable, never hidden.
 - Conflict: two acquire records for one release are a conflict; the earlier host keeps
   playing; the conflict is listed.
 
-### Stage 4: media (not built)
+### Media (M20, D70–D79)
 
-Bytes replicate only through a mirror that checks, per file, that the account permits
-replication of that file (local imports and fidelity-upgrade files the user owns, not
-provider streams). Provider stream URLs and headers are never copied. A track whose
-bytes are not on a core and cannot be resolved by its plugins is reported as unavailable.
-Bytes travel on their own federation channel, never through plugin stdio (D8).
+Bytes replicate only through the media mirror, which checks per file that its provenance
+and permission allow a copy. Bytes travel on their own federation channel, never through
+plugin stdio (D8) and never inside a record value.
+
+**Provenance and permission (U76, D70, D79).** Every `mediaFiles` row and every candidate
+states where its bytes came from and whether a peer may receive a copy:
+
+| Provenance | Written by | Default permission |
+|---|---|---|
+| `unknown` | rows from before D70 (no field) | local only; never copied by default |
+| `operatorImport` | `media import-local` (the operator's own files) | replicate |
+| `providerDownload` | fidelity upgrades (Soulseek) | local only (D79); no switch |
+| `providerStream` | every plugin candidate | never: no bytes of ours exist |
+| `mirror` | the media mirror | relay only, under the origin's signed manifest |
+
+The policy is one function, `media::provenance::default_replication`. An operator grants
+or takes back permission per original file with `pyxis federation media-permit`; taking
+back a grant marks the file `withdrawn`. Never copied, whatever a permission says: provider
+stream URLs and headers, the byte cache (`cache/streams/`), credentials, file paths,
+sealed tokens and cursors, and artwork (no artwork is a media file). A file that may have
+been announced (permission `replicate`, or withdrawn) keeps a `released` row when its
+bytes go (eviction, replacement, withdrawal), so the mirror can sign that the copy is gone.
+Mirror copies are pinned and outside the fidelity-upgrade budget.
 
 ## Client outboxes and snapshots
 

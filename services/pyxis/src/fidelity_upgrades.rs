@@ -16,7 +16,7 @@ use crate::library::{Album, Library, LibraryError, Track};
 use crate::matching::{Decision, MatchItem, Matcher};
 use crate::media::probe::{AudioProbe, ProbeError};
 use crate::media::{
-    Fidelity, LocalCandidateInput, Media, MediaError, ResolveOutcome, ResolvedLocation,
+    Fidelity, LocalCandidateInput, Media, MediaError, Provenance, ResolveOutcome, ResolvedLocation,
 };
 use crate::plugin_credentials::{CredentialError, CredentialVault};
 use crate::plugins::host::{PluginCallError, PluginHost};
@@ -334,7 +334,7 @@ impl FidelityUpgrader {
         if eviction.bytes_after > budget_before {
             return self.defer(account, job, now, "storage.budget".into());
         }
-        self.media.import_local_candidate(
+        self.media.import_local_candidate_from(
             account,
             &target.track.id,
             staging.path(),
@@ -342,6 +342,10 @@ impl FidelityUpgrader {
                 format: Some(probed.format.clone()),
                 fidelity: probed.fidelity,
                 pinned: false,
+            },
+            // A provider download stays local by policy (D79).
+            Provenance::ProviderDownload {
+                plugin_id: PROVIDER_ID.into(),
             },
             "provider:soulseek",
         )?;
