@@ -657,7 +657,9 @@ A record is `{ account, domain, key, version, author, lane, seq, value, signatur
   so the lanes of one unbroken history sort in start order; the low half is random, so
   two starts from one copy of a disk never share a lane. A start that writes nothing adds
   no lane. Records written before lanes are lane zero: the field is absent in JSON and
-  `state.json` keys a lane-zero log by the author id alone, exactly as before.
+  `state.json` keys a lane-zero log by the author id alone, exactly as before. A store
+  written before lanes opens and syncs unchanged (`tests/federation_upgrade.rs` runs two
+  stores written by 1301830 against each other and a new core).
 - `value`: up to 256 KiB of canonical bytes chosen by the domain.
 - `signature`: Ed25519 by the author over the domain-separated canonical encoding of all
   other fields: `pyxis/federation/v1/record` for lane zero (the bytes builds before lanes
