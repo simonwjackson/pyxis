@@ -501,7 +501,10 @@ Rules for a domain:
   re-authoring it. After an export the engine projects every key it wrote, so a local
   write that is concurrent with a held head is merged or listed at once.
 - Conflicts are what projection says. `conflicts` lists a key with different heads only
-  while its latest projection returned `Projection::Conflict`. A domain that merges
+  while its latest projection returned `Projection::Conflict`. The listing reads current
+  state: before it answers, the engine projects every listed key again, so a local write
+  that settled one (a cancel, a continue, an accept on retry) drops it at once, with no new
+  record and no restart. A domain that merges
   concurrent heads deterministically (an add-wins set) returns `Applied` or `Unchanged`
   and the key is not listed. Each listed head carries its `alternative_id`.
 - Resolution (stage 2 trait change). `Engine::resolve(account, domain, key, choice)` reads

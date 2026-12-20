@@ -127,3 +127,46 @@ async fn a_removal_that_reaches_a_stale_peer_late_settles_its_views() {
     assert!(holds(&z, &copy, &["t1"]).await);
     assert!(holds(&z, &s, &["t1"]).await);
 }
+
+/// Conflicts list current state. A local write that settles a listed key (a cancel, a
+/// continue) drops it from the next listing, with no restart and no new record.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_settled_entry_leaves_the_conflict_listing_without_a_restart() {
+    let (x, y, _sockets, s, t) = playing_pair().await;
+    // Y asks while X is cut off, then fills its target, so X's release has to wait.
+    x.pause();
+    assert_eq!(y.handoff(ACCOUNT, &s, &t).await, "pending");
+    y.play(ACCOUNT, &t, &["mine"]).await;
+    x.heal();
+    eventually("x releases s", || holds(&x, &s, &[])).await;
+    eventually("y lists the waiting release", || async {
+        !y.domain_conflicts(ACCOUNT, "sessions").await.is_empty()
+    })
+    .await;
+    // X moves on before it hears the cancel, so the returned queue is stranded on X.
+    x.play(ACCOUNT, &s, &["new"]).await;
+    assert_eq!(y.cancel_handoff(ACCOUNT, &s, &t).await, "cancelled");
+    let left = y.domain_conflicts(ACCOUNT, "sessions").await;
+    assert!(
+        left.is_empty(),
+        "the cancel settled y's waiting release at once: {left:?}"
+    );
+    eventually("x holds the stranded queue", || async {
+        x.stranded(ACCOUNT).await.len() == 1
+    })
+    .await;
+    assert_eq!(x.domain_conflicts(ACCOUNT, "sessions").await.len(), 1);
+
+    let id = x.stranded(ACCOUNT).await.remove(0);
+    let continued = x.continue_stranded(ACCOUNT, &id, "c-1").await;
+    assert_eq!(continued["status"], "ready", "{continued}");
+    let left = x.domain_conflicts(ACCOUNT, "sessions").await;
+    assert!(
+        left.is_empty(),
+        "the continue settled x's stranded entry at once: {left:?}"
+    );
+    let held = continued["value"]["id"].as_str().unwrap().to_string();
+    assert!(holds(&x, &held, &["t1", "t2"]).await);
+    assert!(holds(&x, &s, &["new"]).await);
+    assert!(holds(&y, &t, &["mine"]).await);
+}

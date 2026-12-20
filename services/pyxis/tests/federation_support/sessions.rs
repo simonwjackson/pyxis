@@ -181,6 +181,32 @@ impl Core {
             .map(|p| p["host"].as_str().unwrap().to_string())
     }
 
+    /// Ids of the queues this core holds after cancelled handoffs.
+    pub async fn stranded(&self, account: &str) -> Vec<String> {
+        let listed = self
+            .session_rpc(account, "session.stranded.list", json!({}))
+            .await;
+        listed["value"]
+            .as_array()
+            .map(|queues| {
+                queues
+                    .iter()
+                    .map(|q| q["id"].as_str().unwrap().to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// `session.stranded.continue`; returns the whole outcome.
+    pub async fn continue_stranded(&self, account: &str, id: &str, continue_id: &str) -> Value {
+        self.session_rpc(
+            account,
+            "session.stranded.continue",
+            json!({ "strandedId": id, "continueId": continue_id }),
+        )
+        .await
+    }
+
     /// Records this core holds for the federated account bound to `account`.
     pub async fn records(&self, account: &str) -> u64 {
         let status = self.ok(json!({ "op": "status" })).await;

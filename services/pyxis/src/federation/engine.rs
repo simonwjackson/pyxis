@@ -618,6 +618,21 @@ impl Engine {
     /// their different heads, each with its [`alternative_id`]), post-removal records and
     /// equivocations. Different heads that the domain merged cleanly are not a conflict.
     pub fn conflicts(&self, account: &AccountKey) -> Value {
+        // The listing reads current state, not the result of the last pass: a local write
+        // since then (a continue, a cancel, an accept on retry, a retirement) can settle a
+        // listed key without a new record for it. Every listed key is projected again first;
+        // projection is idempotent. Runs on the blocking pool.
+        let listed: BTreeSet<(String, String)> = self
+            .conflicts
+            .lock()
+            .expect("conflicts poisoned")
+            .keys()
+            .filter(|(acct, _, _)| acct == account)
+            .map(|(_, domain, key)| (domain.clone(), key.clone()))
+            .collect();
+        if !listed.is_empty() {
+            self.project(account, &listed);
+        }
         let open: BTreeMap<(String, String), String> = self
             .conflicts
             .lock()

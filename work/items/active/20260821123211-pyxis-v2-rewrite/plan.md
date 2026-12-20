@@ -2575,7 +2575,9 @@ write with a create intent (D68).
 calling device and settles; a repeat with the same continue id returns the same session;
 another continue id is refused with the session the first made; a restart between the
 settlement and the new session's creation finishes it once; the worker lists a held
-queue as a continue candidate and continues it once.
+queue as a continue candidate and continues it once. The conflicts listing drops a settled entry at once:
+a cancel that settles a waiting release and a continue that settles a stranded queue both
+leave `conflicts` without a restart (the listing projects listed keys again first).
 
 **Verification:** `cargo test -p pyxis --lib`, `bun run --cwd clients/app vitest run` on aka.
 
