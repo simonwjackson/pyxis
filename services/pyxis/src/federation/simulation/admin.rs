@@ -121,6 +121,16 @@ impl World {
         );
         self.reap();
         if ok(&answer).is_some() {
+            // A resolution supersedes every alternative it saw, settings included.
+            if entry["key"] == "settings/account" {
+                let seen: Vec<Vec<String>> = alternatives
+                    .iter()
+                    .filter_map(|x| {
+                        serde_json::from_value(x["value"]["value"]["sourcePriority"].clone()).ok()
+                    })
+                    .collect();
+                self.oracle.settings_maybe[a].push(seen);
+            }
             self.oracle
                 .resolved
                 .insert(format!("{}:{}", entry["domain"], entry["key"]));
@@ -405,6 +415,12 @@ impl World {
             .unwrap_or_default()
             .into_iter()
             .filter(|f| f.status == crate::media::MediaFileStatus::Ready)
+            // Only files the oracle knows: an acknowledged original or a copy of one.
+            .filter(|f| {
+                self.oracle.originals.iter().any(|o| {
+                    o.digest == f.checksum && o.account == a && (o.ever_granted || o.core == c)
+                })
+            })
             .filter_map(|f| f.track_id)
             .collect();
         if tracks.is_empty() {

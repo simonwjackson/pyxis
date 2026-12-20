@@ -107,7 +107,18 @@ fn a_seed_replays_exactly() {
 #[ignore = "the campaign: run with `just fedsim`"]
 fn campaign() {
     let from = env_u64("PYXIS_FEDSIM_FROM", 0);
-    let count = env_u64("PYXIS_FEDSIM_COUNT", 100);
+    // `PYXIS_FEDSIM_SEEDS` (space-separated) runs exactly those seeds instead of a range.
+    let listed: Vec<u64> = std::env::var("PYXIS_FEDSIM_SEEDS")
+        .unwrap_or_default()
+        .split_whitespace()
+        .filter_map(|s| s.parse().ok())
+        .collect();
+    let count = if listed.is_empty() {
+        env_u64("PYXIS_FEDSIM_COUNT", 100)
+    } else {
+        listed.len() as u64
+    };
+    let listed = Arc::new(listed);
     let jobs = env_u64("PYXIS_FEDSIM_JOBS", 4).max(1);
     let report =
         std::env::var("PYXIS_FEDSIM_REPORT").unwrap_or_else(|_| "fedsim-report.json".into());
@@ -116,12 +127,17 @@ fn campaign() {
     let outcomes: Arc<Mutex<Vec<Outcome>>> = Arc::default();
     let workers: Vec<_> = (0..jobs)
         .map(|_| {
-            let (next, outcomes) = (next.clone(), outcomes.clone());
+            let (next, outcomes, listed) = (next.clone(), outcomes.clone(), listed.clone());
             std::thread::spawn(move || loop {
-                let seed = next.fetch_add(1, Ordering::SeqCst);
-                if seed >= from + count {
+                let index = next.fetch_add(1, Ordering::SeqCst);
+                if index >= from + count {
                     return;
                 }
+                let seed = if listed.is_empty() {
+                    index
+                } else {
+                    listed[(index - from) as usize]
+                };
                 let plan = gen::plan(seed);
                 let mut outcome = run::run(&plan, false);
                 if !outcome.violations.is_empty() && env_u64("PYXIS_FEDSIM_SHRINK", 1) == 1 {

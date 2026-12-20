@@ -414,7 +414,7 @@ impl World {
                 .unwrap_or_default()
             {
                 if let Ok(order) = serde_json::from_value::<Vec<String>>(
-                    alternative["value"]["sourcePriority"].clone(),
+                    alternative["value"]["value"]["sourcePriority"].clone(),
                 ) {
                     before.push(order);
                 }
