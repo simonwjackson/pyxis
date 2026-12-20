@@ -25,6 +25,11 @@ pub(crate) struct MirrorState {
     resumed_bytes: u64,
     published: u64,
     refused: BTreeMap<&'static str, u64>,
+    /// Versions that did not fit, with the bytes they were short by (D111).
+    short: BTreeMap<String, u64>,
+    /// When a write last hit a full disk, and how often that happened.
+    full_at: Option<Instant>,
+    no_space: u64,
 }
 
 impl MediaMirror {
@@ -114,6 +119,26 @@ impl MediaMirror {
         self.with(|s| s.published += 1);
     }
 
+    pub(crate) fn note_short(&self, version: &str, bytes: u64) {
+        self.with(|s| s.short.insert(version.to_string(), bytes));
+    }
+
+    pub(crate) fn clear_short(&self, version: &str) {
+        self.with(|s| s.short.remove(version));
+    }
+
+    pub(crate) fn note_no_space(&self) {
+        self.with(|s| {
+            s.no_space += 1;
+            s.full_at = Some(Instant::now());
+        });
+    }
+
+    /// Whether a write hit a full disk within `back_off`: no transfer starts until then.
+    pub(crate) fn out_of_space(&self, back_off: std::time::Duration) -> bool {
+        self.with(|s| s.full_at.is_some_and(|at| at.elapsed() < back_off))
+    }
+
     pub(crate) fn note_refused(&self, reason: &'static str) {
         self.with(|s| *s.refused.entry(reason).or_default() += 1);
     }
@@ -137,6 +162,8 @@ impl MediaMirror {
                 "resumedFromBytes": s.resumed_bytes,
                 "published": s.published,
                 "refused": s.refused,
+                "noSpace": s.no_space,
+                "short": s.short,
                 "rejected": s.rejected.iter().take(REJECTIONS_SHOWN).map(|((peer, version), (_, reason))| {
                     json!({ "holder": peer.to_string(), "version": version, "reason": reason })
                 }).collect::<Vec<_>>(),

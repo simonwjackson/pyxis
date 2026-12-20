@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::federation::records::{NodeId, Record};
 
-use super::values::{Held, Manifest, Value, PERMISSION_REPLICATE};
+use super::values::{Capability, Held, Manifest, Value, PERMISSION_REPLICATE};
 
 /// Provenance kinds an origin may offer as its own file (see `media::provenance`).
 const ORIGINAL_KINDS: [&str; 3] = ["operatorImport", "providerDownload", "unknown"];
@@ -50,6 +50,8 @@ pub struct Plan {
     pub conflicts: BTreeSet<String>,
     /// Current, unreleased held records of members, by version.
     pub holders: BTreeMap<VersionId, Vec<(NodeId, Held)>>,
+    /// Each member's latest advertised capabilities (D110); absent means the defaults.
+    pub capabilities: BTreeMap<NodeId, Capability>,
 }
 
 impl Plan {
@@ -64,6 +66,17 @@ impl Plan {
         self.holders
             .get(version)
             .is_some_and(|h| h.iter().any(|(holder, _)| holder != me))
+    }
+
+    /// Whether a core serves media to members, by its own latest advertisement. A core that
+    /// never advertised runs the defaults: it serves.
+    pub fn serves(&self, node: &NodeId) -> bool {
+        self.capabilities.get(node).is_none_or(|c| c.serves_media)
+    }
+
+    /// Whether a core keeps copies, by its own latest advertisement (default: yes).
+    pub fn holds(&self, node: &NodeId) -> bool {
+        self.capabilities.get(node).is_none_or(|c| c.holds_media)
     }
 
     /// The offer for a version, current or stale.
@@ -96,6 +109,7 @@ pub fn plan_with(
     let mut offers: Vec<Offer> = Vec::new();
     let mut held: Vec<(NodeId, Held)> = Vec::new();
     let mut released: BTreeSet<(NodeId, String)> = BTreeSet::new();
+    let mut advertised: BTreeMap<NodeId, (u64, Capability)> = BTreeMap::new();
     let mut withdrawals: BTreeSet<(NodeId, String, String)> = BTreeSet::new();
     for (key, records) in heads {
         let values: BTreeSet<&[u8]> = records.iter().map(|r| r.value.as_slice()).collect();
@@ -130,6 +144,16 @@ pub fn plan_with(
                 Ok(Value::Released(r)) => {
                     released.insert((record.author, r.file));
                 }
+                // Only the node itself advertises; its highest generation wins.
+                Ok(Value::Capability(c)) if c.node == record.author.to_string() => {
+                    let newer = advertised.get(&record.author).is_none_or(
+                        |(generation, _): &(u64, Capability)| c.generation > *generation,
+                    );
+                    if newer {
+                        advertised.insert(record.author, (c.generation, c));
+                    }
+                }
+                Ok(Value::Capability(_)) => {}
                 Err(_) => {}
             }
         }
@@ -185,6 +209,11 @@ pub fn plan_with(
             plan.holders.entry(id).or_default().push((holder, value));
         }
     }
+    plan.capabilities = advertised
+        .into_iter()
+        .filter(|(node, _)| members.contains(node))
+        .map(|(node, (_, c))| (node, c))
+        .collect();
     plan
 }
 

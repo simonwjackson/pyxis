@@ -117,6 +117,13 @@ fn decide(
     if !authorized(engine, account, peer) {
         return Err("notMember");
     }
+    // A core that opted out of serving (D110) answers no member.
+    if engine
+        .mirror()
+        .is_some_and(|m| !m.capabilities.serves_media)
+    {
+        return Err("notServing");
+    }
     let local = engine
         .read(|s| s.binding(account).map(|b| b.local.clone()))
         .ok_or("unknownAccount")?;

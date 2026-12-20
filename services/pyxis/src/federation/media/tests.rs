@@ -259,7 +259,11 @@ fn every_other_track_is_listed_with_why_it_would_be_unavailable() {
 
 #[test]
 fn two_manifests_on_one_key_project_as_a_conflict() {
-    let mirror = MediaMirror::new(test_media());
+    let mirror = MediaMirror::new(
+        test_media(),
+        super::config::Capabilities::default(),
+        tempfile::tempdir().unwrap().path(),
+    );
     let (a, b) = (Node::new(), Node::new());
     let one = Value::Manifest(manifest("t1", "v1", b"one", true)).encode();
     let two = Value::Manifest(manifest("t1", "v1", b"two", true)).encode();

@@ -258,3 +258,32 @@ fn an_aliased_track_reads_as_its_canonical_track_and_a_reannounced_version_stays
     assert!(withdrawn.withdrawn.contains(&id));
     assert!(withdrawn.current.is_empty());
 }
+
+fn advert(node: &Node, generation: u64, holds: bool, serves: bool) -> Value {
+    Value::Capability(crate::federation::media::values::Capability {
+        node: node.id().to_string(),
+        generation,
+        holds_media: holds,
+        serves_media: serves,
+        streams_from_peers: true,
+    })
+}
+
+#[test]
+fn a_core_s_latest_advertisement_is_its_capability_and_nobody_speaks_for_it() {
+    let (a, b) = (Node::new(), Node::new());
+    let mut book = Book::default();
+    let all = members(&[&a, &b]);
+    assert!(
+        plan(&book.heads(), &all).holds(&a.id()),
+        "no advertisement: defaults"
+    );
+    book.write(&a, advert(&a, 1, true, true));
+    book.write(&a, advert(&a, 2, false, false));
+    // b cannot advertise for a, even with a higher generation.
+    book.write(&b, advert(&a, 9, true, true));
+    let plan = plan(&book.heads(), &all);
+    assert!(!plan.holds(&a.id()));
+    assert!(!plan.serves(&a.id()));
+    assert!(plan.serves(&b.id()));
+}

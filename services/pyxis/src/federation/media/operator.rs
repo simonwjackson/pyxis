@@ -63,6 +63,13 @@ impl Engine {
             "forbidden": plan.forbidden.iter().collect::<Vec<_>>(),
             "withdrawn": plan.withdrawn.len(),
             "conflicts": plan.conflicts.iter().collect::<Vec<_>>(),
+            // D110: what each member advertises, and this core's own configuration.
+            "capabilities": plan.capabilities.iter().map(|(node, c)| (node.to_string(), json!(c))).collect::<serde_json::Map<_, _>>(),
+            "own": {
+                "holdsMedia": mirror.capabilities.holds_media,
+                "servesMedia": mirror.capabilities.serves_media,
+                "streamsFromPeers": mirror.capabilities.streams_from_peers,
+            },
         });
         mirror.describe_transfers(&AccountId::new(local), &mut status);
         Ok(status)

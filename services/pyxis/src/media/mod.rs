@@ -296,6 +296,11 @@ impl Media {
         Ok(self.candidates.tracks_with_streams(account)?)
     }
 
+    /// The media directory; its filesystem is the one whose free space copies use (D111).
+    pub fn media_root(&self) -> PathBuf {
+        self.local.root.clone()
+    }
+
     /// Where unfinished mirror transfers of the account live. Never served.
     pub fn mirror_partials(&self, account: &AccountId) -> PathBuf {
         self.local.mirror_partials(account)

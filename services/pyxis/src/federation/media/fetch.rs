@@ -18,6 +18,7 @@ use crate::federation::wire;
 
 use super::channel::{Frame, CHUNK, FRAME_TIMEOUT, MEDIA_ALPN};
 use super::plan::Offer;
+use super::space::out_of_space;
 
 /// How one request ended.
 #[derive(Debug, PartialEq, Eq)]
@@ -31,6 +32,9 @@ pub enum Fetched {
     /// The holder broke the protocol or sent a proof or length that is not the origin's.
     /// The partial is discarded and this holder is not asked again for this version.
     Rejected(&'static str),
+    /// The filesystem or the quota filled during the write (D111). The partial is discarded:
+    /// never a torn file.
+    NoSpace,
 }
 
 /// Why an offer frame does not vouch for the version we asked for (pure).
@@ -130,12 +134,16 @@ pub async fn fetch(
             mirror.note_resumed(have);
         }
     }
-    let mut file = tokio::fs::OpenOptions::new()
+    let mut file = match tokio::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(partial)
         .await
-        .map_err(|e| e.to_string())?;
+    {
+        Ok(file) => file,
+        Err(error) if out_of_space(&error) => return Ok(Fetched::NoSpace),
+        Err(error) => return Err(error.to_string()),
+    };
     let mut got = 0u64;
     let mut buffer = vec![0u8; CHUNK];
     let outcome = loop {
@@ -169,16 +177,24 @@ pub async fn fetch(
         match read {
             Ok(Ok(0)) | Err(_) | Ok(Err(_)) => break Fetched::Paused { got },
             Ok(Ok(read)) => {
-                file.write_all(&buffer[..read])
-                    .await
-                    .map_err(|e| e.to_string())?;
+                if let Err(error) = file.write_all(&buffer[..read]).await {
+                    if out_of_space(&error) {
+                        break Fetched::NoSpace;
+                    }
+                    return Err(error.to_string());
+                }
                 got += read as u64;
             }
         }
     };
-    file.sync_all().await.map_err(|e| e.to_string())?;
+    // A write the kernel accepted late can still report a full disk here.
+    let outcome = match file.sync_all().await {
+        Ok(()) => outcome,
+        Err(error) if out_of_space(&error) => Fetched::NoSpace,
+        Err(error) => return Err(error.to_string()),
+    };
     drop(file);
-    if matches!(outcome, Fetched::Rejected(_)) {
+    if matches!(outcome, Fetched::Rejected(_) | Fetched::NoSpace) {
         let _ = tokio::fs::remove_file(partial).await;
     }
     Ok(outcome)

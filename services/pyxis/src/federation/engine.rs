@@ -69,12 +69,17 @@ impl Federation {
         let slot: Arc<OnceLock<Arc<Engine>>> = Arc::default();
         let (task_stop, task_slot) = (stop.clone(), slot.clone());
         tokio::spawn(async move {
-            let mirror = Arc::new(MediaMirror::new(media));
+            let mirror = Arc::new(MediaMirror::new(
+                media,
+                config.media.capabilities,
+                &store.state_dir().join("federation"),
+            ));
             let registered = mirror.clone();
             // A domain that names this core (the library's own-ancestor fold, the session
             // host) needs the node id, which exists once the key is loaded.
             let held = sessions.clone();
             let domains = move |me: NodeId| -> Vec<Arc<dyn Domain>> {
+                registered.set_node(me);
                 let mut domains: Vec<Arc<dyn Domain>> = vec![
                     Arc::new(ListenDomain::new(listen)),
                     Arc::new(LibraryDomain::new(library, me).with_events(events.library)),

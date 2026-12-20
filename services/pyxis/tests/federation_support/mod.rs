@@ -12,6 +12,22 @@ mod library;
 pub mod ports;
 pub mod sessions;
 
+/// Mounts the media tmpfs, starts the optional filler, then runs the core in its place.
+const MEDIA_TMPFS: &str = r#"
+set -e
+mkdir -p "$PYXIS_TEST_MEDIA"
+mount -t tmpfs -o "size=$PYXIS_TEST_MEDIA_SIZE" tmpfs "$PYXIS_TEST_MEDIA"
+if [ -n "$PYXIS_TEST_MEDIA_FILL" ]; then
+  (
+    until ls "$PYXIS_TEST_MEDIA"/*/.mirror-partials/*.partial >/dev/null 2>&1; do sleep 0.02; done
+    head -c 1G /dev/zero > "$PYXIS_TEST_MEDIA/filler" 2>/dev/null || true
+    sleep 3
+    rm -f "$PYXIS_TEST_MEDIA/filler"
+  ) &
+fi
+exec "$@"
+"#;
+
 pub const ACCOUNT: &str = "default";
 pub const WAIT: Duration = Duration::from_secs(45);
 
@@ -30,6 +46,9 @@ pub struct Core {
     pub tokens: std::collections::BTreeMap<String, String>,
     /// Device tokens per local account id.
     pub devices: std::collections::BTreeMap<String, String>,
+    /// A small tmpfs mounted on the media directory, in a private user and mount namespace
+    /// (size, and whether to fill it once a mirror transfer starts).
+    media_tmpfs: Option<(String, bool)>,
 }
 
 impl Core {
@@ -55,7 +74,15 @@ impl Core {
             client: reqwest::Client::new(),
             tokens: Default::default(),
             devices: Default::default(),
+            media_tmpfs: None,
         }
+    }
+
+    /// Run the core with a `size` tmpfs (such as `32m`) on its media directory. With `fill`,
+    /// a helper fills that filesystem as soon as a mirror partial appears and frees it 3 s
+    /// later: a disk that fills up in the middle of a transfer.
+    pub fn mount_media_tmpfs(&mut self, size: &str, fill: bool) {
+        self.media_tmpfs = Some((size.into(), fill));
     }
 
     pub fn set_env(&mut self, key: &str, value: &str) {
@@ -65,7 +92,27 @@ impl Core {
 
     pub async fn start(&mut self) {
         assert!(self.child.is_none(), "{} already runs", self.name);
-        let mut command = Command::new(env!("CARGO_BIN_EXE_pyxis"));
+        let mut command = match &self.media_tmpfs {
+            None => Command::new(env!("CARGO_BIN_EXE_pyxis")),
+            Some((size, fill)) => {
+                let mut wrapped = Command::new("unshare");
+                wrapped
+                    .args([
+                        "--user",
+                        "--map-root-user",
+                        "--mount",
+                        "sh",
+                        "-c",
+                        MEDIA_TMPFS,
+                        "sh",
+                    ])
+                    .arg(env!("CARGO_BIN_EXE_pyxis"))
+                    .env("PYXIS_TEST_MEDIA", self.path.join("media"))
+                    .env("PYXIS_TEST_MEDIA_SIZE", size)
+                    .env("PYXIS_TEST_MEDIA_FILL", if *fill { "1" } else { "" });
+                wrapped
+            }
+        };
         command
             .arg("--state-dir")
             .arg(&self.path)
@@ -79,6 +126,9 @@ impl Core {
             .env("PYXIS_FEDERATION_RELAY", "disabled")
             .env("PYXIS_FEDERATION_BIND", format!("127.0.0.1:{}", self.udp))
             .env("PYXIS_FEDERATION_INTERVAL_MS", "100")
+            // Test machines share small temporary filesystems; a test that wants the D111
+            // reserve sets it.
+            .env("PYXIS_FEDERATION_MEDIA_RESERVE_BYTES", "0")
             .env_remove("PYXIS_LAN_BASE_URL")
             .stdout(if std::env::var("PYXIS_TEST_LOG").is_ok() {
                 Stdio::inherit()

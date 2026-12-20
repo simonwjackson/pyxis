@@ -446,6 +446,31 @@ account where this core is a member:
 A crash at any step is finished by the next pass. Peer choice and back-off are in-memory
 hints and never order a fact.
 
+**Placement (D110–D114).** The goal is access to the music from anywhere, not a backup or
+a clone, and there is no home device: each core is a set of capabilities it opts into.
+
+| Capability | Default | Off means |
+|---|---|---|
+| `holdsMedia` | on | copies nothing; keeps only what it originates; releases a copy only when another member holds it |
+| `servesMedia` | on | refuses every media request (`notServing`); peers skip it as a source |
+| `streamsFromPeers` | on | never plays from a member's copy |
+
+The flags are local configuration (`PYXIS_FEDERATION_MEDIA_HOLDS`, `_SERVES`,
+`_STREAMS_FROM_PEERS`). A peer sees them only as the node's own `c/<node>` record; only
+that node may write it, and its highest generation is its current advertisement. It is a
+fact about that core, never a rule for another.
+
+Disk (D111). Before each transfer the core reads free space with statvfs (`f_bavail`) on
+the media directory's own filesystem and starts only when the remaining bytes plus the
+reserve fit: the larger of 10 GiB and 5 % of that filesystem by default, configurable, and
+an optional hard limit on the bytes of copies. A version that does not fit is listed with
+the bytes it is short by (`media` → `transfers.short`). ENOSPC or EDQUOT during a write
+aborts the transfer, discards the partial file and backs off (`transfers.noSpace`); a copy
+is never torn. Honest limits: an overlay or container mount reports the filesystem beneath
+it; compression, reflinks and copy-on-write (bcachefs, btrfs) make free space approximate;
+other programs write to the same disk at any time. The reserve is the margin; the ENOSPC
+handling is the guarantee.
+
 **Playback (D75).** A peer is never a playback candidate. A copy is a local candidate only
 after step 3, so candidate resolution, listings, the output path and `/stream` see the same
 set, a manifest or a partial is never listed as playable, and a peer that never answers
@@ -768,6 +793,10 @@ the worked example.
 | `PYXIS_FEDERATION_MEDIA_TURN_BYTES` | 268435456 | Bytes one media pass fetches per account before it pauses (at least 4096) |
 | `PYXIS_FEDERATION_MEDIA_PARTIAL_BYTES` | 8589934592 | Bytes all unfinished media transfers of one account may hold |
 | `PYXIS_FEDERATION_MEDIA_SEND_DELAY_MS` | 0 | Test setting: pause before each 64 KiB chunk this core serves |
+| `PYXIS_FEDERATION_MEDIA_HOLDS`, `_SERVES`, `_STREAMS_FROM_PEERS` | on | This core's media capabilities (D110) |
+| `PYXIS_FEDERATION_MEDIA_RESERVE_BYTES` | larger of 10 GiB and `_RESERVE_PERCENT` | Free space copies always leave on the media filesystem (D111) |
+| `PYXIS_FEDERATION_MEDIA_RESERVE_PERCENT` | 5 | Percentage of the media filesystem kept free when no byte reserve is set |
+| `PYXIS_FEDERATION_MEDIA_LIMIT_BYTES` | none | Hard limit on the bytes of copies this core keeps |
 
 `pyxis federation --state-dir <dir> <command>` talks to the running core:
 `status`, `invite --account`, `join --account --ticket [--label]`, `join-status --account`,

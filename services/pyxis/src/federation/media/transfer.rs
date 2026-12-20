@@ -80,11 +80,21 @@ async fn pass(engine: &Arc<Engine>, account: AccountKey, local: &str) -> Result<
     let owned = local.to_string();
     let wants = blocking(engine, move |e| e.media_settle(&account, &owned)).await?;
     let mut budget = engine.config.media.turn_bytes;
+    let back_off = engine.config.interval * BACK_OFF_INTERVALS;
     for want in wants.into_iter().take(PER_PASS) {
-        if budget == 0 {
+        if budget == 0 || mirror.out_of_space(back_off) {
             break;
         }
         let version = want.offer.manifest.version.clone();
+        // D111: the remaining bytes plus the reserve must fit, before any byte is asked for.
+        let have = std::fs::metadata(&want.partial).map_or(0, |m| m.len());
+        let need = want.offer.manifest.bytes.saturating_sub(have);
+        let owned = local.to_string();
+        let short = blocking(engine, move |e| e.media_shortfall(&owned, need)).await?;
+        if short > 0 {
+            mirror.note_short(&version, short);
+            continue;
+        }
         let target = mirror.media.copy_path(
             &AccountId::new(local),
             &want.offer.origin.to_string(),
@@ -132,6 +142,11 @@ async fn pass(engine: &Arc<Engine>, account: AccountKey, local: &str) -> Result<
                     tracing::debug!(%peer, %reason, "media holder refused");
                 }
                 Ok(Fetched::Rejected(reason)) => mirror.reject(*peer, &version, reason),
+                Ok(Fetched::NoSpace) => {
+                    tracing::warn!(%version, "the disk filled during a copy; partial discarded");
+                    mirror.note_no_space();
+                    break;
+                }
                 Err(error) => {
                     tracing::debug!(%peer, %error, "media holder unreachable");
                     mirror.back_off(*peer);
@@ -176,6 +191,27 @@ impl Engine {
             .media
             .held_files(&local_id)
             .map_err(|e| e.to_string())?;
+        if !mirror.capabilities.holds_media {
+            // D110: copy nothing; keep only what this core originates. A copy goes only when
+            // another member holds that version, so turning this off never loses the last one.
+            for file in files.iter().filter(|f| f.status == MediaFileStatus::Ready) {
+                let Provenance::Mirror { origin } = &file.provenance else {
+                    continue;
+                };
+                let held_elsewhere = origin
+                    .parse()
+                    .ok()
+                    .zip(file.mirror_version.clone())
+                    .is_some_and(|id| plan.held_elsewhere(&id, &me));
+                if held_elsewhere {
+                    mirror
+                        .media
+                        .release_file(&local_id, &file.id, UPDATED_BY)
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            return Ok(Vec::new());
+        }
         let copy_of = |file: &crate::media::HeldFile| -> Option<VersionId> {
             let Provenance::Mirror { origin } = &file.provenance else {
                 return None;
@@ -242,7 +278,8 @@ impl Engine {
                     sources.push(*holder);
                 }
             }
-            sources.retain(|n| *n != me && members.contains(n));
+            // A member that advertises it does not serve (D110) is never asked.
+            sources.retain(|n| *n != me && members.contains(n) && plan.serves(n));
             wants.push(Want {
                 offer: offer.clone(),
                 sources,
@@ -312,6 +349,7 @@ impl Engine {
             )
             .map_err(|e| e.to_string())?;
         mirror.note_published();
+        mirror.clear_short(&manifest.version);
         // Replacement: the older copies of this (origin, track) go only now.
         let origin = offer.origin.to_string();
         for file in mirror

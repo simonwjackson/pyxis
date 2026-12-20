@@ -19,12 +19,15 @@
 //! with two values is a conflict. It has no resolution: a resolving core would become the
 //! author of a manifest for bytes it never made, so the default `resolve` refuses (D72).
 
+mod capability;
 pub mod channel;
 pub mod config;
 mod fetch;
 mod operator;
+mod placement;
 pub mod plan;
 pub(crate) mod readiness;
+pub mod space;
 mod state;
 pub mod transfer;
 pub mod values;
@@ -44,14 +47,27 @@ pub const DOMAIN: &str = "media";
 pub struct MediaMirror {
     pub(crate) media: Media,
     state: std::sync::Mutex<state::MirrorState>,
+    /// This core's own capabilities (D110) and their advertised generation.
+    pub(crate) capabilities: config::Capabilities,
+    generation: u64,
+    /// This core's node id, set when the engine opens.
+    me: std::sync::OnceLock<NodeId>,
 }
 
 impl MediaMirror {
-    pub fn new(media: Media) -> Self {
+    /// `dir` is the federation directory, where the advertised generation is kept.
+    pub fn new(media: Media, capabilities: config::Capabilities, dir: &std::path::Path) -> Self {
         MediaMirror {
             media,
             state: Default::default(),
+            generation: capability::generation(dir, capabilities),
+            capabilities,
+            me: std::sync::OnceLock::new(),
         }
+    }
+
+    pub(crate) fn set_node(&self, me: NodeId) {
+        let _ = self.me.set(me);
     }
 }
 
@@ -142,15 +158,29 @@ impl Domain for MediaMirror {
             .media
             .held_files(account)
             .map_err(|e| DomainError::new(e.to_string()))?;
+        let advertised = self.me.get().map(|me| {
+            Value::Capability(capability::advertised(
+                *me,
+                self.capabilities,
+                self.generation,
+            ))
+        });
         Ok(files
             .iter()
             .flat_map(exports_of)
+            .chain(advertised)
             .map(|value| Export {
                 key: value.key(),
                 value: value.encode(),
                 basis: Basis::Independent,
             })
             .collect())
+    }
+
+    /// A capability is a fact only its own node may state.
+    fn authorize(&self, author: &NodeId, key: &str, _value: &[u8]) -> bool {
+        key.strip_prefix("c/")
+            .is_none_or(|node| node == author.to_string())
     }
 
     fn validate(&self, key: &str, value: &[u8]) -> Result<(), DomainError> {

@@ -6,8 +6,11 @@
 //! | `w/<version>/<track>` | [`Withdrawal`] | the origin | "I no longer permit copies of it" |
 //! | `h/<file>` | [`Held`] | the holder | "I published a verified copy as file `<file>`" |
 //! | `x/<file>` | [`Released`] | the holder | "file `<file>` is gone from me" |
+//! | `c/<node>` | [`Capability`] | that node | "this is what I do with media" (D110) |
 //!
-//! Every key is written once per author and never edited, so every export is
+//! A capability is the one key an author rewrites: its record with the highest `generation`
+//! (the author raises it on every change) is its current advertisement; it is a fact about that core, never a rule
+//! for another. //! Every key is written once per author and never edited, so every export is
 //! `Basis::Independent` and needs no head versions. The record signature binds the account,
 //! the key, the author and the value: a manifest record is the origin's signed statement
 //! of track, version, length, digest and permission, and the whole record is the proof a
@@ -80,6 +83,7 @@ pub enum Value {
     Withdrawal(Withdrawal),
     Held(Held),
     Released(Released),
+    Capability(Capability),
 }
 
 impl Manifest {
@@ -108,6 +112,26 @@ impl Held {
     }
 }
 
+/// What one core advertises it does with media (D110). Local configuration, published as a
+/// fact so peers choose sources and pull targets honestly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Capability {
+    pub node: String,
+    /// Raised by the node each time its configuration changes, so a return to earlier
+    /// flags is a new value, never one an older record already carries.
+    pub generation: u64,
+    pub holds_media: bool,
+    pub serves_media: bool,
+    pub streams_from_peers: bool,
+}
+
+impl Capability {
+    pub fn key(&self) -> String {
+        format!("c/{}", self.node)
+    }
+}
+
 impl Released {
     pub fn key(&self) -> String {
         format!("x/{}", self.file)
@@ -121,6 +145,7 @@ impl Value {
             Value::Withdrawal(v) => v.key(),
             Value::Held(v) => v.key(),
             Value::Released(v) => v.key(),
+            Value::Capability(v) => v.key(),
         }
     }
 
@@ -130,6 +155,7 @@ impl Value {
             Value::Withdrawal(v) => serde_json::to_vec(v),
             Value::Held(v) => serde_json::to_vec(v),
             Value::Released(v) => serde_json::to_vec(v),
+            Value::Capability(v) => serde_json::to_vec(v),
         }
         .expect("media values serialize")
     }
@@ -141,6 +167,7 @@ impl Value {
             Some("w") => Value::Withdrawal(parse(bytes)?),
             Some("h") => Value::Held(parse(bytes)?),
             Some("x") => Value::Released(parse(bytes)?),
+            Some("c") => Value::Capability(parse(bytes)?),
             _ => return Err("unknown media key kind"),
         };
         if value.encode() != bytes {
@@ -193,6 +220,10 @@ impl Value {
                 }
             }
             Value::Released(r) => id(&r.file),
+            Value::Capability(c) => match c.node.parse::<NodeId>() {
+                Ok(node) if node.to_string() == c.node => Ok(()),
+                _ => Err("capability node"),
+            },
         }
     }
 }
