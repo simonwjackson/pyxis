@@ -8,6 +8,7 @@ import { Option } from "effect"
 import { monotonicFactory } from "ulid"
 import type { RpcSessionCommand } from "../../../../contracts/generated/pyxis"
 import { type ListenEventInput, listenEventId } from "../rpc/client"
+import * as albumRows from "./album-rows"
 import {
   type OfflineMedia,
   type OfflinePin,
@@ -18,8 +19,6 @@ import {
   WORKER_MIGRATIONS,
   WORKER_SCHEMA_VERSION,
   type WorkerAlbum,
-  type WorkerCollection,
-  type WorkerCollections,
   type WorkerDatabase,
   type WorkerEngine,
   type WorkerMigrations,
@@ -33,10 +32,13 @@ import {
   type WorkerSettlementAction,
   type WorkerSettlementResult,
 } from "./contract"
+import { createMemoryEngine } from "./memory-engine"
 import { hasRetiredSessionIntent } from "./retired-session-intent"
 import { applySessionCommand, normalizeSessionModes } from "./session-local"
 import { SessionRows } from "./session-rows"
 import { settleOutbox } from "./sync-settlement"
+
+export { createMemoryEngine }
 
 const nextOutboxId = monotonicFactory()
 
@@ -342,129 +344,24 @@ class LocalWorkerDatabase implements WorkerDatabase {
     return this.engine.albums.findById(id)
   }
 
-  async applyRemoteAlbums(albums: readonly WorkerAlbum[]): Promise<number> {
-    const applied = await this.engine.batch(async (engine) => {
-      const existing = await engine.albums.all()
-      const localById = new Map(existing.map((album) => [album.id, album]))
-      const remoteIds = new Set(albums.map((album) => album.id))
-      const changed: WorkerAlbum[] = []
-      let count = 0
-
-      for (const album of albums) {
-        const local = localById.get(album.id)
-        if (local !== undefined && album.revision <= local.revision) continue
-        // Preserve sequential duplicate-ID handling: a later older row cannot undo an
-        // earlier newer row, while equal-revision duplicates keep their original order.
-        const current = await engine.albums.findById(album.id)
-        changed.push(
-          current !== undefined && current.revision > album.revision
-            ? current
-            : await engine.albums.upsert(album),
-        )
-        count += 1
-      }
-      for (const local of existing) {
-        if (remoteIds.has(local.id)) continue
-        await engine.albums.delete(local.id)
-        count += 1
-      }
-      return { count, changed }
-    })
-    // The outer worker Web Lock still spans both batches. Commit albums first: a rejected
-    // album file must not unpin the old library. Separate relationship files can still fail
-    // afterward, so repair retained truth on retries even when revisions are unchanged.
-    await this.engine.batch(async (engine) => {
-      for (const album of applied.changed) await this.reconcileOfflineAlbumTracks(engine, album)
-      await this.reconcileOfflineAlbums(engine)
-    })
-    return applied.count
+  applyRemoteAlbums(albums: readonly WorkerAlbum[]): Promise<number> {
+    return albumRows.applyRemoteAlbums(this.engine, albums)
   }
 
-  async replaceAlbums(albums: readonly WorkerAlbum[]): Promise<void> {
-    const incoming = new Map(albums.map((album) => [album.id, album]))
-    const existing = await this.engine.albums.all()
-    for (const album of existing) {
-      if (!incoming.has(album.id)) await this.removeAlbum(album.id)
-    }
-    for (const album of albums) await this.replaceAlbum(album)
+  replaceAlbums(albums: readonly WorkerAlbum[]): Promise<void> {
+    return albumRows.replaceAlbums(this.engine, albums)
   }
 
-  private async reconcileOfflineAlbums(engine: WorkerCollections): Promise<void> {
-    const [albums, pins, media] = await Promise.all([
-      engine.albums.all(),
-      engine.offlinePins.all(),
-      engine.offlineMedia.all(),
-    ])
-    const tracksByAlbum = new Map(
-      albums.map((album) => [album.id, new Set(album.tracks.map((track) => track.id))]),
-    )
-    for (const pin of pins) {
-      if (tracksByAlbum.has(pin.albumId)) continue
-      if (pin.pinned === false && pin.lastError === undefined) continue
-      const { lastError: _lastError, ...withoutError } = pin
-      await engine.offlinePins.upsert({
-        ...withoutError,
-        generation: pin.generation + (pin.pinned === false ? 0 : 1),
-        pinned: false,
-      })
-    }
-    for (const entry of media) {
-      const albumIds = entry.albumIds.filter((id) => tracksByAlbum.get(id)?.has(entry.trackId))
-      if (albumIds.length !== entry.albumIds.length) {
-        await engine.offlineMedia.upsert({ ...entry, albumIds })
-      }
-    }
+  putAlbum(album: WorkerAlbum): Promise<WorkerAlbum> {
+    return albumRows.putAlbum(this.engine, album)
   }
 
-  private async reconcileOfflineAlbumTracks(
-    engine: WorkerCollections,
-    album: WorkerAlbum,
-  ): Promise<void> {
-    const trackIds = new Set(album.tracks.map((track) => track.id))
-    for (const media of await engine.offlineMedia.all()) {
-      if (!media.albumIds.includes(album.id) || trackIds.has(media.trackId)) continue
-      await engine.offlineMedia.upsert({
-        ...media,
-        albumIds: media.albumIds.filter((albumId) => albumId !== album.id),
-      })
-    }
+  replaceAlbum(album: WorkerAlbum): Promise<WorkerAlbum> {
+    return albumRows.replaceAlbum(this.engine, album)
   }
 
-  async putAlbum(album: WorkerAlbum): Promise<WorkerAlbum> {
-    const existing = await this.engine.albums.findById(album.id)
-    // Local and remote writes arrive on independent channels with no ordering between
-    // them, so the revision decides rather than arrival.
-    if (existing !== undefined && existing.revision > album.revision) return existing
-    const stored = await this.engine.albums.upsert(album)
-    await this.reconcileOfflineAlbumTracks(this.engine, stored)
-    return stored
-  }
-
-  async replaceAlbum(album: WorkerAlbum): Promise<WorkerAlbum> {
-    const stored = await this.engine.albums.upsert(album)
-    await this.reconcileOfflineAlbumTracks(this.engine, stored)
-    return stored
-  }
-
-  async removeAlbum(id: string): Promise<boolean> {
-    const removed = await this.engine.albums.delete(id)
-    const pin = await this.engine.offlinePins.findById(id)
-    if (pin !== undefined) {
-      const { lastError: _lastError, ...withoutError } = pin
-      await this.engine.offlinePins.upsert({
-        ...withoutError,
-        generation: pin.generation + 1,
-        pinned: false,
-      })
-    }
-    for (const media of await this.engine.offlineMedia.all()) {
-      if (!media.albumIds.includes(id)) continue
-      await this.engine.offlineMedia.upsert({
-        ...media,
-        albumIds: media.albumIds.filter((albumId) => albumId !== id),
-      })
-    }
-    return removed
+  removeAlbum(id: string): Promise<boolean> {
+    return albumRows.removeAlbum(this.engine, id)
   }
 
   async sessions(): Promise<readonly WorkerSession[]> {
@@ -951,51 +848,6 @@ function mintDeviceId(): string {
   const bytes = new Uint8Array(16)
   crypto.getRandomValues(bytes)
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
-}
-
-/// In-memory engine.
-///
-/// Used by tests, and by any environment without IndexedDB. The database's own rules are
-/// identical either way, which is what makes those tests meaningful.
-export function createMemoryEngine(): WorkerEngine {
-  return {
-    meta: new MemoryCollection(),
-    settings: new MemoryCollection(),
-    albums: new MemoryCollection(),
-    sessions: new MemoryCollection(),
-    retiredSessions: new MemoryCollection(),
-    offlinePins: new MemoryCollection(),
-    offlineMedia: new MemoryCollection(),
-    commandReceipts: new MemoryCollection(),
-    outbox: new MemoryCollection(),
-    // There is no persistence to coalesce. Like a failed multi-file durable batch,
-    // a failed in-memory operation may leave a prefix for the caller to reconcile.
-    batch: async function (operation) {
-      return operation(this)
-    },
-    close: async () => undefined,
-  }
-}
-
-class MemoryCollection<T extends { readonly id: string }> implements WorkerCollection<T> {
-  private readonly rows = new Map<string, T>()
-
-  async findById(id: string): Promise<T | undefined> {
-    return this.rows.get(id)
-  }
-
-  async all(): Promise<readonly T[]> {
-    return [...this.rows.values()]
-  }
-
-  async upsert(row: T): Promise<T> {
-    this.rows.set(row.id, row)
-    return row
-  }
-
-  async delete(id: string): Promise<boolean> {
-    return this.rows.delete(id)
-  }
 }
 
 // Current-v2 receipts can be interrupted after the optimistic snapshot but before the
