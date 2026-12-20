@@ -30,28 +30,7 @@ pub(super) fn apply_command(
         SessionCommand::QueueAdd {
             track_ids,
             index: None,
-        } => {
-            let start = record
-                .queue_order
-                .iter()
-                .max()
-                .map_or(Some(0), |id| id.checked_add(1))
-                .ok_or(QueueError::InvalidOrder)?;
-            let end = start
-                .checked_add(u32::try_from(track_ids.len()).map_err(|_| QueueError::InvalidOrder)?)
-                .ok_or(QueueError::InvalidOrder)?;
-            record.queue_order.extend(start..end);
-            queue::add(&mut record.queue, &mut record.cursor, track_ids.clone());
-            if record.shuffle {
-                queue::reorder(
-                    &mut record.queue,
-                    &mut record.queue_order,
-                    &mut record.cursor,
-                    true,
-                    queue::seed(&record.id),
-                )?;
-            }
-        }
+        } => append_to_queue(record, track_ids)?,
         SessionCommand::QueueRemove { index } => {
             let removed_current = queue::remove(&mut record.queue, &mut record.cursor, *index)?;
             record.queue_order.remove(*index);
@@ -127,30 +106,7 @@ pub(super) fn apply_command(
             record.sleep_timer = None;
             machine::stop(&mut record.transport, &mut record.position_ms);
         }
-        SessionCommand::TrackEnded => {
-            if record.repeat == Repeat::One {
-                if record.transport != Transport::Playing {
-                    return Err(machine::MachineError::InvalidTransition {
-                        action: "end track",
-                        transport: record.transport,
-                    }
-                    .into());
-                }
-                record.position_ms = 0;
-            } else if machine::track_ended(
-                &mut record.transport,
-                &mut record.position_ms,
-                &mut record.cursor,
-                record.queue.len(),
-            )? == machine::TrackEnd::Advanced
-            {
-                record.duration_ms = None;
-            } else if record.repeat == Repeat::All && !record.queue.is_empty() {
-                record.cursor = Some(0);
-                record.transport = Transport::Playing;
-                record.duration_ms = None;
-            }
-        }
+        SessionCommand::TrackEnded => end_track(record)?,
         SessionCommand::PositionReport {
             position_ms,
             duration_ms,
@@ -164,6 +120,58 @@ pub(super) fn apply_command(
             machine::set_volume(&mut record.volume, *volume)?;
             record.pending_restore = None;
         }
+    }
+    Ok(())
+}
+
+/// Append tracks after the last one in original order; a shuffled queue reshuffles.
+fn append_to_queue(record: &mut SessionRecord, track_ids: &[String]) -> Result<(), SessionError> {
+    let start = record
+        .queue_order
+        .iter()
+        .max()
+        .map_or(Some(0), |id| id.checked_add(1))
+        .ok_or(QueueError::InvalidOrder)?;
+    let end = start
+        .checked_add(u32::try_from(track_ids.len()).map_err(|_| QueueError::InvalidOrder)?)
+        .ok_or(QueueError::InvalidOrder)?;
+    record.queue_order.extend(start..end);
+    queue::add(&mut record.queue, &mut record.cursor, track_ids.to_vec());
+    if record.shuffle {
+        queue::reorder(
+            &mut record.queue,
+            &mut record.queue_order,
+            &mut record.cursor,
+            true,
+            queue::seed(&record.id),
+        )?;
+    }
+    Ok(())
+}
+
+/// The current track ended: repeat it, advance, wrap a repeated queue, or stop.
+fn end_track(record: &mut SessionRecord) -> Result<(), SessionError> {
+    if record.repeat == Repeat::One {
+        if record.transport != Transport::Playing {
+            return Err(machine::MachineError::InvalidTransition {
+                action: "end track",
+                transport: record.transport,
+            }
+            .into());
+        }
+        record.position_ms = 0;
+    } else if machine::track_ended(
+        &mut record.transport,
+        &mut record.position_ms,
+        &mut record.cursor,
+        record.queue.len(),
+    )? == machine::TrackEnd::Advanced
+    {
+        record.duration_ms = None;
+    } else if record.repeat == Repeat::All && !record.queue.is_empty() {
+        record.cursor = Some(0);
+        record.transport = Transport::Playing;
+        record.duration_ms = None;
     }
     Ok(())
 }

@@ -240,20 +240,13 @@ pub(super) fn output_group_set(
             &request.member_ids,
         ) {
             Ok(topology) => {
-                let confirmed = topology.authoritative
-                    && desired_rooms
-                        .iter()
-                        .all(|room| topology.coordinator_of(room) == Some(&request.coordinator_id))
-                    && affected_room_ids.iter().all(|room| {
-                        topology.coordinator_of(room)
-                            == next_coordinators.get(*room).map(String::as_str)
-                    })
-                    && topology
-                        .groups
-                        .iter()
-                        .filter(|group| group.coordinator_id == request.coordinator_id)
-                        .flat_map(|g| &g.rooms)
-                        .all(|room| desired_rooms.contains(&room.id));
+                let confirmed = group_confirmed(
+                    &topology,
+                    &request.coordinator_id,
+                    &desired_rooms,
+                    &affected_room_ids,
+                    &next_coordinators,
+                );
                 if !confirmed {
                     return RpcResponse::OutputGroupSet(OutputGroupSetOutcome::Unavailable(
                         RpcFailure::retryable(
@@ -303,6 +296,31 @@ pub(super) fn output_group_set(
             }
         }
     })
+}
+
+/// The plugin's topology after a group set shows exactly the requested group: every
+/// requested room under the coordinator, every other affected room under its expected
+/// coordinator, and no room in the coordinator's group that was not requested.
+fn group_confirmed(
+    topology: &OutputTopology,
+    coordinator_id: &str,
+    desired_rooms: &std::collections::HashSet<&String>,
+    affected_room_ids: &std::collections::HashSet<&str>,
+    next_coordinators: &std::collections::HashMap<String, String>,
+) -> bool {
+    topology.authoritative
+        && desired_rooms
+            .iter()
+            .all(|room| topology.coordinator_of(room) == Some(coordinator_id))
+        && affected_room_ids.iter().all(|room| {
+            topology.coordinator_of(room) == next_coordinators.get(*room).map(String::as_str)
+        })
+        && topology
+            .groups
+            .iter()
+            .filter(|group| group.coordinator_id == coordinator_id)
+            .flat_map(|g| &g.rooms)
+            .all(|room| desired_rooms.contains(&room.id))
 }
 
 pub(super) fn dispatch_output_command(
