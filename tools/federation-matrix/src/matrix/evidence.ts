@@ -35,6 +35,9 @@ export function redact(value: unknown): unknown {
     }
     return out
   }
+  // A CLI error repeats its command line, ticket included.
+  if (typeof value === "string" && value.includes("--ticket"))
+    return value.replace(/(--ticket\s+)\S+/g, "$1[redacted]")
   if (typeof value === "string" && OPAQUE.test(value) && !HEX64.test(value))
     return `#${sha256(value).slice(0, 12)}`
   return value

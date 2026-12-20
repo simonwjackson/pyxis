@@ -69,6 +69,9 @@ describe("the matrix evidence", () => {
     expect(out.short).toBe("ok")
     expect(redact({ code: "123456" })).toEqual({ code: "[redacted]" })
     expect(redact({ code: "listen.invalid" })).toEqual({ code: "listen.invalid" })
+    expect(redact("refused: c join --ticket eyJ2IjoxLCJh --label c")).toBe(
+      "refused: c join --ticket [redacted] --label c",
+    )
   })
 
   test("latency stats and the deadline report the worst case", () => {
