@@ -321,6 +321,18 @@ impl CandidateRepository {
         )
     }
 
+    /// The candidate playback falls back to when the provider candidate `resolve` chose
+    /// fails before its first byte: the best verified local one, in the same order (D88).
+    /// Quality-first ranking is unchanged; this is `resolve` with no provider available.
+    pub fn resolve_local(
+        &self,
+        account: &AccountId,
+        track_id: &str,
+        local: &LocalMediaStore,
+    ) -> Result<ResolveOutcome, CandidateError> {
+        self.resolve(account, track_id, &BTreeSet::new(), local)
+    }
+
     /// Resolves many tracks for a listing, with one read of the candidates and settings.
     /// Each requested id gets the candidate `resolve` would pick from the same candidates;
     /// an id with no candidate is `Unavailable`. A local file counts when its row is ready

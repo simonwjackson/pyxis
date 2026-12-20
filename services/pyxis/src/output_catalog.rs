@@ -696,8 +696,23 @@ impl OutputCatalog {
             json!({ "targetId": output.target_id }),
         )?)
         .map_err(|error| OutputError::InvalidOutput(error.to_string()))?;
-        let resolved_format =
-            self.resolve_candidate_format(auth, &candidate, &profile.preferred_formats)?;
+        // D88: quality first, the local copy when the provider fails before its first byte.
+        let (candidate, resolved_format) =
+            match self.resolve_candidate_format(auth, &candidate, &profile.preferred_formats) {
+                Ok(format) => (candidate, format),
+                Err(error) => {
+                    match self
+                        .media
+                        .fallback_local(&auth.account_id, track_id, &candidate)?
+                    {
+                        Some(local) => {
+                            let format = local.format.clone();
+                            (local, format)
+                        }
+                        None => return Err(error),
+                    }
+                }
+            };
         if !format_is_preferred(resolved_format.as_deref(), &profile.preferred_formats) {
             return Err(OutputError::InvalidOutput(format!(
                 "track '{track_id}' has no format accepted by output '{}'",

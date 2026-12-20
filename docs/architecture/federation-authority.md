@@ -448,7 +448,9 @@ hints and never order a fact.
 after step 3, so candidate resolution, listings, the output path and `/stream` see the same
 set, a manifest or a partial is never listed as playable, and a peer that never answers
 delays nothing. A track with no playable candidate here is `unavailable`. The
-quality-first rule that ranks provider candidates is unchanged (`resolve_best`).
+quality-first rule that ranks provider candidates is unchanged (`resolve_best`); when the
+chosen provider candidate fails before its first byte, `/stream` and the output path play
+the best verified local candidate instead and name it in `x-pyxis-candidate-id` (D88).
 A listing checks a local file by its ready row and one stat, and reads no media bytes;
 only serving verifies the digest and quarantines a changed file (D84).
 
@@ -818,6 +820,16 @@ Readiness says so first: `an_origin_is_not_ready_while_its_only_other_copy_is_re
 and `only_permitted_files_are_announced_and_readiness_counts_what_no_peer_holds` show the
 origin reporting its bytes as unreplicated while its only other copy is a partial file, a
 manifest or a released copy. Playback of every copy elsewhere never waits.
+
+**Bounded provider wait (D88). Offline, a track whose best candidate is a provider stream
+waits up to the plugin call timeout before its local copy plays.** Counterexample: a track
+has a lossless provider candidate and a lossy local file; the core is offline, or the
+plugin hangs. Quality first picks the provider; `/stream` waits for the plugin call
+timeout (30 s by default), then serves the local file and names it in
+`x-pyxis-candidate-id`. The wait is bounded and visible, never silent. Reproduced by
+`a_provider_that_never_answers_falls_back_to_the_local_copy_within_its_timeout`
+(`tests/stream_fallback.rs`). Tracks without a better provider candidate play the local
+file at once; a failure after upstream bytes started is returned, not replaced.
 
 **F. A device continued on two partitioned cores has two tokens.** Counterexample: cores
 A, B and C; A is switched off for good; B and C cannot reach each other. A person

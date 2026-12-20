@@ -231,6 +231,24 @@ impl Media {
             .resolve(account, track_id, live_plugin_ids, &self.local)?)
     }
 
+    /// The one fallback rule of playback (D88), used by `/stream` and the output path: when
+    /// `failed` is a provider candidate whose stream failed before its first byte, the best
+    /// verified local candidate of the track, if any. Never for a local candidate.
+    pub fn fallback_local(
+        &self,
+        account: &AccountId,
+        track_id: &str,
+        failed: &ResolvedCandidate,
+    ) -> Result<Option<ResolvedCandidate>, MediaError> {
+        if !matches!(failed.location, ResolvedLocation::Plugin { .. }) {
+            return Ok(None);
+        }
+        Ok(self
+            .candidates
+            .resolve_local(account, track_id, &self.local)?
+            .ready())
+    }
+
     /// `resolve` for many tracks at once, with one read of the candidates.
     pub fn resolve_many<'a>(
         &self,
