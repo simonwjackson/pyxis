@@ -1,0 +1,226 @@
+// Navigation in four shapes. plan(width, height) picks one; each reaches every destination.
+import { Theme } from "tokens.slint";
+import { Icon } from "icons.slint";
+import { Nav } from "state.slint";
+import { Library } from "fixtures.slint";
+
+struct Dest { id: string, label: string, icon: string }
+
+global Dests {
+    out property <[Dest]> all: [
+        { id: "home", label: "Home", icon: "home" },
+        { id: "search", label: "Search", icon: "search" },
+        { id: "library", label: "Library", icon: "library" },
+        { id: "stations", label: "Stations", icon: "station" },
+    ];
+    // Album detail belongs to Library; Now playing and Devices to no tab.
+    public pure function current(screen: string) -> string {
+        if (screen == "album") { return "library"; }
+        return screen;
+    }
+}
+
+component Wordmark inherits HorizontalLayout {
+    Text {
+        text: "Pyxis";
+        font-size: Theme.t-lg;
+        font-weight: 700;
+        color: Theme.bone;
+        vertical-alignment: center;
+    }
+}
+
+component SideItem inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <string> trailing;
+    in property <bool> selected;
+    in property <length> icon-size: 22px;
+    callback clicked;
+    height: 40px;
+    border-radius: Theme.r-card;
+    background: root.selected ? Theme.raised : touch.has-hover ? Theme.panel.brighter(0.15) : transparent;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 14px;
+        if root.icon != "": Icon {
+            y: (parent.height - self.height) / 2;
+            name: root.icon;
+            size: root.icon-size;
+            color: root.selected ? Theme.bone : Theme.ash;
+        }
+        Text {
+            text: root.label;
+            font-size: Theme.t-md;
+            font-weight: root.selected ? 600 : 500;
+            color: root.selected ? Theme.bone : Theme.ash;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.trailing != "": Text {
+            text: root.trailing;
+            font-size: Theme.t-xs;
+            color: Theme.smoke;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component Sidebar inherits Rectangle {
+    background: Theme.panel;
+    Flickable {
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding: 16px;
+            padding-top: 20px;
+            spacing: 2px;
+            alignment: start;
+            Wordmark { padding-left: 10px; padding-bottom: 18px; }
+            for d in Dests.all: SideItem {
+                icon: d.icon;
+                label: d.label;
+                selected: Dests.current(Nav.screen) == d.id;
+                clicked => { Nav.go(d.id); }
+            }
+            Rectangle { height: 22px; }
+            Text {
+                text: "Shelves";
+                font-size: Theme.t-sm;
+                font-weight: 600;
+                color: Theme.smoke;
+                height: 28px;
+                vertical-alignment: center;
+                x: 12px;
+            }
+            for s in Library.shelves: SideItem {
+                height: 36px;
+                label: s.name;
+                trailing: s.count;
+                clicked => { Nav.go("library"); }
+            }
+            Rectangle { height: 14px; }
+            Text {
+                text: "Playlists";
+                font-size: Theme.t-sm;
+                font-weight: 600;
+                color: Theme.smoke;
+                height: 28px;
+                vertical-alignment: center;
+                x: 12px;
+            }
+            SideItem { height: 36px; label: "Sunday morning"; trailing: "18"; clicked => { Nav.go("library"); } }
+            SideItem { height: 36px; label: "Run"; trailing: "42"; clicked => { Nav.go("library"); } }
+            SideItem { height: 36px; label: "Bookmarks"; trailing: "9"; clicked => { Nav.go("library"); } }
+        }
+    }
+}
+
+export component Rail inherits Rectangle {
+    background: Theme.panel;
+    VerticalLayout {
+        padding-top: 16px;
+        spacing: 6px;
+        alignment: start;
+        Rectangle { height: 8px; }
+        for d in Dests.all: Rectangle {
+            height: 60px;
+            property <bool> sel: Dests.current(Nav.screen) == d.id;
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                Rectangle {
+                    width: 52px;
+                    height: 30px;
+                    x: (parent.width - self.width) / 2;
+                    border-radius: 15px;
+                    background: sel ? Theme.raised : ta.has-hover ? Theme.panel.brighter(0.15) : transparent;
+                    Icon { name: d.icon; size: 22px; color: sel ? Theme.bone : Theme.ash; }
+                }
+                Text {
+                    text: d.label;
+                    font-size: Theme.t-xs;
+                    font-weight: sel ? 600 : 500;
+                    color: sel ? Theme.bone : Theme.ash;
+                    horizontal-alignment: center;
+                }
+            }
+            ta := TouchArea { clicked => { Nav.go(d.id); } }
+        }
+    }
+}
+
+export component BottomNav inherits Rectangle {
+    background: Theme.panel;
+    Rectangle { y: 0; height: 1px; background: Theme.line; }
+    HorizontalLayout {
+        for d in Dests.all: Rectangle {
+            property <bool> sel: Dests.current(Nav.screen) == d.id;
+            VerticalLayout {
+                alignment: center;
+                spacing: 3px;
+                Rectangle {
+                    width: 56px;
+                    height: 28px;
+                    x: (parent.width - self.width) / 2;
+                    border-radius: 14px;
+                    background: sel ? Theme.raised : transparent;
+                    Icon { name: d.icon; size: 22px; color: sel ? Theme.bone : Theme.ash; }
+                }
+                Text {
+                    text: d.label;
+                    font-size: Theme.t-xs;
+                    font-weight: sel ? 600 : 500;
+                    color: sel ? Theme.bone : Theme.ash;
+                    horizontal-alignment: center;
+                }
+            }
+            TouchArea { clicked => { Nav.go(d.id); } }
+        }
+    }
+}
+
+// Wide-short windows: height is scarce and width is plentiful, so the nav is one row.
+export component TopTabs inherits Rectangle {
+    background: Theme.panel;
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 6px;
+        alignment: start;
+        Wordmark { padding-right: 24px; }
+        for d in Dests.all: Rectangle {
+            property <bool> sel: Dests.current(Nav.screen) == d.id;
+            width: tl.preferred-width;
+            tl := HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 14px;
+                padding-top: 9px;
+                padding-bottom: 9px;
+                spacing: 8px;
+                Rectangle {
+                    width: 20px;
+                    Icon { name: d.icon; size: 20px; color: sel ? Theme.bone : Theme.ash; }
+                }
+                Text {
+                    text: d.label;
+                    font-size: Theme.t-md;
+                    font-weight: sel ? 600 : 500;
+                    color: sel ? Theme.bone : Theme.ash;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle {
+                y: 9px;
+                height: parent.height - 18px;
+                z: -1;
+                border-radius: self.height / 2;
+                background: sel ? Theme.raised : ta.has-hover ? Theme.panel.brighter(0.15) : transparent;
+            }
+            ta := TouchArea { clicked => { Nav.go(d.id); } }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}

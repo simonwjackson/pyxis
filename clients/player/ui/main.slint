@@ -1,0 +1,101 @@
+// Pyxis player mock-up. Entry file for slint-viewer and for the Rust crate.
+// Layout is one decision, Plan (plan.slint), made from the window size alone.
+import "fonts/HankenGrotesk-Regular.ttf";
+import "fonts/HankenGrotesk-Medium.ttf";
+import "fonts/HankenGrotesk-SemiBold.ttf";
+import "fonts/HankenGrotesk-Bold.ttf";
+
+import { Theme } from "tokens.slint";
+import { Plan, NavMode, BarMode } from "plan.slint";
+import { Nav, Player } from "state.slint";
+import { Mock } from "fixtures.slint";
+import { Sidebar, Rail, BottomNav, TopTabs } from "nav.slint";
+import { NowPlayingBar, BarMenu } from "bar.slint";
+import { HomeScreen } from "home.slint";
+
+export { Nav, Player, Mock }
+
+export component AppWindow inherits Window {
+    title: "Pyxis";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 320px;
+    min-height: 240px;
+    background: Theme.canvas;
+    default-font-family: "Hanken Grotesk";
+
+    // Set from `slint-viewer --load-data` to render a screen or a stress case.
+    in-out property <string> screen <=> Nav.screen;
+    in-out property <string> scenario <=> Mock.scenario;
+    in-out property <string> album <=> Nav.album-id;
+    in-out property <string> menu <=> Nav.menu;
+
+    property <NavMode> nav: Plan.nav(self.width, self.height);
+    property <BarMode> bar: Plan.bar(self.width, self.height);
+    property <length> bar-h: Plan.bar-h(self.width, self.height);
+    property <length> cw: Plan.content-w(self.width, self.height);
+    property <length> ch: Plan.content-h(self.width, self.height);
+    property <length> cx: root.nav == NavMode.sidebar ? Plan.sidebar-w : root.nav == NavMode.rail ? Plan.rail-w : 0;
+    property <length> cy: root.nav == NavMode.top ? Plan.top-h : 0;
+    property <bool> short: self.height < Plan.short-h;
+
+    if root.nav == NavMode.sidebar: Sidebar {
+        x: 0;
+        y: 0;
+        width: Plan.sidebar-w;
+        height: root.height - root.bar-h;
+    }
+    if root.nav == NavMode.rail: Rail {
+        x: 0;
+        y: 0;
+        width: Plan.rail-w;
+        height: root.height - root.bar-h;
+    }
+    if root.nav == NavMode.top: TopTabs {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: Plan.top-h;
+    }
+
+    Rectangle {
+        x: root.cx;
+        y: root.cy;
+        width: root.cw;
+        height: root.ch;
+        clip: true;
+        if Nav.screen == "home": HomeScreen { cw: root.cw; ch: root.ch; }
+        if Nav.screen != "home": Text {
+            text: "This screen is next in the round.";
+            font-size: Theme.t-lg;
+            color: Theme.ash;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    NowPlayingBar {
+        x: 0;
+        y: root.nav == NavMode.bottom ? root.height - Plan.bottom-h - root.bar-h : root.height - root.bar-h;
+        width: root.width;
+        height: root.bar-h;
+        mode: root.bar;
+        short: root.short;
+    }
+    if root.nav == NavMode.bottom: BottomNav {
+        x: 0;
+        y: root.height - Plan.bottom-h;
+        width: root.width;
+        height: Plan.bottom-h;
+    }
+
+    // Transient surfaces open at window level, above everything, never clipped.
+    if Nav.menu != "": TouchArea {
+        clicked => { Nav.menu = ""; }
+    }
+    if Nav.menu == "bar": BarMenu {
+        mode: root.bar;
+        x: root.width - self.width - 12px;
+        y: (root.nav == NavMode.bottom ? root.height - Plan.bottom-h - root.bar-h : root.height - root.bar-h) - self.height - 8px;
+    }
+}

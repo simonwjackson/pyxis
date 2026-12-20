@@ -1,0 +1,34 @@
+// Mock app state: where you are, and what is sounding. A real client fills these from
+// session.list, the realtime `sessions` topic and the album read.
+import { Album } from "types.slint";
+import { Library, Mock } from "fixtures.slint";
+
+export global Nav {
+    // home, search, library, stations, album, now-playing, devices
+    in-out property <string> screen: "home";
+    in-out property <string> album-id: "sunbather";
+    in-out property <string> panel: "queue";
+    in-out property <string> menu: "";
+
+    public function go(s: string) { self.screen = s; self.menu = ""; }
+    public function open-album(id: string) { self.album-id = id; self.screen = "album"; self.menu = ""; }
+}
+
+export global Player {
+    out property <bool> active: Mock.scenario != "no-sessions";
+    out property <Album> album: Library.all[0];
+    out property <string> title: "Sunbather";
+    out property <int> track-n: 3;
+    out property <string> where: "FLAC 24/96";
+    in-out property <bool> playing: true;
+    out property <float> progress: 0.39;
+    out property <string> elapsed: "4:02";
+    out property <string> total: "10:16";
+    in-out property <bool> shuffle: false;
+    in-out property <int> repeat: 0;
+    in-out property <float> volume: 0.62;
+    // The session host this device is controlling (it acts as a console).
+    out property <string> host: "Living Room";
+    out property <string> host-icon: "speaker";
+    out property <bool> host-is-this: false;
+}

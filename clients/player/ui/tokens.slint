@@ -1,0 +1,42 @@
+// Design tokens. See ../DESIGN.md for the reasoning behind each value.
+
+export global Theme {
+    // Surfaces, in tiers. Each tier has one role.
+    out property <color> canvas: #1A1917;
+    out property <color> panel: #211F1D;
+    out property <color> raised: #2C2A27;
+    out property <color> raised-hi: #36332F;
+    out property <color> line: #3A3733;
+
+    // Text.
+    out property <color> bone: #EEE9E0;
+    out property <color> ash: #A8A298;
+    out property <color> smoke: #77726A;
+    out property <color> on-bone: #1A1917;
+
+    // Type scale (Hanken Grotesk).
+    out property <length> t-xs: 12px;
+    out property <length> t-sm: 13px;
+    out property <length> t-md: 15px;
+    out property <length> t-lg: 18px;
+    out property <length> t-xl: 22px;
+    out property <length> t-2xl: 28px;
+    out property <length> t-3xl: 36px;
+    out property <length> t-4xl: 48px;
+
+    // Spacing scale.
+    out property <length> s1: 4px;
+    out property <length> s2: 8px;
+    out property <length> s3: 12px;
+    out property <length> s4: 16px;
+    out property <length> s5: 24px;
+    out property <length> s6: 32px;
+    out property <length> s7: 48px;
+
+    // Radii.
+    out property <length> r-cover: 6px;
+    out property <length> r-card: 8px;
+
+    // Hit area minimum, independent of drawn size.
+    out property <length> hit: 40px;
+}

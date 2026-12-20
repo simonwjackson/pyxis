@@ -1,0 +1,129 @@
+// View models. Field names follow contracts/generated/pyxis.ts where a field exists there;
+// display-only fields (tint, length, day) are what a client derives before drawing.
+
+// RpcPlayableFormat.status, plus the case of a copy held on another of his devices.
+export enum Avail { local, fetch, device, unavailable }
+
+// RpcLibraryAlbum (tracks are read separately for the open album).
+export struct Album {
+    id: string,
+    title: string,
+    artist: string,
+    year: int,
+    art: image,
+    has-art: bool,
+    tint: color,
+    tags: [string],
+    track-count: int,
+    length: string,
+    added: string,
+}
+
+// RpcLibraryTrack. `artist` is empty when it matches the album artist.
+// `where` is the format ("FLAC 24/96"), the source ("YouTube Music") or the device ("unzen").
+export struct Track {
+    n: int,
+    title: string,
+    artist: string,
+    duration: string,
+    secs: int,
+    avail: Avail,
+    where: string,
+    bookmarked: bool,
+}
+
+// One listen-history entry, grouped by day on Home.
+export struct Listen {
+    album: Album,
+    day: string,
+    note: string,
+}
+
+// RpcShelf: a saved tag query with a sort. `query` is the expression in words.
+export struct Shelf {
+    id: string,
+    name: string,
+    query: string,
+    sort: string,
+    count: int,
+}
+
+// RpcStation plus the seed it was started from (RpcStationSeed).
+export struct Station {
+    name: string,
+    source: string,
+    seed-kind: string,
+    seed: string,
+    art: image,
+    tint: color,
+}
+
+// RpcSourceArtistSummary.
+export struct Artist {
+    name: string,
+    source: string,
+    art: image,
+    has-art: bool,
+    tint: color,
+}
+
+// RpcSourceAlbumSummary, with whether it is already in the library.
+export struct FoundAlbum {
+    title: string,
+    artist: string,
+    year: int,
+    kind: string,
+    source: string,
+    art: image,
+    has-art: bool,
+    tint: color,
+    in-library: bool,
+}
+
+// RpcSearchTrack.
+export struct FoundTrack {
+    title: string,
+    artist: string,
+    album: string,
+    duration: string,
+    source: string,
+    art: image,
+    has-art: bool,
+    tint: color,
+    avail: Avail,
+    where: string,
+}
+
+// RpcSourceFailure, as the person reads it.
+export struct SourceFailure {
+    source: string,
+    message: string,
+    retryable: bool,
+}
+
+// RpcSession plus the host device's name and kind.
+export struct Session {
+    id: string,
+    name: string,
+    kind: string,
+    icon: string,
+    this-device: bool,
+    reachable: bool,
+    output: bool,
+    transport: string,
+    title: string,
+    artist: string,
+    art: image,
+    has-art: bool,
+    tint: color,
+    queue-count: int,
+    position: string,
+    last-seen: string,
+}
+
+// LyricLine with its place relative to now: -1 sung, 0 now, 1 to come.
+export struct Lyric {
+    text: string,
+    at: string,
+    state: int,
+}

@@ -1,0 +1,92 @@
+// Fixture data: Simon's library, as RpcLibraryAlbum records. Data file.
+// Tints are hand-picked from each cover (what a client derives from artworkUrl).
+import { Album, Shelf, Station, Listen } from "types.slint";
+
+export global Mock {
+    // Stress scenario, set with `--load-data`: ideal, empty-library, long-titles,
+    // album-40, search-failure, no-sessions.
+    in-out property <string> scenario: "ideal";
+}
+
+export global Library {
+    out property <[Album]> all: [
+        { id: "sunbather", title: "Sunbather", artist: "Deafheaven", year: 2013, art: @image-url("art/a01.jpg"), has-art: true, tint: #F2868A, tags: ["blackgaze", "loud", "rotation"], track-count: 7, length: "59 min", added: "Mar 2024" },
+        { id: "transatlanticism", title: "Transatlanticism", artist: "Death Cab for Cutie", year: 2003, art: @image-url("art/a02.jpg"), has-art: true, tint: #E3A052, tags: ["indie", "comfort", "late-night"], track-count: 11, length: "46 min", added: "Jan 2022" },
+        { id: "american-football", title: "American Football", artist: "American Football", year: 1999, art: @image-url("art/a03.jpg"), has-art: true, tint: #B08A62, tags: ["midwest-emo", "comfort", "rotation"], track-count: 9, length: "43 min", added: "Nov 2021" },
+        { id: "parrot-flies", title: "Parrot Flies", artist: "Algernon Cadwallader", year: 2011, art: @image-url("art/a04.jpg"), has-art: true, tint: #DF5D75, tags: ["midwest-emo", "loud"], track-count: 10, length: "29 min", added: "Feb 2023" },
+        { id: "domestica", title: "Domestica", artist: "Cursive", year: 2000, art: @image-url("art/a05.jpg"), has-art: true, tint: #C24E42, tags: ["post-hardcore", "midwest-emo"], track-count: 9, length: "36 min", added: "Jun 2022" },
+        { id: "ywgwyw", title: "You Won't Get What You Want", artist: "Daughters", year: 2018, art: @image-url("art/a06.jpg"), has-art: true, tint: #A8A8AA, tags: ["loud", "noise-rock"], track-count: 10, length: "48 min", added: "Oct 2023" },
+        { id: "gore", title: "Gore", artist: "Deftones", year: 2016, art: @image-url("art/a07.jpg"), has-art: true, tint: #A9739A, tags: ["loud", "shoegaze"], track-count: 11, length: "48 min", added: "Apr 2023" },
+        { id: "diamond-eyes", title: "Diamond Eyes", artist: "Deftones", year: 2010, art: @image-url("art/a08.jpg"), has-art: true, tint: #A4B0AC, tags: ["loud", "rotation"], track-count: 11, length: "41 min", added: "Apr 2023" },
+        { id: "white-pony", title: "White Pony", artist: "Deftones", year: 2000, art: @image-url("art/a09.jpg"), has-art: true, tint: #C8C8C8, tags: ["loud", "late-night"], track-count: 11, length: "54 min", added: "Apr 2023" },
+        { id: "material-control", title: "Material Control", artist: "Glassjaw", year: 2017, art: @image-url("art/a10.jpg"), has-art: true, tint: #C78A92, tags: ["post-hardcore", "loud"], track-count: 12, length: "39 min", added: "Dec 2023" },
+        { id: "merrymakers", title: "Where Have All the Merrymakers Gone?", artist: "Hail the Sun", year: 2010, art: @image-url("art/a11.jpg"), has-art: true, tint: #DE9025, tags: ["post-hardcore"], track-count: 7, length: "31 min", added: "Jul 2024" },
+        { id: "speak-for-yourself", title: "Speak for Yourself", artist: "Imogen Heap", year: 2005, art: @image-url("art/a12.jpg"), has-art: true, tint: #C25A48, tags: ["electronic", "comfort"], track-count: 11, length: "49 min", added: "Aug 2021" },
+        { id: "menos-el-oso", title: "Menos el Oso", artist: "Minus the Bear", year: 2005, art: @image-url("art/a13.jpg"), has-art: true, tint: #9FCF2A, tags: ["indie", "rotation"], track-count: 11, length: "42 min", added: "May 2022" },
+        { id: "planet-of-ice", title: "Planet of Ice", artist: "Minus the Bear", year: 2007, art: @image-url("art/a14.jpg"), has-art: true, tint: #9CA0B4, tags: ["indie", "late-night"], track-count: 10, length: "55 min", added: "May 2022" },
+        { id: "new-leaves", title: "New Leaves", artist: "Owen", year: 2009, art: @image-url("art/a15.jpg"), has-art: true, tint: #B0703F, tags: ["midwest-emo", "late-night", "comfort"], track-count: 10, length: "43 min", added: "Sep 2022" },
+        { id: "mellon-collie", title: "Mellon Collie and the Infinite Sadness", artist: "The Smashing Pumpkins", year: 1995, art: @image-url("art/a16.jpg"), has-art: true, tint: #D19A47, tags: ["alternative", "comfort"], track-count: 40, length: "2 hr 41 min", added: "Mar 2020" },
+        { id: "siamese-dream", title: "Siamese Dream", artist: "The Smashing Pumpkins", year: 1993, art: @image-url("art/a17.jpg"), has-art: true, tint: #E59D47, tags: ["alternative", "loud"], track-count: 13, length: "62 min", added: "Mar 2020" },
+        { id: "dive", title: "Dive", artist: "Tycho", year: 2011, art: @image-url("art/a18.jpg"), has-art: true, tint: #C9757C, tags: ["electronic", "instrumental", "late-night"], track-count: 10, length: "51 min", added: "Jan 2021" },
+        { id: "awake", title: "Awake", artist: "Tycho", year: 2014, art: @image-url("art/a19.jpg"), has-art: true, tint: #C67D68, tags: ["electronic", "instrumental"], track-count: 8, length: "37 min", added: "Jan 2021" },
+        { id: "give-up", title: "Give Up", artist: "The Postal Service", year: 2003, art: @image-url("art/a20.jpg"), has-art: true, tint: #C9C7B0, tags: ["electronic", "comfort", "rotation"], track-count: 10, length: "45 min", added: "Feb 2021" },
+        { id: "stwha", title: "Something to Write Home About", artist: "The Get Up Kids", year: 1999, art: @image-url("art/a21.jpg"), has-art: true, tint: #B0848A, tags: ["midwest-emo", "comfort"], track-count: 12, length: "43 min", added: "Nov 2021" },
+        { id: "toxicity", title: "Toxicity", artist: "System of a Down", year: 2001, art: @image-url("art/a22.jpg"), has-art: true, tint: #B68F5F, tags: ["loud", "metal"], track-count: 14, length: "44 min", added: "Jun 2020" },
+        { id: "saw-85-92", title: "Selected Ambient Works 85–92", artist: "Aphex Twin", year: 1992, art: @image-url("art/a23.jpg"), has-art: true, tint: #B5B5B5, tags: ["electronic", "instrumental", "late-night"], track-count: 13, length: "74 min", added: "Jan 2021" },
+        { id: "fastfall", title: "Fastfall", artist: "Lifeformed", year: 2012, art: @image-url("art/a24.jpg"), has-art: true, tint: #7D98D4, tags: ["electronic", "instrumental", "soundtrack"], track-count: 15, length: "47 min", added: "Aug 2024" },
+        { id: "af-lp3", title: "American Football (LP3)", artist: "American Football", year: 2019, art: @image-url("art/a25.jpg"), has-art: true, tint: #8E9CCB, tags: ["midwest-emo", "late-night"], track-count: 8, length: "46 min", added: "Mar 2019" },
+        { id: "plans", title: "Plans", artist: "Death Cab for Cutie", year: 2005, art: @image-url("art/a26.jpg"), has-art: true, tint: #B0544A, tags: ["indie", "comfort"], track-count: 11, length: "44 min", added: "Jan 2022" },
+        { id: "dude-ranch", title: "Dude Ranch", artist: "blink-182", year: 1997, art: @image-url("art/a27.jpg"), has-art: true, tint: #B07040, tags: ["pop-punk", "loud"], track-count: 15, length: "45 min", added: "Jul 2020" },
+        { id: "skoc", title: "Some Kind of Cadwallader", artist: "Algernon Cadwallader", year: 2008, art: @image-url("art/a28.jpg"), has-art: true, tint: #7CBF7B, tags: ["midwest-emo", "loud"], track-count: 11, length: "32 min", added: "Feb 2023" },
+        { id: "big-loada", title: "Big Loada", artist: "Squarepusher", year: 1997, art: @image-url("art/a29.jpg"), has-art: true, tint: #A8A8A8, tags: ["electronic", "loud"], track-count: 7, length: "37 min", added: "Oct 2024" },
+        { id: "aal", title: "Animals as Leaders", artist: "Animals as Leaders", year: 2009, art: @image-url("art/a30.jpg"), has-art: true, tint: #C4AE76, tags: ["metal", "instrumental"], track-count: 12, length: "51 min", added: "Sep 2024" },
+        { id: "ellipse", title: "Ellipse", artist: "Imogen Heap", year: 2009, art: @image-url("art/a31.jpg"), has-art: true, tint: #D7C4AC, tags: ["electronic", "late-night"], track-count: 13, length: "56 min", added: "Aug 2021" },
+        { id: "around-the-fur", title: "Around the Fur", artist: "Deftones", year: 1997, art: @image-url("art/a32.jpg"), has-art: true, tint: #E0A888, tags: ["loud"], track-count: 10, length: "47 min", added: "Apr 2023" },
+    ];
+
+    // The same records with titles at the far end of what tags in the wild hold.
+    out property <[Album]> long: [
+        { id: "mellon-collie", title: "Mellon Collie and the Infinite Sadness (2012 Remaster, Deluxe Edition)", artist: "The Smashing Pumpkins", year: 1995, art: @image-url("art/a16.jpg"), has-art: true, tint: #D19A47, tags: ["alternative", "comfort"], track-count: 40, length: "2 hr 41 min", added: "Mar 2020" },
+        { id: "merrymakers", title: "Where Have All the Merrymakers Gone? (Tenth Anniversary Reissue)", artist: "Hail the Sun with Donovan Melero and the Sacramento Youth Choir", year: 2010, art: @image-url("art/a11.jpg"), has-art: true, tint: #DE9025, tags: ["post-hardcore"], track-count: 7, length: "31 min", added: "Jul 2024" },
+        { id: "rip", title: "Mellon_Collie_and_the_Infinite_Sadness_Disc_1_Dawn_to_Dusk_FLAC", artist: "Unknown artist", year: 0, art: @image-url("art/a16.jpg"), has-art: false, tint: #77726A, tags: [], track-count: 14, length: "1 hr 4 min", added: "Today" },
+        { id: "ywgwyw", title: "You Won't Get What You Want", artist: "Daughters", year: 2018, art: @image-url("art/a06.jpg"), has-art: true, tint: #A8A8AA, tags: ["loud", "noise-rock"], track-count: 10, length: "48 min", added: "Oct 2023" },
+        { id: "stwha", title: "Something to Write Home About", artist: "The Get Up Kids", year: 1999, art: @image-url("art/a21.jpg"), has-art: true, tint: #B0848A, tags: ["midwest-emo", "comfort"], track-count: 12, length: "43 min", added: "Nov 2021" },
+        { id: "saw-85-92", title: "Selected Ambient Works 85–92", artist: "Aphex Twin", year: 1992, art: @image-url("art/a23.jpg"), has-art: true, tint: #B5B5B5, tags: ["electronic"], track-count: 13, length: "74 min", added: "Jan 2021" },
+    ];
+
+    out property <[Album]> albums: Mock.scenario == "empty-library" ? [] : Mock.scenario == "long-titles" ? self.long : self.all;
+    out property <int> total: Mock.scenario == "empty-library" ? 0 : 412;
+
+    // Listen history, newest first, one entry per album per day.
+    out property <[Listen]> recent: Mock.scenario == "empty-library" ? [] : [
+        { album: self.all[0], day: "Today", note: "3 tracks so far" },
+        { album: self.all[19], day: "Today", note: "All 10 tracks" },
+        { album: self.all[1], day: "Yesterday", note: "Stopped at track 6" },
+        { album: self.all[17], day: "Yesterday", note: "All 10 tracks" },
+        { album: self.all[12], day: "Yesterday", note: "3 tracks" },
+        { album: self.all[2], day: "Thu", note: "All 9 tracks" },
+        { album: self.all[6], day: "Thu", note: "Stopped at track 4" },
+        { album: self.all[9], day: "Wed", note: "All 12 tracks" },
+    ];
+
+    out property <[Shelf]> shelves: [
+        { id: "rotation", name: "Heavy rotation", query: "rotation", sort: "Last played", count: 23 },
+        { id: "late", name: "Late night", query: "late-night, not loud", sort: "Artist", count: 41 },
+        { id: "emo", name: "Midwest emo", query: "midwest-emo", sort: "Added", count: 37 },
+        { id: "loud", name: "Loud", query: "loud, not comfort", sort: "Added", count: 58 },
+    ];
+
+    out property <[Album]> rotation: [self.all[0], self.all[2], self.all[7], self.all[12], self.all[19], self.all[3], self.all[16], self.all[24]];
+    out property <[Album]> late-night: [self.all[1], self.all[13], self.all[14], self.all[17], self.all[22], self.all[24], self.all[30], self.all[8]];
+    out property <[Album]> added: [self.all[29], self.all[28], self.all[23], self.all[10], self.all[0], self.all[9], self.all[5], self.all[3]];
+
+    out property <[string]> tags: ["rotation", "late-night", "comfort", "loud", "midwest-emo", "electronic", "instrumental", "post-hardcore", "indie", "metal", "blackgaze", "shoegaze"];
+
+    out property <[Station]> stations: [
+        { name: "Deafheaven radio", source: "YouTube Music", seed-kind: "Artist", seed: "Deafheaven", art: @image-url("art/a01.jpg"), tint: #F2868A },
+        { name: "Midwest emo", source: "Pandora", seed-kind: "Artist", seed: "American Football", art: @image-url("art/a03.jpg"), tint: #B08A62 },
+        { name: "Such Great Heights radio", source: "YouTube Music", seed-kind: "Song", seed: "The Postal Service", art: @image-url("art/a20.jpg"), tint: #C9C7B0 },
+        { name: "Tycho station", source: "Pandora", seed-kind: "Artist", seed: "Tycho", art: @image-url("art/a18.jpg"), tint: #C9757C },
+        { name: "Transatlanticism radio", source: "YouTube Music", seed-kind: "Album", seed: "Death Cab for Cutie", art: @image-url("art/a02.jpg"), tint: #E3A052 },
+    ];
+}

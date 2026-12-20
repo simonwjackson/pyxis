@@ -1,0 +1,84 @@
+// plan(width, height): the single layout decision for the whole shell.
+// Every threshold lives here as a named constant. All are guesses until measured.
+
+export enum NavMode { sidebar, rail, bottom, top }
+export enum BarMode { full, medium, mini }
+
+export global Plan {
+    // Thresholds.
+    out property <length> sidebar-min-w: 1100px;
+    out property <length> rail-min-w: 700px;
+    out property <length> short-h: 560px;
+
+    // Fixed sizes the structure depends on.
+    out property <length> sidebar-w: 248px;
+    out property <length> rail-w: 76px;
+    out property <length> top-h: 52px;
+    out property <length> bottom-h: 60px;
+    out property <length> min-cell: 152px;
+
+    public pure function nav(w: length, h: length) -> NavMode {
+        if (h < self.short-h && w >= self.rail-min-w) { return NavMode.top; }
+        if (w >= self.sidebar-min-w) { return NavMode.sidebar; }
+        if (w >= self.rail-min-w) { return NavMode.rail; }
+        return NavMode.bottom;
+    }
+
+    public pure function bar(w: length, h: length) -> BarMode {
+        if (w >= self.sidebar-min-w) { return BarMode.full; }
+        if (w >= self.rail-min-w) { return BarMode.medium; }
+        return BarMode.mini;
+    }
+
+    public pure function bar-h(w: length, h: length) -> length {
+        if (h < self.short-h) { return 64px; }
+        if (self.bar(w, h) == BarMode.full) { return 84px; }
+        if (self.bar(w, h) == BarMode.medium) { return 76px; }
+        return 64px;
+    }
+
+    // Width left for the page after the nav takes its share.
+    public pure function content-w(w: length, h: length) -> length {
+        if (self.nav(w, h) == NavMode.sidebar) { return w - self.sidebar-w; }
+        if (self.nav(w, h) == NavMode.rail) { return w - self.rail-w; }
+        return w;
+    }
+
+    public pure function content-h(w: length, h: length) -> length {
+        if (self.nav(w, h) == NavMode.top) { return h - self.top-h - self.bar-h(w, h); }
+        if (self.nav(w, h) == NavMode.bottom) { return h - self.bottom-h - self.bar-h(w, h); }
+        return h - self.bar-h(w, h);
+    }
+
+    // Page padding scales with the container; spacing yields first.
+    public pure function pad(cw: length) -> length {
+        return clamp(cw * 0.03, 16px, 40px);
+    }
+
+    // Cover size in a horizontal row: width decides, height caps it in a short window.
+    public pure function row-cover(cw: length, ch: length) -> length {
+        if (self.inline-heads(cw, ch)) { return clamp(ch - 104px, 64px, 140px); }
+        return min(clamp((cw - 2 * self.pad(cw)) / 6.2, 128px, 188px), max(96px, ch - 96px));
+    }
+
+    // In a short page, section titles move beside their row: width pays for height.
+    out property <length> inline-heads-h: 320px;
+    public pure function inline-heads(cw: length, ch: length) -> bool {
+        return ch < self.inline-heads-h && cw >= 600px;
+    }
+
+    // Vertical padding yields first when height is scarce.
+    public pure function vpad(cw: length, ch: length) -> length {
+        if (self.inline-heads(cw, ch)) { return 10px; }
+        return self.pad(cw);
+    }
+
+    // Library grid: add a column whenever another min-cell fits.
+    public pure function cols(cw: length) -> int {
+        return max(2, floor((cw - 2 * self.pad(cw) + 16px) / (self.min-cell + 16px)));
+    }
+
+    public pure function cell(cw: length) -> length {
+        return (cw - 2 * self.pad(cw) - (self.cols(cw) - 1) * 16px) / self.cols(cw);
+    }
+}

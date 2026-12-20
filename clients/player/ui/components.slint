@@ -1,0 +1,243 @@
+// Shared atoms and molecules. Screens build from these; none of them knows a screen.
+import { Theme } from "tokens.slint";
+import { Icon } from "icons.slint";
+import { Album } from "types.slint";
+
+// An album cover. Without artwork it shows the album's tint with a disc mark, so the
+// gap reads as "no artwork yet", not as a broken image.
+export component Cover inherits Rectangle {
+    in property <image> art;
+    in property <bool> has-art: true;
+    in property <color> tint: Theme.raised;
+    in property <length> radius: Theme.r-cover;
+    in property <bool> round: false;
+    border-radius: self.round ? self.width / 2 : self.radius;
+    clip: true;
+    background: self.has-art ? Theme.raised : self.tint.darker(0.55);
+    if root.has-art: Image {
+        width: 100%;
+        height: 100%;
+        source: root.art;
+        image-fit: cover;
+    }
+    if !root.has-art: Icon {
+        name: root.round ? "speaker" : "disc";
+        size: min(root.width * 0.36, 48px);
+        color: root.tint.brighter(0.2).with-alpha(0.7);
+    }
+}
+
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <length> size: 20px;
+    in property <bool> on: false;
+    in property <bool> enabled: true;
+    in property <color> ink: root.on ? Theme.bone : Theme.ash;
+    callback clicked;
+    width: max(Theme.hit, self.size + 12px);
+    height: self.width;
+    border-radius: self.width / 2;
+    background: touch.has-hover && root.enabled ? Theme.raised : transparent;
+    Icon {
+        name: root.icon;
+        size: root.size;
+        color: !root.enabled ? Theme.smoke : touch.has-hover ? Theme.bone : root.ink;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// The one filled control on a screen uses `primary`. Everything else stays quiet.
+export component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    in property <length> h: 40px;
+    callback clicked;
+    height: self.h;
+    min-width: lay.preferred-width;
+    border-radius: self.h / 2;
+    background: !root.enabled ? transparent : root.primary ? (touch.has-hover ? #FFFFFF : Theme.bone) : (touch.has-hover ? Theme.raised-hi : Theme.raised);
+    border-width: root.enabled ? 0 : 1px;
+    border-color: Theme.line;
+    lay := HorizontalLayout {
+        padding-left: root.icon == "" ? 18px : 14px;
+        padding-right: 18px;
+        spacing: 8px;
+        alignment: center;
+        if root.icon != "": Icon {
+            y: (parent.height - self.height) / 2;
+            name: root.icon;
+            size: 18px;
+            color: root.primary && root.enabled ? Theme.on-bone : root.enabled ? Theme.bone : Theme.smoke;
+        }
+        Text {
+            text: root.text;
+            font-size: Theme.t-md;
+            font-weight: 600;
+            vertical-alignment: center;
+            color: root.primary && root.enabled ? Theme.on-bone : root.enabled ? Theme.bone : Theme.smoke;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> selected: false;
+    callback clicked;
+    height: 32px;
+    min-width: lay.preferred-width;
+    border-radius: 16px;
+    background: root.selected ? Theme.bone : touch.has-hover ? Theme.raised-hi : Theme.raised;
+    lay := HorizontalLayout {
+        padding-left: root.icon == "" ? 14px : 10px;
+        padding-right: 14px;
+        spacing: 6px;
+        if root.icon != "": Icon {
+            y: (parent.height - self.height) / 2;
+            name: root.icon;
+            size: 16px;
+            color: root.selected ? Theme.on-bone : Theme.ash;
+        }
+        Text {
+            text: root.text;
+            font-size: Theme.t-sm;
+            font-weight: 500;
+            vertical-alignment: center;
+            color: root.selected ? Theme.on-bone : Theme.bone;
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Section title with an optional quiet line under it (a shelf's query, a count).
+export component SectionHead inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> openable: false;
+    in property <bool> wrap: false;
+    callback open;
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        horizontal-stretch: 1;
+        HorizontalLayout {
+            Rectangle {
+                min-height: head.min-height;
+                preferred-height: head.preferred-height;
+                max-width: head.preferred-width;
+                horizontal-stretch: 0;
+                head := HorizontalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: root.title;
+                        font-size: Theme.t-xl;
+                        font-weight: 700;
+                        color: ta.has-hover ? #FFFFFF : Theme.bone;
+                        overflow: elide;
+                        wrap: root.wrap ? word-wrap : no-wrap;
+                    }
+                    if root.openable: Icon {
+                        y: (parent.height - self.height) / 2 + 1px;
+                        name: "right";
+                        size: 20px;
+                        weight: 2px;
+                        color: ta.has-hover ? Theme.bone : Theme.smoke;
+                    }
+                }
+                ta := TouchArea {
+                    enabled: root.openable;
+                    clicked => { root.open(); }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        if root.detail != "": Text {
+            text: root.detail;
+            font-size: Theme.t-sm;
+            color: Theme.smoke;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// Square cover with title and artist under it. `playing` marks the album that sounds.
+export component AlbumCard inherits Rectangle {
+    in property <Album> album;
+    in property <length> size: 160px;
+    in property <bool> playing: false;
+    in property <string> note;
+    callback clicked;
+    width: self.size;
+    height: col.preferred-height;
+    col := VerticalLayout {
+        spacing: 8px;
+        Rectangle {
+            width: root.size;
+            height: root.size;
+            Cover {
+                art: root.album.art;
+                has-art: root.album.has-art;
+                tint: root.album.tint;
+            }
+            if touch.has-hover: Rectangle {
+                x: parent.width - self.width - 8px;
+                y: parent.height - self.height - 8px;
+                width: 44px;
+                height: 44px;
+                border-radius: 22px;
+                background: Theme.bone;
+                drop-shadow-blur: 12px;
+                drop-shadow-color: #00000080;
+                Icon { name: "play"; size: 20px; color: Theme.on-bone; }
+            }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 6px;
+                if root.playing: Icon {
+                    name: "playing";
+                    size: 16px;
+                    weight: 2.25px;
+                    color: root.album.tint;
+                }
+                Text {
+                    text: root.album.title;
+                    font-size: Theme.t-md;
+                    font-weight: 600;
+                    color: Theme.bone;
+                    wrap: root.size < 120px ? no-wrap : word-wrap;
+                    overflow: elide;
+                    max-height: root.size < 120px ? 20px : 2 * 20px;
+                    horizontal-stretch: 1;
+                }
+            }
+            Text {
+                text: root.album.artist;
+                font-size: Theme.t-sm;
+                color: Theme.ash;
+                overflow: elide;
+            }
+            if root.note != "": Text {
+                text: root.note;
+                font-size: Theme.t-xs;
+                color: Theme.smoke;
+                overflow: elide;
+            }
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
