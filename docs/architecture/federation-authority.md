@@ -1026,6 +1026,11 @@ A records listen L. Before lanes, L took r's position: C never got L, A and B ne
 and no core listed the fork. Now A's restart opens a fresh lane, so L sits on it at seq 1;
 C sends r back to A (A's summary of the old lane stops below r) and L reaches C. Every
 record of both starts reaches every core and each listen counts once. Nothing waits.
+`a_restored_core_keeps_every_record_of_both_starts` (`tests/federation_restore.rs`) runs
+it with real processes: a copy of a running core's state directory, a listen that reaches
+one peer, a kill, the restored copy started while only the stale peer is reachable, and a
+new listen. It fails on 1301830 (the listens never meet) and passes with lanes. A fork that
+only a cloned key or a buggy writer can make is kept and listed (D121).
 
 ## Readiness before retiring a core
 

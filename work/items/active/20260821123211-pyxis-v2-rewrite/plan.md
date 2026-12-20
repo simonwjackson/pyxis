@@ -2887,7 +2887,7 @@ earlier builds read as lane zero.
 both records; a restored start's edit never supersedes what it forgot; a lane-zero record
 keeps its JSON shape and signed bytes; a removal cuts the removed core's later lanes and
 an admission authorizes the member's later lanes; a membership value from before lanes
-reads as lane zero; a fork at one (author, lane, seq) is kept, listed and passed on by every member (D121). A start writes at once (D122): a restored host supersedes its two own summary heads with its next export. Two stores written by 1301830 open on this build, sync with each other and with a new core, and lose nothing (`a_store_from_before_lanes_opens_syncs_and_loses_nothing`, `tests/federation_upgrade.rs`, fixture `tests/fixtures/federation-store-1301830`). The oracle's G allowance is gone, and the seed-589 plan
+reads as lane zero; a fork at one (author, lane, seq) is kept, listed and passed on by every member (D121). A start writes at once (D122): a restored host supersedes its two own summary heads with its next export. Two stores written by 1301830 open on this build, sync with each other and with a new core, and lose nothing (`a_store_from_before_lanes_opens_syncs_and_loses_nothing`, `tests/federation_upgrade.rs`, fixture `tests/fixtures/federation-store-1301830`). With real processes, a core restored from a copy of its running state directory, after a listen that reached one peer and a kill, keeps every record of both starts on every core (`a_restored_core_keeps_every_record_of_both_starts`, `tests/federation_restore.rs`; it times out on 1301830). The oracle's G allowance is gone, and the seed-589 plan
 `restored_disk_hears_a_stale_member_first` passes without it (it fails on 1301830 once
 the allowance is removed).
 
