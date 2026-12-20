@@ -4,6 +4,7 @@
 //! receives a valid request plus its account context and always returns the matching
 //! operation tag. Domain failures become operation outcomes rather than framework errors.
 
+mod conflicts;
 mod formats;
 mod sleep;
 pub(crate) use formats::TrackFormats;
@@ -122,6 +123,18 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
                 )),
             }
         }
+        RpcRequest::AccountConflictsList(_) => match auth {
+            Some(auth) => conflicts::list(state, &auth),
+            None => auth_required(),
+        },
+        RpcRequest::AccountConflictResolve(request) => match auth {
+            Some(auth) => conflicts::resolve(state, &auth, request),
+            None => auth_required(),
+        },
+        RpcRequest::LibraryAlbumsSnapshot(_) => match auth {
+            Some(auth) => conflicts::snapshot(state, &auth),
+            None => auth_required(),
+        },
         RpcRequest::AccountSettingsGet(_) => {
             use super::contract::AccountSettingsGetOutcome as Outcome;
             let Some(auth) = auth else {
@@ -1426,7 +1439,7 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
             }
             match state
                 .listen
-                .append_events(&auth.account_id, events, auth.principal_id())
+                .append_from_client(&auth.account_id, events, auth.principal_id())
             {
                 Ok(result) => RpcResponse::ListenEventsAppend(ListenAppendOutcome::Ready(
                     RpcListenAppendResult {

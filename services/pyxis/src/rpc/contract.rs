@@ -2167,6 +2167,12 @@ pub enum RpcRequest {
     AccountSettingsGet(EmptyRequest),
     #[serde(rename = "account.settings.set")]
     AccountSettingsSet(AccountSettingsSetRequest),
+    #[serde(rename = "account.conflicts.list")]
+    AccountConflictsList(EmptyRequest),
+    #[serde(rename = "account.conflict.resolve")]
+    AccountConflictResolve(super::contract_conflicts::ConflictResolveRequest),
+    #[serde(rename = "library.albums.snapshot")]
+    LibraryAlbumsSnapshot(EmptyRequest),
     #[serde(rename = "session.retire")]
     SessionRetire(SessionIdRequest),
     #[serde(rename = "account.list")]
@@ -2299,6 +2305,12 @@ pub enum RpcResponse {
     AccountSettingsGet(AccountSettingsGetOutcome),
     #[serde(rename = "account.settings.set")]
     AccountSettingsSet(AccountSettingsSetOutcome),
+    #[serde(rename = "account.conflicts.list")]
+    AccountConflictsList(super::contract_conflicts::ConflictsListOutcome),
+    #[serde(rename = "account.conflict.resolve")]
+    AccountConflictResolve(super::contract_conflicts::ConflictResolveOutcome),
+    #[serde(rename = "library.albums.snapshot")]
+    LibraryAlbumsSnapshot(super::contract_conflicts::LibrarySnapshotOutcome),
     #[serde(rename = "session.retire")]
     SessionRetire(SessionRetireOutcome),
     #[serde(rename = "account.list")]
@@ -2403,7 +2415,7 @@ pub enum RpcResponse {
 }
 
 impl RpcRequest {
-    pub const KNOWN_TAGS: [&'static str; 57] = [
+    pub const KNOWN_TAGS: [&'static str; 60] = [
         "system.status.get",
         "auth.device.claim",
         "auth.device.pair",
@@ -2413,6 +2425,9 @@ impl RpcRequest {
         "listen.journal.list",
         "account.settings.get",
         "account.settings.set",
+        "account.conflicts.list",
+        "account.conflict.resolve",
+        "library.albums.snapshot",
         "session.retire",
         "account.list",
         "account.create",
@@ -2478,6 +2493,9 @@ impl RpcRequest {
             RpcRequest::ListenJournalList(_) => "listen.journal.list",
             RpcRequest::AccountSettingsGet(_) => "account.settings.get",
             RpcRequest::AccountSettingsSet(_) => "account.settings.set",
+            RpcRequest::AccountConflictsList(_) => "account.conflicts.list",
+            RpcRequest::AccountConflictResolve(_) => "account.conflict.resolve",
+            RpcRequest::LibraryAlbumsSnapshot(_) => "library.albums.snapshot",
             RpcRequest::SessionRetire(_) => "session.retire",
             RpcRequest::AccountList(_) => "account.list",
             RpcRequest::AccountCreate(_) => "account.create",
@@ -2553,6 +2571,9 @@ impl RpcRequest {
             RpcRequest::ListenJournalList(_) => Some("listen:read"),
             RpcRequest::AccountSettingsGet(_) => Some("account:read"),
             RpcRequest::AccountSettingsSet(_) => Some("account:admin"),
+            RpcRequest::AccountConflictsList(_) => Some("account:read"),
+            RpcRequest::AccountConflictResolve(_) => Some("account:admin"),
+            RpcRequest::LibraryAlbumsSnapshot(_) => Some("library:read"),
             RpcRequest::SessionRetire(_) => Some("session:control"),
             RpcRequest::AccountList(_) | RpcRequest::PluginList(_) => Some("account:read"),
             RpcRequest::OutputTargetsList(_) => Some("session:read"),
@@ -2612,7 +2633,7 @@ impl RpcRequest {
 }
 
 impl RpcResponse {
-    pub const KNOWN_OPERATION_TAGS: [&'static str; 57] = RpcRequest::KNOWN_TAGS;
+    pub const KNOWN_OPERATION_TAGS: [&'static str; 60] = RpcRequest::KNOWN_TAGS;
 
     pub fn tag(&self) -> &'static str {
         match self {
@@ -2625,6 +2646,9 @@ impl RpcResponse {
             RpcResponse::ListenJournalList(_) => "listen.journal.list",
             RpcResponse::AccountSettingsGet(_) => "account.settings.get",
             RpcResponse::AccountSettingsSet(_) => "account.settings.set",
+            RpcResponse::AccountConflictsList(_) => "account.conflicts.list",
+            RpcResponse::AccountConflictResolve(_) => "account.conflict.resolve",
+            RpcResponse::LibraryAlbumsSnapshot(_) => "library.albums.snapshot",
             RpcResponse::SessionRetire(_) => "session.retire",
             RpcResponse::AccountList(_) => "account.list",
             RpcResponse::AccountCreate(_) => "account.create",

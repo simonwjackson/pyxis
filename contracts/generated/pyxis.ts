@@ -81,6 +81,13 @@ export interface CaptureEntryContext {
 	trackId?: string;
 }
 
+export interface ConflictResolveRequest {
+	domain: string;
+	key: string;
+	/** An alternative id from `account.conflicts.list`. */
+	choice: string;
+}
+
 export interface CursorJumpCommand {
 	index: number;
 }
@@ -537,6 +544,36 @@ export interface RpcBookmark {
 	createdAt: string;
 }
 
+/** One value a conflict can be settled on. */
+export interface RpcConflictAlternative {
+	/** Stable on every core: name it in `account.conflict.resolve`. */
+	id: string;
+	/** The core (node id) that wrote it, when it came from a peer record. */
+	author?: string;
+	/** The domain's value as JSON. */
+	value: PluginValue;
+}
+
+/** One unresolved key of a replicated or local domain. */
+export interface RpcConflict {
+	/** `library`, `listen`, or a later domain. */
+	domain: string;
+	key: string;
+	reason: string;
+	/**
+	 * Empty when the conflict cannot be settled by a choice (an id another local
+	 * account holds).
+	 */
+	alternatives: RpcConflictAlternative[];
+}
+
+export interface RpcConflictResolution {
+	domain: string;
+	key: string;
+	/** The id of the value written as the successor of every alternative. */
+	resolved: string;
+}
+
 /**
  * Uniform failure envelope.
  *
@@ -562,6 +599,24 @@ export interface RpcKnownFormat {
 	/** The media type `/stream` sends as `Content-Type` for this candidate. */
 	contentType: string;
 	fidelity: RpcFidelity;
+}
+
+/** An album or track id that left the library: removed, or merged into `successor`. */
+export interface RpcRetiredId {
+	id: string;
+	/** `album` or `track`. */
+	kind: string;
+	successor?: string;
+	retiredAt: string;
+}
+
+/**
+ * The library as one core holds it: every album, and an explicit tombstone for every id
+ * that left. A client deletes only what `retired` names, never what `albums` omits.
+ */
+export interface RpcLibrarySnapshot {
+	albums: RpcLibraryAlbum[];
+	retired: RpcRetiredId[];
 }
 
 export interface RpcListenAppendResult {
@@ -1165,6 +1220,18 @@ export type CommandOutcome =
 	| { status: "unknown", value?: undefined }
 	| { status: "unavailable", value: RpcFailure };
 
+export type ConflictResolveOutcome =
+	| { status: "resolved", value: RpcConflictResolution }
+	/** No open conflict has that domain and key on this core. */
+	| { status: "unknown", value?: undefined }
+	/** The alternatives changed since they were read, or the choice names none of them. */
+	| { status: "rejected", value: RpcFailure }
+	| { status: "unavailable", value: RpcFailure };
+
+export type ConflictsListOutcome =
+	| { status: "ready", value: RpcConflict[] }
+	| { status: "unavailable", value: RpcFailure };
+
 export type DeviceClaimOutcome =
 	| { status: "ready", value: RpcAuthGrant }
 	| { status: "pairingRequired", value?: undefined }
@@ -1179,6 +1246,10 @@ export type DevicePairOutcome =
 export type JournalListOutcome =
 	| { status: "ready", value: JournalPage }
 	| { status: "invalid", value: RpcFailure }
+	| { status: "unavailable", value: RpcFailure };
+
+export type LibrarySnapshotOutcome =
+	| { status: "ready", value: RpcLibrarySnapshot }
 	| { status: "unavailable", value: RpcFailure };
 
 export type ListenAppendOutcome =
@@ -1277,6 +1348,9 @@ export type RpcRequest =
 	| { _tag: "listen.journal.list", payload: JournalListRequest }
 	| { _tag: "account.settings.get", payload: EmptyRequest }
 	| { _tag: "account.settings.set", payload: AccountSettingsSetRequest }
+	| { _tag: "account.conflicts.list", payload: EmptyRequest }
+	| { _tag: "account.conflict.resolve", payload: ConflictResolveRequest }
+	| { _tag: "library.albums.snapshot", payload: EmptyRequest }
 	| { _tag: "session.retire", payload: SessionIdRequest }
 	| { _tag: "account.list", payload: EmptyRequest }
 	| { _tag: "account.create", payload: AccountCreateRequest }
@@ -1336,6 +1410,9 @@ export type RpcResponse =
 	| { _tag: "listen.journal.list", outcome: JournalListOutcome }
 	| { _tag: "account.settings.get", outcome: AccountSettingsGetOutcome }
 	| { _tag: "account.settings.set", outcome: AccountSettingsSetOutcome }
+	| { _tag: "account.conflicts.list", outcome: ConflictsListOutcome }
+	| { _tag: "account.conflict.resolve", outcome: ConflictResolveOutcome }
+	| { _tag: "library.albums.snapshot", outcome: LibrarySnapshotOutcome }
 	| { _tag: "session.retire", outcome: SessionRetireOutcome }
 	| { _tag: "account.list", outcome: AccountListOutcome }
 	| { _tag: "account.create", outcome: AccountCreateOutcome }

@@ -94,10 +94,8 @@ everything provider-shaped lives at the edge behind a plugin protocol.
 
 ### Deferred to Follow-Up Work
 
-- **Federation stage 1 limits (M17).** A client listen rejected with
-  `listen.eventIdConflict` because a peer's payload arrived first is dropped from the
-  worker queue; keep it as server conflict evidence. Listen conflicts have no resolution
-  operation yet. The federation state file is rewritten whole per commit and logs are never
+- **Federation stage 1 limits (M17).** (The refused-listen evidence and the listen
+  resolve are built in U71, D58.) The federation state file is rewritten whole per commit and logs are never
   compacted. Pairing and membership need shell access (D44); a public RPC needs the
   `contract.rs` split first. Export rereads each bound account's whole journal once per
   interval (no store change feed yet). Peer summaries for `readiness` live in memory until
@@ -379,6 +377,8 @@ Settled. Do not re-open without the user asking.
 | D55 | Album identity: the federated key of an album is derived from its upstream source reference (plugin id, external id), else from its normalized title, artist and year, the rule `find_existing` already applies on one core. Concurrent live values of one key merge into the smallest album id; every other album id is an alias, and each aliased track maps by position to the canonical track. Every core writes a `libraryRetired` row per removed or aliased id (with its successor); `get_track` follows it. A removal is a `Removed` value plus tombstone rows committed with the delete, never an absence | Two cores that add the same upstream album, offline or before pairing, must end with one album, and listens or playlists that name the other ids must still resolve. Cost: the losing core rewrites its album, link and candidate rows; an album without a source reference whose title is corrected becomes a new identity |
 | D56 | Album tags are an add-wins observed-remove set with a compact causal context (dots are a per-core random origin and a counter), merged without a conflict. Other album facts merge from the canonical value and are a listed conflict when concurrent values disagree. A removal concurrent with an edit loses: the album stays on every core, the conflict is listed, and `resolve` can choose the removal | Concurrent tag edits must keep both; deleting what a peer edited unseen would lose that edit. Every core shows the same value. Cost: a remove can be undone by a concurrent edit until a person resolves it, and a concurrent artwork refresh and track fix on one album is a conflict even when the fields differ |
 | D57 | The other account-shared rows are registers in the `library` domain: `playlist/<id>` (title, creation tracks and every append as a command with the track count its author saw; appends are a grow-only set by command id, ordered by (position, command id); a projected append writes the playlist command receipt, so a command replayed on another core applies once), `bookmark/<track id>` (add-wins, earliest creation time), `shelf/<id>`, `override/<pair hash>` and `settings/account` (plain registers: concurrent different values are a listed conflict, a live value beats a concurrent removal, the smallest live value is shown). One replica lock serves the library, settings and overrides. `feedback` and `stations` have no writer in the core today, so nothing replicates for them | Each row follows the account, keeps deliberate repeats, gives every core one order and keeps every concurrent edit visible. Cost: a playlist created before federation has no replicated receipts for its older commands, so replaying such a command on another core appends again; settings and shelves need a person after concurrent edits |
+| D58 | A client listen that a core refuses with `listen.eventIdConflict` is first kept on that core as durable evidence (`listenConflicts`, one row per distinct payload) and exported as an independent record of its event id, so every member lists it. The refusal on the wire is unchanged. A resolution is a `{"resolved": event}` value that supersedes every head; it never adds or removes a journal row: each core writes a `chosen` row and journal reads show the chosen payload. Evidence rows stay, marked settled | The client may drop a refused listen only when nothing is lost. A resolve must never change the count for the event id, so it cannot append or delete. Cost: a core whose committed payload was not chosen keeps it in its append-only journal and substitutes on read; `all_events` (export) stays the committed payload |
+| D59 | Conflicts are public: `account.conflicts.list` (scope `account:read`) joins the engine's open conflicts for the caller's account with the listen evidence the core alone holds; `account.conflict.resolve {domain, key, choice}` (scope `account:admin`) goes through `Engine::resolve` when the engine lists the key, else settles a local listen conflict. `library.albums.snapshot` (scope `library:read`) returns every album plus every `libraryRetired` tombstone. All three are additive; the contract id stays `pyxis-rpc-v4`. Payload types live in `rpc/contract_conflicts.rs`; `contract.rs` only gains variants and tag lists. Post-removal records and equivocations stay on the operator socket | Clients and third parties must see and settle conflicts (R10) without shell access, and a client must learn deletions only from explicit tombstones. Cost: three operations more on the wire; a third party that ignores tombstones still sees the old list semantics |
 | D66 | The worker settles a queued session command as `Removed` only when the explicit retirement marker exists (from `session.retired`). A session absent from a list, or `unknownSession` from the core, defers that session's commands with a visible reason and lets other sessions' commands drain | A stale core's list, or another core's, proves nothing (D51). Cost: a command for a session retired while the worker missed the retirement event stays queued and visible until a person clears it |
 
 ---
@@ -2470,6 +2470,20 @@ with one value on both cores until a resolve picks one.
 **Verification:** `cargo test -p pyxis --lib`, `--test federation_library_rows`.
 
 ### U71. Public conflict read and resolve, listen conflict evidence
+
+**Goal:** keep a refused client listen as evidence and replicate it (D58); a listen
+resolve that never changes the count; `account.conflicts.list`,
+`account.conflict.resolve` and `library.albums.snapshot` (D59).
+
+**Test scenarios:** one core, federation off: a refused listen is kept, listed and
+resolved, and the journal keeps one row with the chosen payload; two paired cores: a
+client listen refused because a peer payload arrived first is listed through RPC on both
+cores, resolved on the other core, and counted once everywhere; the stage-1 listen
+conflict resolves through the control socket on both cores; the snapshot names a removed
+album.
+
+**Verification:** `--test conflict_rpc`, `--test federation_conflicts`, `--test
+federation_sync`, `--test listen_rpc`, `just contract-check`.
 
 ### U72. Client worker: explicit tombstones and core retirement
 

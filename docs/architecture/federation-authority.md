@@ -24,8 +24,9 @@ Rules that hold for every domain:
    relay or the internet. Federation runs on background tasks. A network wait never holds
    the ProseQL store lock or the federation state lock.
 2. Opt-in. With `PYXIS_FEDERATION` unset, the core opens no endpoint, writes no federation
-   file and answers every RPC exactly as before. The public RPC contract is unchanged in
-   this stage (`pyxis-rpc-v4`).
+   file and answers every existing RPC exactly as before. Stage 2 adds three operations
+   (`account.conflicts.list`, `account.conflict.resolve`, `library.albums.snapshot`, D59)
+   and keeps the contract id `pyxis-rpc-v4`; a client from 484fac2 never calls them.
 3. Per account. A federated account is an explicit binding of one local account to one
    random 32-byte federated account id (D42). Membership, records, conflicts and
    authorization are per binding. A local account id or name never decides anything.
@@ -115,8 +116,15 @@ the merge rule; the deletion rule; how a conflict is read; the recovery path.
 - Collision: an imported event id already used by another local account on this core is
   not imported (the store refuses cross-account ids). It is listed as a conflict without
   naming the other account.
-- Recovery: none needed for duplicates. A conflict needs a person; a resolution record is
-  future work (stage 2 adds the generic resolve operation).
+- Evidence (D58): a client payload that `listen.events.append` refuses with
+  `listen.eventIdConflict` is first kept in the local `listenConflicts` collection (one row
+  per distinct payload), then the refusal is returned unchanged. Export sends each kept
+  payload as an independent record of its event id, so every member lists it.
+- Recovery (D58): `resolve` writes `{"resolved": <event>}` as a successor of every head.
+  Projection never adds or removes a journal row: a core that holds the id writes a
+  `chosen` row and journal reads show the chosen payload; a core that lacks it appends
+  the chosen payload once. The count for the id stays one. Evidence rows stay, settled.
+  Two concurrent resolutions with different choices are a listed conflict.
 
 ### Local-only collections
 
@@ -133,6 +141,7 @@ the merge rule; the deletion rule; how a conflict is read; the recovery path.
 | `playlistCommandReceipts` | library playlists | local account | Local |
 | `replicaPending`, `replicaBasis` | register edits and projection (D54) | local account | Local; the captured basis of an edit and the last projected value per key |
 | `libraryRetired` | album removal, projection of removals and aliases | local account | Local rows that every core derives from replicated values |
+| `listenConflicts` | `listen.events.append` refusals, resolutions (D58) | local account | Local evidence and chosen payloads; the evidence payloads are exported as listen records |
 
 ### Stage 2: library (M18, D53–D59)
 
@@ -272,9 +281,8 @@ Evidence a federation stage must respect:
   one core's snapshot over another core's rows. Album revisions are core-local and must
   never be compared across cores.
 - A listen that a core rejects with `listen.eventIdConflict` (because a peer's payload
-  for that id arrived first) is reported to the client and dropped from its queue
-  (`listen-sync.ts`). That conflict is explicit, but the client payload is not kept on
-  the server. Follow-up: keep it as conflict evidence (plan Deferred).
+  for that id arrived first) is kept on that core as conflict evidence before the refusal
+  (D58), so the worker may drop it from its queue without losing the payload.
 
 ## Relevant RPCs
 
@@ -285,7 +293,9 @@ Evidence a federation stage must respect:
 | `auth.device.claim` | anyone while one account exists | refused for a bound or joining account (guard) |
 | `auth.device.pair`, `auth.pairing.create`, `auth.token.*` | local | local only |
 | `account.create`, `account.list`, `account.settings.*` | local | settings account scope in stage 2 |
-| `library.*` writes | local principal | stage 2 |
+| `account.conflicts.list`, `account.conflict.resolve` | local principal (`account:read`, `account:admin`) | read the engine's open conflicts for the caller's binding plus local listen evidence; resolve through `Engine::resolve` (D59) |
+| `library.albums.snapshot` | local principal (`library:read`) | every album plus every `libraryRetired` tombstone; clients delete only what it names (D59) |
+| `library.*` writes | local principal | register edits with captured basis (D54), exported after commit |
 | `session.*`, `output.*` | host / local | stage 3; outputs never federate |
 | `plugin.config.*` | local | never federates |
 | `source.*` | local plugins | never federates |
@@ -515,7 +525,8 @@ protocol can replicate a write to a peer that is not reachable before the disk i
 different content while apart (`a_conflicting_listen_is_listed_on_both_cores_and_counted_once`
 in `federation_sync.rs`). Each core keeps the payload it accepted first, counts the event
 once, and lists both payloads with their authors under `conflicts`. Nothing waits; a
-person resolves it later (no resolve operation exists yet).
+person resolves it later through `account.conflict.resolve` or `pyxis federation
+resolve`, on any core, and the count stays one (D58).
 
 ## Readiness before retiring a core
 

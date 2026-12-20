@@ -91,6 +91,10 @@ impl ListenLog {
         }
     }
 
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
+    }
+
     pub fn append_batch(
         &self,
         account: &AccountId,
@@ -207,6 +211,7 @@ impl ListenLog {
         } else {
             None
         };
+        let chosen = self.chosen(account)?;
         let mut events = Vec::new();
         for record in self
             .store
@@ -221,7 +226,7 @@ impl ListenLog {
             {
                 continue;
             }
-            if let Some(event) = event_of(&record) {
+            if let Some(event) = Self::shown(&chosen, &record) {
                 if kinds.is_none_or(|k| k.contains(&JournalKind::from(&event))) {
                     events.push((time, record.id, event));
                 }
@@ -291,6 +296,15 @@ pub fn check_event(event: &JournalEvent) -> Result<(), ListenError> {
     record(event.clone(), "check").map(|_| ())
 }
 
+/// The public id of an event.
+pub(crate) fn id_of(event: &JournalEvent) -> &str {
+    match event {
+        JournalEvent::TrackPlayed(e) => &e.id,
+        JournalEvent::StationSession(e) => &e.id,
+        JournalEvent::Capture(e) => &e.id,
+    }
+}
+
 /// The library commits this write in the same transaction as the album add.
 pub(crate) fn capture_write(
     album_id: &str,
@@ -312,7 +326,7 @@ pub(crate) fn capture_write(
     Store::write(schema::LISTEN_EVENTS, &row.id, &row)
 }
 
-fn event_of(row: &JournalRecord) -> Option<JournalEvent> {
+pub(crate) fn event_of(row: &JournalRecord) -> Option<JournalEvent> {
     Some(match row.kind.as_str() {
         "trackPlayed" => JournalEvent::TrackPlayed(TrackListenInput {
             id: row.id.clone(),

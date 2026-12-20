@@ -147,6 +147,10 @@ async fn main() -> anyhow::Result<()> {
             None
         }
     };
+    let state = match &federation {
+        Some(federation) => state.with_federation(federation.slot()),
+        None => state,
+    };
     let served = api::serve(&settings, state).await;
     drop(federation);
     store.close()?;

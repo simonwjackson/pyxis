@@ -146,9 +146,26 @@ async fn a_conflicting_listen_is_listed_on_both_cores_and_counted_once() {
     let resolved = a
         .control(json!({ "op": "resolve", "account": ACCOUNT, "domain": "listen", "key": id, "choice": choice }))
         .await;
-    // The default hook refuses: the listen domain gains its resolve in U71.
-    let error = resolved.expect_err("the listen domain has no resolve yet");
-    assert!(error.contains("no conflicts to resolve"), "{error}");
+    resolved.expect("the listen domain resolves");
+    // Both cores settle on one payload; the count for the id stays one.
+    let chosen = |events: Vec<serde_json::Value>| -> u64 {
+        assert_eq!(events.len(), 1, "a resolve never changes the count");
+        events[0]["event"]["playedMs"].as_u64().unwrap()
+    };
+    for core in [&a, &b] {
+        eventually("the resolution reaches both cores", || async {
+            let open = core
+                .ok(json!({ "op": "conflicts", "account": ACCOUNT }))
+                .await;
+            open["conflicts"].as_array().unwrap().is_empty()
+                && open["projection"].as_array().unwrap().is_empty()
+        })
+        .await;
+    }
+    assert_eq!(
+        chosen(a.journal_events(ACCOUNT).await),
+        chosen(b.journal_events(ACCOUNT).await)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

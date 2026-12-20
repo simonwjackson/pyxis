@@ -40,6 +40,10 @@ use crate::stream::{self, OutputStreamTokens, StreamService};
 
 pub(crate) const MAX_RPC_BODY_BYTES: usize = 1024 * 1024;
 
+/// Where the federation engine appears once it opens (`Federation::slot`).
+pub type EngineSlot =
+    std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::federation::engine::Engine>>>;
+
 #[derive(Clone)]
 pub struct AppState {
     pub(crate) accounts: Accounts,
@@ -59,6 +63,8 @@ pub struct AppState {
     pub(crate) stations: Stations,
     pub(crate) stream: StreamService,
     pub(crate) allowed_origins: AllowedOrigins,
+    /// The federation engine once it opens; empty with federation off (D41).
+    pub(crate) federation: EngineSlot,
 }
 
 impl AppState {
@@ -139,6 +145,7 @@ impl AppState {
             stations,
             stream,
             allowed_origins: AllowedOrigins::default(),
+            federation: Default::default(),
         })
     }
 
@@ -146,6 +153,12 @@ impl AppState {
     /// passes the operator's setting; the default allows none.
     pub fn with_allowed_origins(mut self, allowed_origins: AllowedOrigins) -> Self {
         self.allowed_origins = allowed_origins;
+        self
+    }
+
+    /// Let RPC read and settle federated conflicts once the engine opens.
+    pub fn with_federation(mut self, slot: EngineSlot) -> Self {
+        self.federation = slot;
         self
     }
 }

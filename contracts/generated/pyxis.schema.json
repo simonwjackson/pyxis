@@ -183,6 +183,54 @@
           "properties": {
             "_tag": {
               "type": "string",
+              "const": "account.conflicts.list"
+            },
+            "payload": {
+              "$ref": "#/$defs/EmptyRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "account.conflict.resolve"
+            },
+            "payload": {
+              "$ref": "#/$defs/ConflictResolveRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "library.albums.snapshot"
+            },
+            "payload": {
+              "$ref": "#/$defs/EmptyRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
               "const": "session.retire"
             },
             "payload": {
@@ -1079,6 +1127,27 @@
       "required": [
         "expectedRevision",
         "sourcePriority"
+      ]
+    },
+    "ConflictResolveRequest": {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "choice": {
+          "description": "An alternative id from `account.conflicts.list`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "domain",
+        "key",
+        "choice"
       ]
     },
     "SessionIdRequest": {
@@ -3037,6 +3106,54 @@
           "properties": {
             "_tag": {
               "type": "string",
+              "const": "account.conflicts.list"
+            },
+            "outcome": {
+              "$ref": "#/$defs/ConflictsListOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "account.conflict.resolve"
+            },
+            "outcome": {
+              "$ref": "#/$defs/ConflictResolveOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "library.albums.snapshot"
+            },
+            "outcome": {
+              "$ref": "#/$defs/LibrarySnapshotOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
               "const": "session.retire"
             },
             "outcome": {
@@ -4470,6 +4587,521 @@
             "value"
           ]
         }
+      ]
+    },
+    "ConflictsListOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RpcConflict"
+              }
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RpcConflict": {
+      "description": "One unresolved key of a replicated or local domain.",
+      "type": "object",
+      "properties": {
+        "domain": {
+          "description": "`library`, `listen`, or a later domain.",
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "alternatives": {
+          "description": "Empty when the conflict cannot be settled by a choice (an id another local\naccount holds).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RpcConflictAlternative"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "domain",
+        "key",
+        "reason",
+        "alternatives"
+      ]
+    },
+    "RpcConflictAlternative": {
+      "description": "One value a conflict can be settled on.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Stable on every core: name it in `account.conflict.resolve`.",
+          "type": "string"
+        },
+        "author": {
+          "description": "The core (node id) that wrote it, when it came from a peer record.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "description": "The domain's value as JSON.",
+          "$ref": "#/$defs/PluginValue"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "value"
+      ]
+    },
+    "ConflictResolveOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "resolved"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcConflictResolution"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "No open conflict has that domain and key on this core.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "description": "The alternatives changed since they were read, or the choice names none of them.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "rejected"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RpcConflictResolution": {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "resolved": {
+          "description": "The id of the value written as the successor of every alternative.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "domain",
+        "key",
+        "resolved"
+      ]
+    },
+    "LibrarySnapshotOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcLibrarySnapshot"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RpcLibrarySnapshot": {
+      "description": "The library as one core holds it: every album, and an explicit tombstone for every id\nthat left. A client deletes only what `retired` names, never what `albums` omits.",
+      "type": "object",
+      "properties": {
+        "albums": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RpcLibraryAlbum"
+          }
+        },
+        "retired": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RpcRetiredId"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "albums",
+        "retired"
+      ]
+    },
+    "RpcLibraryAlbum": {
+      "type": "object",
+      "properties": {
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "artist": {
+          "type": "string"
+        },
+        "year": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "artworkUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "addedAt": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "tracks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RpcLibraryTrack"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "tags",
+        "id",
+        "title",
+        "artist",
+        "addedAt",
+        "revision",
+        "tracks"
+      ]
+    },
+    "RpcLibraryTrack": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "artist": {
+          "type": "string"
+        },
+        "durationMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "trackNumber": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "artworkUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "playableFormat": {
+          "description": "Read when the album is read. A fidelity upgrade can change it without a new album\nrevision, so a stored copy can be older than `/stream`.",
+          "$ref": "#/$defs/RpcPlayableFormat"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "artist",
+        "revision",
+        "playableFormat"
+      ]
+    },
+    "RpcPlayableFormat": {
+      "description": "The format that `/stream/:trackId` serves for a track, as Pyxis knows it when it answers.\n\nPyxis takes it from the candidate that `/stream` picks and from the same format record\nthat sets `/stream`'s `Content-Type`. A source plugin states a remote format only when\n`/stream` resolves the track, so a remote track is `atFetch` and Pyxis does not guess.\nThe statement is about the candidate it names. `/stream` names the candidate it served in\n`x-pyxis-candidate-id`, so a client can see when a better candidate arrived in between.",
+      "oneOf": [
+        {
+          "description": "Pyxis holds the bytes and their format. `/stream` sends `contentType`.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "known"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcKnownFormat"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "The source states the format only when `/stream` resolves the track. Read it from\n`/stream`'s `Content-Type`.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "atFetch"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcPlayableCandidate"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "Pyxis holds the bytes but has no format record for them. `/stream` sends\n`application/octet-stream`.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unrecorded"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcPlayableCandidate"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "No candidate can play the track now, so `/stream` answers `stream.unavailable`.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        }
+      ]
+    },
+    "RpcKnownFormat": {
+      "type": "object",
+      "properties": {
+        "candidateId": {
+          "type": "string"
+        },
+        "format": {
+          "description": "The recorded format, for example `flac`, `mp3` or yt-dlp's `webm/opus`.",
+          "type": "string"
+        },
+        "contentType": {
+          "description": "The media type `/stream` sends as `Content-Type` for this candidate.",
+          "type": "string"
+        },
+        "fidelity": {
+          "$ref": "#/$defs/RpcFidelity"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "candidateId",
+        "format",
+        "contentType",
+        "fidelity"
+      ]
+    },
+    "RpcFidelity": {
+      "type": "object",
+      "properties": {
+        "lossless": {
+          "type": "boolean"
+        },
+        "bitrateKbps": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "sampleRateHz": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "lossless"
+      ]
+    },
+    "RpcPlayableCandidate": {
+      "type": "object",
+      "properties": {
+        "candidateId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "candidateId"
+      ]
+    },
+    "RpcRetiredId": {
+      "description": "An album or track id that left the library: removed, or merged into `successor`.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "`album` or `track`.",
+          "type": "string"
+        },
+        "successor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retiredAt": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "retiredAt"
       ]
     },
     "SessionRetireOutcome": {
@@ -5925,141 +6557,6 @@
         "playableFormat"
       ]
     },
-    "RpcPlayableFormat": {
-      "description": "The format that `/stream/:trackId` serves for a track, as Pyxis knows it when it answers.\n\nPyxis takes it from the candidate that `/stream` picks and from the same format record\nthat sets `/stream`'s `Content-Type`. A source plugin states a remote format only when\n`/stream` resolves the track, so a remote track is `atFetch` and Pyxis does not guess.\nThe statement is about the candidate it names. `/stream` names the candidate it served in\n`x-pyxis-candidate-id`, so a client can see when a better candidate arrived in between.",
-      "oneOf": [
-        {
-          "description": "Pyxis holds the bytes and their format. `/stream` sends `contentType`.",
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "known"
-            },
-            "value": {
-              "$ref": "#/$defs/RpcKnownFormat"
-            }
-          },
-          "required": [
-            "status",
-            "value"
-          ]
-        },
-        {
-          "description": "The source states the format only when `/stream` resolves the track. Read it from\n`/stream`'s `Content-Type`.",
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "atFetch"
-            },
-            "value": {
-              "$ref": "#/$defs/RpcPlayableCandidate"
-            }
-          },
-          "required": [
-            "status",
-            "value"
-          ]
-        },
-        {
-          "description": "Pyxis holds the bytes but has no format record for them. `/stream` sends\n`application/octet-stream`.",
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "unrecorded"
-            },
-            "value": {
-              "$ref": "#/$defs/RpcPlayableCandidate"
-            }
-          },
-          "required": [
-            "status",
-            "value"
-          ]
-        },
-        {
-          "description": "No candidate can play the track now, so `/stream` answers `stream.unavailable`.",
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "unavailable"
-            }
-          },
-          "required": [
-            "status"
-          ]
-        }
-      ]
-    },
-    "RpcKnownFormat": {
-      "type": "object",
-      "properties": {
-        "candidateId": {
-          "type": "string"
-        },
-        "format": {
-          "description": "The recorded format, for example `flac`, `mp3` or yt-dlp's `webm/opus`.",
-          "type": "string"
-        },
-        "contentType": {
-          "description": "The media type `/stream` sends as `Content-Type` for this candidate.",
-          "type": "string"
-        },
-        "fidelity": {
-          "$ref": "#/$defs/RpcFidelity"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "candidateId",
-        "format",
-        "contentType",
-        "fidelity"
-      ]
-    },
-    "RpcFidelity": {
-      "type": "object",
-      "properties": {
-        "lossless": {
-          "type": "boolean"
-        },
-        "bitrateKbps": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
-        },
-        "sampleRateHz": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "lossless"
-      ]
-    },
-    "RpcPlayableCandidate": {
-      "type": "object",
-      "properties": {
-        "candidateId": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "candidateId"
-      ]
-    },
     "SourceReadOutcome4": {
       "oneOf": [
         {
@@ -6533,117 +7030,6 @@
             "value"
           ]
         }
-      ]
-    },
-    "RpcLibraryAlbum": {
-      "type": "object",
-      "properties": {
-        "tags": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "id": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "artist": {
-          "type": "string"
-        },
-        "year": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
-        },
-        "artworkUrl": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "addedAt": {
-          "type": "string"
-        },
-        "revision": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "tracks": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/RpcLibraryTrack"
-          }
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "tags",
-        "id",
-        "title",
-        "artist",
-        "addedAt",
-        "revision",
-        "tracks"
-      ]
-    },
-    "RpcLibraryTrack": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "artist": {
-          "type": "string"
-        },
-        "durationMs": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
-        },
-        "trackNumber": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
-        },
-        "artworkUrl": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "revision": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "playableFormat": {
-          "description": "Read when the album is read. A fidelity upgrade can change it without a new album\nrevision, so a stored copy can be older than `/stream`.",
-          "$ref": "#/$defs/RpcPlayableFormat"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "title",
-        "artist",
-        "revision",
-        "playableFormat"
       ]
     },
     "TracksGetOutcome": {

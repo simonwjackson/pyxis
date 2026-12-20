@@ -20,6 +20,14 @@ use super::domain::{Basis, Domain, DomainError, Export, Head, Projection};
 
 pub const DOMAIN: &str = "listen";
 
+/// A person's choice among the payloads of one event id (D58): a successor of every head.
+/// It never adds a journal row, so the count for the id stays one.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Resolution {
+    pub resolved: JournalEvent,
+}
+
 pub struct ListenDomain {
     log: ListenLog,
 }
@@ -52,7 +60,7 @@ impl Domain for ListenDomain {
     }
 
     fn export(&self, account: &AccountId) -> Result<Vec<Export>, DomainError> {
-        Ok(self
+        let mut out: Vec<Export> = self
             .log
             .all_events(account)
             .map_err(failure)?
@@ -62,10 +70,25 @@ impl Domain for ListenDomain {
                 value: canonical(event),
                 basis: Basis::Independent,
             })
-            .collect())
+            .collect();
+        // A client payload the core refused is evidence every member should see.
+        for (key, value) in self.log.evidence(account).map_err(failure)? {
+            out.push(Export {
+                key,
+                value,
+                basis: Basis::Independent,
+            });
+        }
+        Ok(out)
     }
 
     fn validate(&self, key: &str, value: &[u8]) -> Result<(), DomainError> {
+        if let Ok(resolution) = serde_json::from_slice::<Resolution>(value) {
+            if serde_json::to_vec(&resolution).expect("resolution serializes") != value {
+                return Err(DomainError::new("listen resolution is not canonical"));
+            }
+            return self.validate(key, &canonical(&resolution.resolved));
+        }
         let event: JournalEvent = serde_json::from_slice(value)
             .map_err(|_| DomainError::new("listen value is not a journal event"))?;
         if canonical(&event) != value {
@@ -83,6 +106,9 @@ impl Domain for ListenDomain {
         key: &str,
         heads: &[Head],
     ) -> Result<Projection, DomainError> {
+        if let Some(outcome) = self.project_resolution(account, key, heads)? {
+            return Ok(outcome);
+        }
         let mut values: Vec<&[u8]> = heads.iter().map(|head| head.value.as_slice()).collect();
         values.sort();
         values.dedup();
@@ -140,6 +166,58 @@ impl Domain for ListenDomain {
                 }
             })
             .collect()
+    }
+    fn resolve(
+        &self,
+        _account: &AccountId,
+        _key: &str,
+        heads: &[Head],
+        choice: &str,
+    ) -> Result<Vec<u8>, DomainError> {
+        let chosen = heads
+            .iter()
+            .find(|h| super::domain::alternative_id(&h.value) == choice)
+            .ok_or_else(|| DomainError::new("no such alternative"))?;
+        if serde_json::from_slice::<Resolution>(&chosen.value).is_ok() {
+            return Ok(chosen.value.clone());
+        }
+        let resolved: JournalEvent = serde_json::from_slice(&chosen.value)
+            .map_err(|_| DomainError::new("listen value is not a journal event"))?;
+        Ok(serde_json::to_vec(&Resolution { resolved }).expect("resolution serializes"))
+    }
+}
+
+impl ListenDomain {
+    /// A resolution head settles the id on its payload: the journal keeps its one row and
+    /// reads show the chosen payload. `None`: no resolution among the heads.
+    fn project_resolution(
+        &self,
+        account: &AccountId,
+        key: &str,
+        heads: &[Head],
+    ) -> Result<Option<Projection>, DomainError> {
+        let mut chosen: Vec<JournalEvent> = heads
+            .iter()
+            .filter_map(|h| serde_json::from_slice::<Resolution>(&h.value).ok())
+            .map(|r| r.resolved)
+            .collect();
+        chosen.sort_by_key(canonical);
+        chosen.dedup();
+        let Some(first) = chosen.first().cloned() else {
+            return Ok(None);
+        };
+        if self.log.event(account, key).map_err(failure)?.is_some() {
+            self.log
+                .choose(account, key, &first, "federation")
+                .map_err(failure)?;
+        } else {
+            self.append_one(account, key, first, false)?;
+        }
+        Ok(Some(if chosen.len() > 1 {
+            Projection::Conflict(format!("event {key} was resolved differently on two cores"))
+        } else {
+            Projection::Applied
+        }))
     }
 }
 

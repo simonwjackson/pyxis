@@ -40,6 +40,7 @@ pub const FIDELITY_UPGRADE_JOBS: &str = "fidelityUpgradeJobs";
 pub const REPLICA_BASIS: &str = "replicaBasis";
 pub const REPLICA_PENDING: &str = "replicaPending";
 pub const LIBRARY_RETIRED: &str = "libraryRetired";
+pub const LISTEN_CONFLICTS: &str = "listenConflicts";
 
 fn field(name: &str, schema: SchemaNode) -> StructField {
     StructField {
@@ -514,6 +515,20 @@ pub fn library_retired() -> CollectionDescriptor {
     ))
 }
 
+/// Local. Client payloads refused with `listen.eventIdConflict`, kept as evidence, and
+/// explicit resolutions of an event id (D58). Never changes the journal count.
+pub fn listen_conflicts() -> CollectionDescriptor {
+    added_after_m1(scoped(
+        LISTEN_CONFLICTS,
+        vec![
+            field("eventId", SchemaNode::Str),
+            field("kind", SchemaNode::Str),
+            field("payload", SchemaNode::Str),
+            field("receivedAt", SchemaNode::Str),
+        ],
+    ))
+}
+
 /// Every collection the runtime opens.
 pub fn all() -> Vec<CollectionDescriptor> {
     vec![
@@ -542,5 +557,6 @@ pub fn all() -> Vec<CollectionDescriptor> {
         replica_basis(),
         replica_pending(),
         library_retired(),
+        listen_conflicts(),
     ]
 }
