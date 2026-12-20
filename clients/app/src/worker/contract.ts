@@ -112,9 +112,17 @@ export interface WorkerCoreGrant {
 }
 export type WorkerSession = RpcSession & { readonly id: string }
 
+/// The core a cached session row was last listed by, and whether that core hosts it
+/// (`session-listing.ts`). Private to the worker store.
+export interface SessionListing {
+  readonly core: string
+  readonly hosted: boolean
+}
+
 /** Private to the worker store. Optimistic playback revisions cannot order core timer updates. */
 export type StoredWorkerSession = WorkerSession & {
   readonly timerAuthority?: Pick<WorkerSession, "revision" | "sleepTimer">
+  readonly listing?: SessionListing
 }
 
 export type WorkerSessionEventResult =
@@ -302,9 +310,12 @@ export interface WorkerDatabase {
   /// Reserve before issuing session.list. Pass its token back under the refreshed lock.
   beginSessionList(): Promise<string>
   /// A superseded pull is not a basis for either cache updates or outbox replay.
+  /// `hostedElsewhere`: the listed sessions the core shows as views of other cores. A row
+  /// the list omits goes only when this core listed it before and hosts it (D83).
   applyRemoteSessions(
     sessions: readonly WorkerSession[],
     fence: string,
+    hostedElsewhere?: ReadonlySet<string>,
   ): Promise<number | "superseded">
   /// Apply one realtime snapshot under the caller's account-fenced lock. Preserve queued
   /// host intent and newer local revisions; never remove unrelated sessions or read albums.

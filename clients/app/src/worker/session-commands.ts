@@ -6,6 +6,7 @@ import type { RpcSessionCommand } from "../../../../contracts/generated/pyxis"
 import { canonicalJson } from "./canonical-json"
 import {
   SESSION_CHANGED_DURING_CONFIRMATION,
+  type SessionListing,
   type StoredWorkerSession,
   type WorkerEngine,
   type WorkerOutboxEntry,
@@ -19,6 +20,7 @@ import type { SessionRows } from "./session-rows"
 export type TimerAuthority = NonNullable<StoredWorkerSession["timerAuthority"]>
 export function publicSession({
   timerAuthority: _private,
+  listing: _listing,
   ...session
 }: StoredWorkerSession): WorkerSession {
   return session
@@ -72,12 +74,15 @@ export function replayPending(
     : next
 }
 
+/// Store one session row. Its listing (D83) is kept unless a new list gives one.
 export async function storeSession(
   engine: WorkerEngine,
   session: WorkerSession,
   timerAuthority: TimerAuthority,
+  listing?: SessionListing,
 ): Promise<WorkerSession> {
-  await engine.sessions.upsert({ ...session, timerAuthority })
+  const kept = listing ?? (await engine.sessions.findById(session.id))?.listing
+  await engine.sessions.upsert({ ...session, timerAuthority, ...(kept ? { listing: kept } : {}) })
   return session
 }
 

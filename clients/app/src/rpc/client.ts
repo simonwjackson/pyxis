@@ -11,6 +11,7 @@ import type {
   RpcConflict,
   RpcLibraryAlbum,
   RpcLibrarySnapshot,
+  RpcPeerSession,
   RpcSession,
   RpcSessionCommand,
 } from "../../../../contracts/generated/pyxis"
@@ -46,6 +47,9 @@ export interface WorkerRpc {
   /// Open conflicts of the account (`account.conflicts.list`).
   listConflicts?(): Promise<readonly RpcConflict[]>
   listSessions(): Promise<readonly RpcSession[]>
+  /// Views of other cores' sessions (`session.peers.list`). Throws an RpcError with code
+  /// `request.unknownOperation` on a core that predates it.
+  listPeerSessions?(): Promise<readonly RpcPeerSession[]>
   runSessionCommand(
     sessionId: string,
     command: RpcSessionCommand,
@@ -200,6 +204,21 @@ export function createWorkerRpc(config: WorkerRpcConfig): WorkerRpc {
         throw new RpcError("session list was not an array", true)
       }
       return outcome.value.map(session)
+    },
+
+    async listPeerSessions() {
+      const envelope = await call({ _tag: "session.peers.list", payload: {} })
+      const outcome = outcomeOf(envelope, "session.peers.list")
+      if (outcome.status !== "ready") throw failure(outcome, "peer session list")
+      if (!Array.isArray(outcome.value)) {
+        throw new RpcError("peer session list was not an array", true)
+      }
+      return outcome.value.map((view) => {
+        if (!isRecord(view) || typeof view.hostCore !== "string") {
+          throw new RpcError("peer session was missing its host core", true)
+        }
+        return { ...(view as unknown as RpcPeerSession), session: session(view.session) }
+      })
     },
 
     async runSessionCommand(sessionId, command, commandId) {

@@ -47,6 +47,7 @@ import {
   type TimerAuthority,
   withTimer,
 } from "./session-commands"
+import { absenceProvesGone, listingCore, listingOf, sameListing } from "./session-listing"
 import { normalizeSessionModes } from "./session-local"
 import { SessionRows } from "./session-rows"
 import { settleOutbox } from "./sync-settlement"
@@ -369,13 +370,18 @@ class LocalWorkerDatabase implements WorkerDatabase {
   async applyRemoteSessions(
     sessions: readonly WorkerSession[],
     fence: string,
+    hostedElsewhere: ReadonlySet<string> = new Set(),
   ): Promise<number | "superseded"> {
     return this.sessionRows.exclusive(async () => {
       if (!fence || fence !== (await this.sessionListToken())) return "superseded"
-      return this.applyList(sessions)
+      return this.applyList(sessions, hostedElsewhere)
     })
   }
-  private async applyList(sessions: readonly WorkerSession[]): Promise<number> {
+  private async applyList(
+    sessions: readonly WorkerSession[],
+    elsewhere: ReadonlySet<string>,
+  ): Promise<number> {
+    const core = listingCore((await this.settings()).coreOrigin)
     const [outbox, existing] = await Promise.all([this.engine.outbox.all(), this.sessionRows.all()])
     const queued = new Set(
       outbox
@@ -408,8 +414,20 @@ class LocalWorkerDatabase implements WorkerDatabase {
       await this.storeLiveSession(session, false)
       count += 1
     }
+    // Every listed row records who listed it and whether that core hosts it, also when its
+    // body did not change (a rebind, a view that became a local session). Rows with queued
+    // intent are left as they are, as above; a later pull records them.
+    for (const session of sessions) {
+      if (queued.has(session.id)) continue
+      const listing = listingOf(core, elsewhere, session.id)
+      const row = await this.engine.sessions.findById(session.id)
+      if (row !== undefined && !sameListing(row.listing, listing)) {
+        await this.engine.sessions.upsert({ ...row, listing })
+      }
+    }
+    // Absence proves a session gone only for a row this core listed and hosts (D83).
     for (const local of existing) {
-      if (remoteIds.has(local.id)) continue
+      if (remoteIds.has(local.id) || !absenceProvesGone(local, core)) continue
       await this.engine.sessions.delete(local.id)
       count += 1
     }

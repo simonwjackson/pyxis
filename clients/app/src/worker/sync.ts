@@ -110,7 +110,7 @@ async function pullSessions(
   } catch (cause) {
     return pullFailure(cause)
   }
-  const count = await database.applyRemoteSessions(remote, fence)
+  const count = await database.applyRemoteSessions(remote, fence, await peerViews(rpc, remote))
   // Do not drain pending commands against a list we discarded.
   if (count === "superseded") return { count: 0, offline: false, authRequired: false }
   return {
@@ -118,6 +118,23 @@ async function pullSessions(
     offline: false,
     authRequired: false,
     remote: new Map(remote.map((row) => [row.id, row])),
+  }
+}
+
+/// The listed sessions the core shows as views of other cores (D83). A core from before
+/// stage 3 answers `request.unknownOperation` and hosts every session it lists. When the
+/// views cannot be read, every listed session counts as hosted elsewhere for this pull, so
+/// the pull removes no cached row.
+async function peerViews(
+  rpc: WorkerRpc,
+  listed: readonly RpcSession[],
+): Promise<ReadonlySet<string>> {
+  if (rpc.listPeerSessions === undefined) return new Set()
+  try {
+    return new Set((await rpc.listPeerSessions()).map((view) => view.session.id))
+  } catch (cause) {
+    if (rpcFailure(cause).code === "request.unknownOperation") return new Set()
+    return new Set(listed.map((session) => session.id))
   }
 }
 

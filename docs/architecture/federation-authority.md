@@ -475,6 +475,12 @@ Evidence a federation stage must respect, and what stage 2 changed (D59):
   also publishes when it projects a host's tombstone) settles it as `Removed`; an absent or
   unknown session defers its own commands with a visible reason while other sessions'
   commands drain.
+- Cached session rows (D83): a session list that omits a cached session removes it only
+  when the row was listed by the core this database is bound to and that core hosts it
+  (not a view in its `session.peers.list`). A row hosted elsewhere, or learned from the
+  core this database was bound to before `rebindCore`, stays until its explicit
+  `session.retired` marker. Views of a removed host stay listed by the core (D69), so no
+  removal marker is needed. When the views cannot be read, the pull removes no row.
 - Revisions are core-local and never compared across cores. A worker database is bound
   to one core (`coreOrigin`) and one federated account (`federatedAccount`, from the
   snapshot); a pull from a core of another federated account is refused and applies

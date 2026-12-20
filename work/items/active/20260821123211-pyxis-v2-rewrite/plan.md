@@ -140,12 +140,9 @@ everything provider-shaped lives at the edge behind a plugin protocol.
   permitted original whether or not its track is in the library; a copy waits for its
   track to reach this core's library before a listing shows it, but `/stream` serves it
   at once; provider-ranking versus local copies is Simon's open question (D75).
-- **Stage 2 integration findings (not fixed).** Found while merging library, sessions and
-  media. (1) Media of an aliased track: fixed (D82). (2) The worker deletes a cached session row
-  that a successful `session.list` omits (`database.ts` `applyList`, unchanged since
-  484fac2): a deletion inferred from absence in client cache. Queued commands survive
-  (D66), the session's local projection does not. Follow-up: drop a row only on
-  `session.retired`, as the outbox does.
+- **Stage 2 integration findings.** Found while merging library, sessions and media, both
+  fixed: media of an aliased track (D82) and the worker's absence-inferred deletion of
+  cached session rows (D83).
 - **D5 holds per core only (M17).** "Append-only merges trivially" is true inside one core
   because the store refuses a second payload for an id. Across cores the same event id can
   carry two payloads; D48 adds the conflict rule.
@@ -444,6 +441,7 @@ Settled. Do not re-open without the user asking.
 | D80 | The pause file (`PYXIS_FEDERATION_PAUSE_FILE`, D60 test setting) pauses the media mirror too: while it exists no media pass starts, as no sync round starts, and incoming byte requests are refused with every other incoming connection | Found when the sessions and media branches were integrated: a paused core kept fetching bytes from its peers, so a partition made with the pause file was not one for media. Cost: none outside tests; a transfer already in its turn finishes that turn |
 | D81 | Membership evidence a core sends (a joiner's bundle, a refused peer's removal proof) is every membership record it holds: its log's and the checked records it learned outside the log (`bootstrap`), through `Binding::membership_records` | A core that paired and lost its inviter before any sync round holds the inviter's records only from pairing; its log-only bundle could not prove the joiner's admission, so the joiner waited for ever (seen as `an_admission_by_a_removed_member_is_never_accepted` timing out, 10 of 32 parallel runs). Turning a core off for good must not stop the others from pairing. Cost: none; every record is signed and checked again by the receiver |
 | D82 | One function maps an old album or track id to its canonical id: `db::aliases` (successors of `libraryRetired` rows), below the library and media. Alias projection points candidates and media files at the canonical track, also on a core that never held the old track. The media mirror reads every manifest, withdrawal and held record through the reading core's track aliases and never rewrites a signed record; a copy is published on the canonical track. Per (origin, version) the first manifest is the offer | After two cores merged one album, a permitted file imported for a losing track was copied under the old id: the copy never attached to the canonical track, the survivor could not play it and readiness called the track `missing` (`a_copy_of_an_aliased_track_plays_on_its_canonical_track_after_its_core_is_gone`). Cost: an origin re-announces such a version under the canonical track, one more manifest record per aliased file |
+| D83 | The worker removes a cached session row that a successful list omits only when the bound core listed it before and hosts it; each row records the core that last listed it and whether that core showed it as a view (`session.peers.list`). Every other row (a view of another core's session, or a row learned from the core before `rebindCore`) stays until its `session.retired` marker. A core that predates the peers list hosts everything it lists; an unreadable peers list removes nothing that pull | A stale list or a survivor's list proved nothing (D51), yet `applyList` deleted every omitted row, so a rebind lost the cached sessions of the retired core while their commands stayed queued (`session-cache.test.ts`). Cost: one more RPC per session pull; a row of a session retired while the worker missed `session.retired` stays until a person clears it, as its commands do (D66) |
 
 ---
 
