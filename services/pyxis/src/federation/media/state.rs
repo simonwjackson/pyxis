@@ -1,0 +1,147 @@
+//! In-memory routing hints and counters of the media mirror. None of this is a fact: a
+//! restart forgets it, and the next pass learns it again. Times are monotonic and only
+//! decide whom to ask first; they never order records.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
+
+use iroh::endpoint::Connection;
+use serde_json::{json, Value};
+
+use crate::db::store::AccountId;
+use crate::federation::records::NodeId;
+
+use super::transfer::REJECT_FOR;
+use super::MediaMirror;
+
+const REJECTIONS_SHOWN: usize = 32;
+
+#[derive(Default)]
+pub(crate) struct MirrorState {
+    connections: BTreeMap<NodeId, Connection>,
+    backoff: BTreeMap<NodeId, Instant>,
+    rejected: BTreeMap<(NodeId, String), (Instant, &'static str)>,
+    served_bytes: u64,
+    resumed_bytes: u64,
+    published: u64,
+    refused: BTreeMap<&'static str, u64>,
+}
+
+impl MediaMirror {
+    fn with<R>(&self, f: impl FnOnce(&mut MirrorState) -> R) -> R {
+        f(&mut self.state.lock().expect("media mirror state poisoned"))
+    }
+
+    pub(crate) fn cached_connection(&self, peer: &NodeId) -> Option<Connection> {
+        self.with(|s| {
+            s.connections
+                .get(peer)
+                .filter(|c| c.close_reason().is_none())
+                .cloned()
+        })
+    }
+
+    pub(crate) fn cache_connection(&self, peer: NodeId, connection: Connection) {
+        self.with(|s| s.connections.insert(peer, connection));
+    }
+
+    pub(crate) fn forget_connection(&self, peer: &NodeId, connection: &Connection) {
+        self.with(|s| {
+            if s.connections
+                .get(peer)
+                .is_some_and(|c| c.stable_id() == connection.stable_id())
+            {
+                s.connections.remove(peer);
+            }
+        });
+        connection.close(0u32.into(), b"silent");
+    }
+
+    /// Close outgoing media connections to peers that are members of no binding.
+    pub(crate) fn keep_peers(&self, members: &BTreeSet<NodeId>) {
+        self.with(|s| {
+            s.connections.retain(|peer, connection| {
+                let keep = members.contains(peer);
+                if !keep {
+                    connection.close(0u32.into(), b"revoked");
+                }
+                keep
+            })
+        });
+    }
+
+    pub(crate) fn back_off(&self, peer: NodeId) {
+        self.with(|s| s.backoff.insert(peer, Instant::now()));
+    }
+
+    pub(crate) fn reject(&self, peer: NodeId, version: &str, reason: &'static str) {
+        tracing::warn!(%peer, %version, %reason, "refused a media offer");
+        self.with(|s| {
+            s.rejected
+                .insert((peer, version.to_string()), (Instant::now(), reason))
+        });
+    }
+
+    /// Whether to skip this holder for this version now.
+    pub(crate) fn skipped(
+        &self,
+        peer: &NodeId,
+        version: &str,
+        back_off: std::time::Duration,
+    ) -> bool {
+        self.with(|s| {
+            let backing = s
+                .backoff
+                .get(peer)
+                .is_some_and(|at| at.elapsed() < back_off);
+            let rejected = s
+                .rejected
+                .get(&(*peer, version.to_string()))
+                .is_some_and(|(at, _)| at.elapsed() < REJECT_FOR);
+            backing || rejected
+        })
+    }
+
+    pub(crate) fn note_served(&self, bytes: u64) {
+        self.with(|s| s.served_bytes += bytes);
+    }
+
+    pub(crate) fn note_resumed(&self, from: u64) {
+        self.with(|s| s.resumed_bytes += from);
+    }
+
+    pub(crate) fn note_published(&self) {
+        self.with(|s| s.published += 1);
+    }
+
+    pub(crate) fn note_refused(&self, reason: &'static str) {
+        self.with(|s| *s.refused.entry(reason).or_default() += 1);
+    }
+
+    /// Counters, rejections and the partial files of one account, for `media`.
+    pub(crate) fn describe_transfers(&self, local: &AccountId, status: &mut Value) {
+        let partials: Vec<Value> = std::fs::read_dir(self.media.mirror_partials(local))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| {
+                json!({
+                    "name": entry.file_name().to_string_lossy(),
+                    "bytes": entry.metadata().map_or(0, |m| m.len()),
+                })
+            })
+            .collect();
+        self.with(|s| {
+            status["transfers"] = json!({
+                "servedBytes": s.served_bytes,
+                "resumedFromBytes": s.resumed_bytes,
+                "published": s.published,
+                "refused": s.refused,
+                "rejected": s.rejected.iter().take(REJECTIONS_SHOWN).map(|((peer, version), (_, reason))| {
+                    json!({ "holder": peer.to_string(), "version": version, "reason": reason })
+                }).collect::<Vec<_>>(),
+                "partials": partials,
+            });
+        });
+    }
+}

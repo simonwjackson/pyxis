@@ -140,6 +140,18 @@ impl Core {
         self.child.is_some()
     }
 
+    /// Send a signal by name (`STOP`, `CONT`) to the running process: `STOP` makes a core
+    /// that hangs without closing a single socket.
+    pub fn signal(&self, name: &str) {
+        let pid = self.child.as_ref().expect("core runs").id();
+        let status = Command::new("kill")
+            .arg(format!("-{name}"))
+            .arg(pid.to_string())
+            .status()
+            .expect("run kill");
+        assert!(status.success(), "kill -{name} {pid}");
+    }
+
     /// Delete the whole state directory: the destroyed-disk case.
     pub fn destroy(&mut self) {
         self.kill();

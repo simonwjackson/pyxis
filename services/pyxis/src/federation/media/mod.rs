@@ -4,6 +4,9 @@
 //! - [`values`]: the four record values and their canonical form.
 //! - [`plan`]: what those records say from this core's point of view (pure).
 //! - [`readiness`]: the two readiness checks that media owns.
+//! - [`channel`]: the byte channel, holder side; `fetch`: one request, receiver side.
+//! - [`transfer`]: the mirror pass: settle, fetch, verify, publish.
+//! - `state`: in-memory routing hints and counters; [`config`]: its settings.
 //!
 //! The domain exports, for every media file row of a bound account:
 //! - an original whose provenance and permission allow it, while ready: a manifest and a
@@ -16,9 +19,14 @@
 //! with two values is a conflict. It has no resolution: a resolving core would become the
 //! author of a manifest for bytes it never made, so the default `resolve` refuses (D72).
 
+pub mod channel;
+pub mod config;
+mod fetch;
 mod operator;
 pub mod plan;
 mod readiness;
+mod state;
+pub mod transfer;
 pub mod values;
 
 use std::collections::BTreeSet;
@@ -35,11 +43,15 @@ pub const DOMAIN: &str = "media";
 
 pub struct MediaMirror {
     pub(crate) media: Media,
+    state: std::sync::Mutex<state::MirrorState>,
 }
 
 impl MediaMirror {
     pub fn new(media: Media) -> Self {
-        MediaMirror { media }
+        MediaMirror {
+            media,
+            state: Default::default(),
+        }
     }
 }
 

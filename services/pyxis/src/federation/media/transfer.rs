@@ -1,0 +1,344 @@
+//! The mirror pass (D74): settle copies, then fetch, verify and publish what is wanted.
+//!
+//! Every interval, for each bound account where this core is a member:
+//! 1. Settle (blocking pool): release copies of withdrawn versions and stale copies whose
+//!    replacement is published here; drop partials of versions nobody wants any more; list
+//!    the current offers this core lacks, each with its holders (origin first).
+//! 2. For each wanted offer, at most [`PER_PASS`] and the turn's byte budget, ask holders in
+//!    order. A partial is resumed from its length. A refusal or an unreachable holder moves
+//!    on to the next; a holder that sent a wrong proof or wrong bytes is not asked again for
+//!    that version for [`REJECT_FOR`].
+//! 3. After the last byte (blocking pool): check length and digest against the origin's
+//!    manifest; check again that this core is a member and that the offer is still current
+//!    with the same proof; only then publish atomically (`media::copies`) and release the
+//!    copy it replaces. The replaced copy stays playable until that moment.
+//!
+//! Nothing here holds a lock across a network wait, and playback never waits for a pass.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio_util::sync::CancellationToken;
+
+use crate::db::store::AccountId;
+use crate::federation::engine::{Engine, Fault};
+use crate::federation::records::{AccountKey, NodeId};
+use crate::media::{CopyInput, MediaFileStatus, Provenance};
+
+use super::fetch::{fetch, Fetched};
+use super::plan::{plan, Offer, VersionId};
+
+/// Offers one pass works on per account.
+const PER_PASS: usize = 4;
+/// How long a holder that sent a wrong proof or wrong bytes is skipped for that version.
+pub const REJECT_FOR: Duration = Duration::from_secs(600);
+/// How many intervals an unreachable holder is skipped for: 20 s at the default 2 s.
+pub const BACK_OFF_INTERVALS: u32 = 10;
+const UPDATED_BY: &str = "federation:media";
+
+pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
+    let mut tick = tokio::time::interval(engine.config.interval);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            () = stop.cancelled() => break,
+            _ = tick.tick() => {}
+        }
+        for (account, local) in engine.active() {
+            if let Err(error) = pass(&engine, account, &local).await {
+                tracing::debug!(%error, "media mirror pass ended");
+            }
+        }
+    }
+}
+
+/// A wanted offer, its partial file and the holders to ask, in order.
+pub(crate) struct Want {
+    pub offer: Offer,
+    pub sources: Vec<NodeId>,
+    pub partial: PathBuf,
+}
+
+async fn blocking<T: Send + 'static>(
+    engine: &Arc<Engine>,
+    f: impl FnOnce(&Engine) -> Result<T, Fault> + Send + 'static,
+) -> Result<T, Fault> {
+    let worker = engine.clone();
+    tokio::task::spawn_blocking(move || f(&worker))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+async fn pass(engine: &Arc<Engine>, account: AccountKey, local: &str) -> Result<(), Fault> {
+    let mirror = engine.mirror().ok_or("no media mirror")?.clone();
+    let owned = local.to_string();
+    let wants = blocking(engine, move |e| e.media_settle(&account, &owned)).await?;
+    let mut budget = engine.config.media.turn_bytes;
+    for want in wants.into_iter().take(PER_PASS) {
+        if budget == 0 {
+            break;
+        }
+        let version = want.offer.manifest.version.clone();
+        let target = mirror.media.copy_path(
+            &AccountId::new(local),
+            &want.offer.origin.to_string(),
+            &version,
+            want.offer.manifest.format.as_deref(),
+        );
+        // A crash after the rename left the verified file in place: publish it.
+        if !want.partial.exists() && target.is_file() {
+            finish(
+                engine,
+                account,
+                local,
+                want.offer.clone(),
+                want.partial.clone(),
+                None,
+            )
+            .await;
+            continue;
+        }
+        for peer in &want.sources {
+            if mirror.skipped(peer, &version, engine.config.interval * BACK_OFF_INTERVALS) {
+                continue;
+            }
+            match fetch(engine, *peer, account, &want.offer, &want.partial, budget).await {
+                Ok(Fetched::Complete { got }) => {
+                    budget = budget.saturating_sub(got);
+                    finish(
+                        engine,
+                        account,
+                        local,
+                        want.offer.clone(),
+                        want.partial.clone(),
+                        Some(*peer),
+                    )
+                    .await;
+                    break;
+                }
+                Ok(Fetched::Paused { got }) => {
+                    budget = budget.saturating_sub(got);
+                    if got > 0 {
+                        break;
+                    }
+                }
+                Ok(Fetched::Refused(reason)) => {
+                    tracing::debug!(%peer, %reason, "media holder refused");
+                }
+                Ok(Fetched::Rejected(reason)) => mirror.reject(*peer, &version, reason),
+                Err(error) => {
+                    tracing::debug!(%peer, %error, "media holder unreachable");
+                    mirror.back_off(*peer);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify, check again and publish one completed transfer.
+async fn finish(
+    engine: &Arc<Engine>,
+    account: AccountKey,
+    local: &str,
+    offer: Offer,
+    partial: PathBuf,
+    from: Option<NodeId>,
+) {
+    let local = local.to_string();
+    let result = blocking(engine, move |e| {
+        e.media_publish(&account, &local, &offer, &partial, from)
+    })
+    .await;
+    if let Err(error) = result {
+        tracing::warn!(%error, "media copy not published");
+    }
+}
+
+impl Engine {
+    /// Step 1 of a pass (see the module comment).
+    pub(crate) fn media_settle(
+        &self,
+        account: &AccountKey,
+        local: &str,
+    ) -> Result<Vec<Want>, Fault> {
+        let mirror = self.mirror().ok_or("no media mirror")?;
+        let local_id = AccountId::new(local);
+        let (heads, members) = self.media_heads(account);
+        let plan = plan(&heads, &members);
+        let me = self.id();
+        let files = mirror
+            .media
+            .held_files(&local_id)
+            .map_err(|e| e.to_string())?;
+        let copy_of = |file: &crate::media::HeldFile| -> Option<VersionId> {
+            let Provenance::Mirror { origin } = &file.provenance else {
+                return None;
+            };
+            Some((origin.parse().ok()?, file.mirror_version.clone()?))
+        };
+        let ready: BTreeSet<VersionId> = files
+            .iter()
+            .filter(|f| f.status == MediaFileStatus::Ready && f.playable)
+            .filter_map(copy_of)
+            .collect();
+        for file in files.iter().filter(|f| f.status == MediaFileStatus::Ready) {
+            let Some(id) = copy_of(file) else { continue };
+            let replaced = plan.stale.get(&id).is_some_and(|old| {
+                plan.current.iter().any(|(current, offer)| {
+                    current.0 == id.0
+                        && offer.manifest.track == old.manifest.track
+                        && ready.contains(current)
+                })
+            });
+            if plan.withdrawn.contains(&id) || replaced {
+                mirror
+                    .media
+                    .release_file(&local_id, &file.id, UPDATED_BY)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        let partials = mirror.media.mirror_partials(&local_id);
+        std::fs::create_dir_all(&partials).map_err(|e| e.to_string())?;
+        let wanted: Vec<&Offer> = plan
+            .wanted(&me)
+            .filter(|o| !ready.contains(&(o.origin, o.manifest.version.clone())))
+            .collect();
+        let keep: BTreeSet<String> = wanted
+            .iter()
+            .map(|o| format!("{}.partial", o.manifest.digest))
+            .collect();
+        let mut used = 0u64;
+        for entry in std::fs::read_dir(&partials)
+            .map_err(|e| e.to_string())?
+            .flatten()
+        {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if keep.contains(&name) {
+                used += entry.metadata().map_or(0, |m| m.len());
+            } else {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        let mut wants = Vec::new();
+        for offer in wanted {
+            let partial = partials.join(format!("{}.partial", offer.manifest.digest));
+            if !partial.exists() {
+                // A new transfer must fit beside the partials already held.
+                if used + offer.manifest.bytes > self.config.media.partial_budget {
+                    continue;
+                }
+                used += offer.manifest.bytes;
+            }
+            let id = (offer.origin, offer.manifest.version.clone());
+            let mut sources = vec![offer.origin];
+            for (holder, _) in plan.holders.get(&id).into_iter().flatten() {
+                if !sources.contains(holder) {
+                    sources.push(*holder);
+                }
+            }
+            sources.retain(|n| *n != me && members.contains(n));
+            wants.push(Want {
+                offer: offer.clone(),
+                sources,
+                partial,
+            });
+        }
+        Ok(wants)
+    }
+
+    /// Step 3 of a pass (see the module comment).
+    pub(crate) fn media_publish(
+        &self,
+        account: &AccountKey,
+        local: &str,
+        offer: &Offer,
+        partial: &std::path::Path,
+        from: Option<NodeId>,
+    ) -> Result<(), Fault> {
+        let mirror = self.mirror().ok_or("no media mirror")?;
+        let local_id = AccountId::new(local);
+        let manifest = &offer.manifest;
+        if partial.exists() {
+            let intact = partial.metadata().is_ok_and(|m| m.len() == manifest.bytes)
+                && blake3_file(partial).is_ok_and(|d| d == manifest.digest);
+            if !intact {
+                let _ = std::fs::remove_file(partial);
+                if let Some(peer) = from {
+                    mirror.reject(peer, &manifest.version, "digest");
+                }
+                return Err(format!(
+                    "version {} does not match its manifest",
+                    manifest.version
+                ));
+            }
+        }
+        // Check again: still a member, and the offer is still current with the same proof.
+        let member = self.active().iter().any(|(a, _)| a == account);
+        let (heads, members) = self.media_heads(account);
+        let now = plan(&heads, &members);
+        let current = now
+            .current
+            .get(&(offer.origin, manifest.version.clone()))
+            .is_some_and(|o| o.proof == offer.proof);
+        if !member || !current {
+            let _ = std::fs::remove_file(partial);
+            return Err(format!(
+                "version {} is no longer current here; not published",
+                manifest.version
+            ));
+        }
+        let proof = serde_json::to_string(&offer.proof).map_err(|e| e.to_string())?;
+        let id = mirror
+            .media
+            .publish_copy(
+                &local_id,
+                CopyInput {
+                    track_id: manifest.track.clone(),
+                    origin: offer.origin.to_string(),
+                    version: manifest.version.clone(),
+                    digest: manifest.digest.clone(),
+                    bytes: manifest.bytes,
+                    format: manifest.format.clone(),
+                    fidelity: manifest.fidelity(),
+                    proof,
+                },
+                partial,
+                UPDATED_BY,
+            )
+            .map_err(|e| e.to_string())?;
+        mirror.note_published();
+        // Replacement: the older copies of this (origin, track) go only now.
+        let origin = offer.origin.to_string();
+        for file in mirror
+            .media
+            .held_files(&local_id)
+            .map_err(|e| e.to_string())?
+        {
+            let older = file.id != id
+                && file.status == MediaFileStatus::Ready
+                && file.track_id.as_deref() == Some(manifest.track.as_str())
+                && file.provenance
+                    == (Provenance::Mirror {
+                        origin: origin.clone(),
+                    });
+            if older {
+                mirror
+                    .media
+                    .release_file(&local_id, &file.id, UPDATED_BY)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        self.wake.notify_one();
+        Ok(())
+    }
+}
+
+fn blake3_file(path: &std::path::Path) -> std::io::Result<String> {
+    let mut hasher = blake3::Hasher::new();
+    let mut file = std::fs::File::open(path)?;
+    std::io::copy(&mut file, &mut hasher)?;
+    Ok(hasher.finalize().to_hex().to_string())
+}

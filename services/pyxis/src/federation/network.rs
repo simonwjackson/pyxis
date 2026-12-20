@@ -37,7 +37,11 @@ async fn bind(engine: &Engine) -> Result<Endpoint, String> {
     };
     builder
         .secret_key(engine.node.secret())
-        .alpns(vec![SYNC_ALPN.to_vec(), PAIR_ALPN.to_vec()])
+        .alpns(vec![
+            SYNC_ALPN.to_vec(),
+            PAIR_ALPN.to_vec(),
+            super::media::channel::MEDIA_ALPN.to_vec(),
+        ])
         .bind_addr(engine.config.bind)
         .map_err(|e| format!("federation bind address: {e}"))?
         .bind()
@@ -111,6 +115,9 @@ pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
     tracing::info!(addr = ?own_addr(&endpoint), "federation endpoint bound");
     // Its own task: a control socket that fails to bind must not end the sync loop.
     let control = tokio::spawn(super::control::serve(engine.clone(), stop.clone()));
+    // The media mirror passes run on their own task, so a slow transfer never delays a
+    // sync round (M20).
+    let mirror = tokio::spawn(super::media::transfer::run(engine.clone(), stop.clone()));
     let incoming = Arc::new(Semaphore::new(MAX_INCOMING));
     let pairing = Arc::new(Semaphore::new(MAX_PAIRING));
     let mut tasks = JoinSet::new();
@@ -136,6 +143,8 @@ pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
                     if connection.alpn() == PAIR_ALPN {
                         let Ok(_slot) = pairing.try_acquire_owned() else { return };
                         let _ = tokio::time::timeout(PAIR_TIMEOUT, super::pairing::serve(&engine, connection)).await;
+                    } else if connection.alpn() == super::media::channel::MEDIA_ALPN {
+                        super::media::channel::serve(engine, connection).await;
                     } else {
                         super::sync::serve(engine, connection).await;
                     }
@@ -150,6 +159,7 @@ pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
         }
     }
     control.abort();
+    mirror.abort();
     endpoint.close().await;
 }
 

@@ -35,6 +35,8 @@ pub struct FederationConfig {
     /// Send every held record each round, ignoring the peer's summary. Default off. Tests
     /// use it to prove that import is idempotent under full replay.
     pub replay_all: bool,
+    /// Media mirror settings (M20).
+    pub media: super::media::config::MediaConfig,
 }
 
 pub const MAX_INVITE_LIFETIME: Duration = Duration::from_secs(600);
@@ -100,6 +102,7 @@ impl FederationConfig {
             invite_lifetime,
             send_delay,
             replay_all,
+            media: super::media::config::MediaConfig::from_env(env)?,
         }))
     }
 }

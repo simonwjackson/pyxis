@@ -56,7 +56,7 @@ impl Engine {
                 })
             })
             .collect();
-        let status = json!({
+        let mut status = json!({
             "files": rows,
             "wanted": wanted,
             "stale": plan.stale.len(),
@@ -64,6 +64,7 @@ impl Engine {
             "withdrawn": plan.withdrawn.len(),
             "conflicts": plan.conflicts.iter().collect::<Vec<_>>(),
         });
+        mirror.describe_transfers(&AccountId::new(local), &mut status);
         Ok(status)
     }
 

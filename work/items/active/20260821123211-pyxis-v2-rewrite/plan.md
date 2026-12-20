@@ -106,6 +106,15 @@ everything provider-shaped lives at the edge behind a plugin protocol.
   killed, iroh 1.4.1 dials to that core's restarted process timed out for more than 20 s
   in 1 of 15 runs; joins are now serialized and every dial and Hello is bounded, and 15 of
   15 runs then passed in 5.45 s.
+- **Media mirror limits (M20).** With iroh 1.4.1, after an origin is killed while a peer's
+  media stream to it is open, the peer's dials to the restarted origin timed out for more
+  than 45 s in 3 of 4 runs (`a_copy_resumes_soon_after_its_origin_restarts_mid_transfer`,
+  ignored). The restarted core can dial out, so records still sync; only copies from it
+  wait. Serializing dials per peer did not help. Inferred, not root-caused in iroh. Other
+  limits: held and released records are never compacted; a manifest is exported for every
+  permitted original whether or not its track is in the library; a copy waits for its
+  track to reach this core's library before a listing shows it, but `/stream` serves it
+  at once; provider-ranking versus local copies is Simon's open question (D75).
 - **D5 holds per core only (M17).** "Append-only merges trivially" is true inside one core
   because the store refuses a second payload for an id. Across cores the same event id can
   carry two payloads; D48 adds the conflict rule.
@@ -381,6 +390,10 @@ Settled. Do not re-open without the user asking.
 | D70 | Every media file and candidate records its provenance and a replication permission. Policy, in `media/provenance.rs` only: operator imports replicate; provider downloads, unknown (pre-D70) rows and provider streams stay local; mirror copies relay under their origin's proof. An operator changes one file with `pyxis federation media-permit`; taking back a grant marks the file withdrawn so the mirror signs a withdrawal. A file that may have been announced keeps a `released` row when its bytes go | Copy only what may be copied, and never copy v2 data of unknown origin by default. The authority doc already named operator imports as the user's own files. Cost: existing libraries copy nothing until the operator grants files; the media file and candidate schemas gain optional fields |
 | D71 | A media manifest is the value of a `media` domain record authored by the origin: track, version (the origin's media file id), length, blake3 digest, format, fidelity, provenance kind and permission. The record signature binds them to the account and the origin. The whole signed record is the proof: a holder stores it with its copy and serves it unchanged, so a receiver verifies a copy while the origin is gone. Only the origin writes a manifest; a relay never re-signs | One signature scheme, already domain-separated, already relayed unchanged by sync. Comics `mirror/proof.rs` signs a separate proof only because its catalog is not a signed log. Cost: a proof is a whole record (about 1 KiB) per copy |
 | D72 | Media keys are written once per author and never edited: `m/<version>/<track>` manifest and `w/<version>/<track>` withdrawal by the origin, `h/<file>` held and `x/<file>` released by each holder. Per (origin, track) the current version is the best non-withdrawn permitted manifest by fidelity, then version id; the others are stale. Two values on one manifest key are a conflict that nothing copies and `resolve` refuses (a resolver would author a manifest for bytes it never made) | Independent immutable keys need no head versions and no clock, and give every core the same answer. The ranking follows VISION quality first. Cost: a broken or hostile origin's conflicting manifests stay listed until it is removed |
+| D73 | Media bytes travel on their own ALPN, `pyxis/federation/media/1`: one stream per `Request { account, key, offset }`, answered by `Offer { proof, offset, length }` and raw bytes, or `Refused`. The holder checks, per request, that the peer is a current member in its own view, that the key is a current offer and that it holds a ready file of that digest; a transfer in flight is registered as a live round, so a removal cuts it at once | A per-request check holds on an existing connection and a fresh one; the live-round registry already cancels sync on removal. Record values stay small and sync rounds stay bounded. Cost: one more ALPN and a byte path that never goes through plugin stdio (D8) |
+| D74 | A partial file is named by its signed digest, never exceeds the manifest length and lives under `media/<account>/.mirror-partials/`; partials of unwanted versions are dropped and a new transfer must fit the partial budget. A pass resumes from the partial's length from any holder, checks length and blake3 after the last byte, then checks again that this core is a member and the offer is still current with the same proof, and only then publishes (rename, row, candidate). A wrong proof, overlong stream or wrong digest discards the partial and skips that holder for that version for 10 minutes. The replaced copy is released only after the new one is published | Resume is safe because the digest, not the holder, decides; a crash at any step is finished by the next pass. Cost: a corrupt holder costs one wasted transfer per version per 10 minutes |
+| D75 | A peer is never a playback candidate. A copy becomes a local candidate only by verified publication, so `media/candidates.rs`, listings (`rpc/dispatch/formats.rs`), the output path and `/stream` see one set of candidates and never wait for a peer. The quality-first ranking of provider candidates is unchanged and stays in `resolve_best` (question to Simon pending) | A manifest or a partial file must never look playable, and a peer that never answers must never delay playback. Cost: a better version on a peer plays only after it is copied |
+| D77 | A withdrawal by the origin makes every holder release its copy of that version; a stale copy is released once the current version is published on the same core. Releases are signed records, never inferred | Taking back a permission must reach copies already made, without inferring deletion from absence (D51). Cost: a holder that never hears the withdrawal keeps serving its copy (partition limit B) |
 | D76 | Readiness judges media as if this core were gone. A version counts as copied only while another current member has an unreleased held record for the digest its origin signed; this core never counts, as holder or as origin. Each library track that no other member holds is listed as `notCopied`, `excludedByPermission`, `providerOnly` or `missing` | A manifest on a peer, a partial file or a released copy keeps nothing playable. Main-agent review of the first draft. Cost: provider-only tracks always count, because another core's plugins are not evidence this core can read |
 | D79 | Soulseek (provider) downloads are never copied by default, and stage 2 has no switch to change that; only a per-file operator grant (D70) makes one copyable | User goal: Soulseek downloads copy only when policy permits, default no. A per-core switch would copy third-party peer-to-peer files to other cores with no person deciding per file. Cost: a core that holds only Soulseek upgrades leaves them behind when it is retired, and readiness says so |
 
@@ -2508,6 +2521,26 @@ permitted file.
 
 **Verification:** `federation::media` unit tests, `tests/federation_media.rs`, and the
 stage-1 federation tests.
+
+### U78. Verified transfers, resume, relay and playback agreement
+
+**Goal:** the byte channel (D73), partial files and the mirror pass (D74): resume from a
+partial after an interruption or a crash, check length, digest, membership and currency
+before atomic publication, replace a copy only after its successor is published, release
+copies of withdrawn versions (D77), and relay from any holder with the origin's proof while
+the origin is gone. Playback sees only published copies (D75).
+
+**Test scenarios:** offers judged against the origin's record (corrupt, re-signed, stale,
+truncated length, wrong offset, refusal); a verified copy plays with byte ranges and relays
+to a new core while its origin is gone; resume after a crash mid-transfer; a copy plays at
+once while a better version never arrives, and is replaced after; a corrupt relay is
+refused and the copy comes from the origin; colliding track ids in two accounts never
+share bytes or ranges; a removed peer gets no bytes on a live or a fresh connection; an
+origin is not ready while its only other copy is partial or released; a holder that has
+not heard a removal still serves the removed peer (limit B).
+
+**Verification:** `federation::media` unit tests; `tests/federation_media*.rs`, the stage-1
+and library federation tests, and the media, stream and playable-format tests, on aka.
 
 ### Later federation stages (not scheduled)
 

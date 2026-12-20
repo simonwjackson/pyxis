@@ -257,3 +257,51 @@ fn test_media() -> Media {
     let dir = tempfile::tempdir().unwrap().keep();
     Media::open(crate::db::store::Store::open(&dir).unwrap()).unwrap()
 }
+
+#[test]
+fn an_offer_is_judged_against_the_origins_own_record() {
+    use super::channel::Frame;
+    use super::fetch::judge;
+    let (a, relay) = (Node::new(), Node::new());
+    let mut book = Book::default();
+    let m = manifest("t1", "v1", b"bytes", true);
+    let proof = book.write(&a, Value::Manifest(m.clone()));
+    let offer = super::plan::Offer {
+        key: m.key(),
+        origin: a.id(),
+        manifest: m.clone(),
+        proof: proof.clone(),
+    };
+    let frame =
+        |proof: crate::federation::records::Record, offset: u64, length: u64| Frame::Offer {
+            proof,
+            offset,
+            length,
+        };
+    assert_eq!(judge(&offer, &frame(proof.clone(), 0, 5), 0), Ok(()));
+    assert_eq!(judge(&offer, &frame(proof.clone(), 3, 5), 3), Ok(()));
+    // Corrupt: the record no longer verifies.
+    let mut tampered = proof.clone();
+    tampered.value = Value::Manifest(manifest("t1", "v1", b"other", true)).encode();
+    assert_eq!(
+        judge(&offer, &frame(tampered, 0, 5), 0),
+        Err("proofSignature")
+    );
+    // A relay that signs the same manifest itself is not the origin.
+    let mut other = Book::default();
+    let resigned = other.write(&relay, Value::Manifest(m.clone()));
+    assert_eq!(
+        judge(&offer, &frame(resigned, 0, 5), 0),
+        Err("proofMismatch")
+    );
+    // Stale: the proof of another version of the track.
+    let older = book.write(&a, Value::Manifest(manifest("t1", "v0", b"old", false)));
+    assert_eq!(judge(&offer, &frame(older, 0, 5), 0), Err("proofMismatch"));
+    // Truncated or overlong length, and an offset we did not ask for.
+    assert_eq!(judge(&offer, &frame(proof.clone(), 0, 4), 0), Err("length"));
+    assert_eq!(judge(&offer, &frame(proof, 0, 5), 2), Err("offset"));
+    let refused = Frame::Refused {
+        reason: "notMember".into(),
+    };
+    assert_eq!(judge(&offer, &refused, 0), Err("notAnOffer"));
+}

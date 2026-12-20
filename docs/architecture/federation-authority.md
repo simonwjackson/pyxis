@@ -1,11 +1,12 @@
 # Federation authority
 
 Status: stage 1 (M17) replicates the listen journal. Stage 2 (M18) adds the library
-domain, albums first (U69). Every other domain is local-only until its own unit lands.
+domain, albums first (U69), and the media mirror (M20, U76–U78). Every other domain is
+local-only until its own unit lands.
 This document is the authority specification for every stage:
 a later domain must fit the rules here or change this document in the same commit.
 
-Decisions: D41–D59 in `work/items/active/20260821123211-pyxis-v2-rewrite/plan.md`.
+Decisions: D41âD59 in `work/items/active/20260821123211-pyxis-v2-rewrite/plan.md`.
 
 ## What federation is, and what it is not
 
@@ -134,7 +135,7 @@ the merge rule; the deletion rule; how a conflict is read; the recovery path.
 | `replicaPending`, `replicaBasis` | register edits and projection (D54) | local account | Local; the captured basis of an edit and the last projected value per key |
 | `libraryRetired` | album removal, projection of removals and aliases | local account | Local rows that every core derives from replicated values |
 
-### Stage 2: library (M18, D53–D59)
+### Stage 2: library (M18, D53âD59)
 
 **Register edits (D54).** Every replicated library row is a register: one key whose value
 a local edit replaces. A register edit commits, in the same ProseQL commit as its rows, a
@@ -149,7 +150,7 @@ unexported run is folded into the basis. A peer's head is never folded, even wit
 identical value, and an identical peer value does not carry this core's export unless it
 covers the whole captured basis. Lock order: library mutation, then the replica lock.
 
-**`albums`, `albumTracks`, `albumSourceRefs`, `tracks`** (domain `library`, keys `album/…`)
+**`albums`, `albumTracks`, `albumSourceRefs`, `tracks`** (domain `library`, keys `album/â¦`)
 - Writer: a principal through `library.album.add` and `library.album.command.run`
   (tags, artwork refresh, remove); the projector for imports.
 - Account key: binding plus the album identity (D55): BLAKE3 of the upstream source
@@ -208,7 +209,7 @@ unavailable, never hidden.
 - Conflict: two acquire records for one release are a conflict; the earlier host keeps
   playing; the conflict is listed.
 
-### Media (M20, D70–D79)
+### Media (M20, D70âD79)
 
 Bytes replicate only through the media mirror, which checks per file that its provenance
 and permission allow a copy. Bytes travel on their own federation channel, never through
@@ -264,6 +265,41 @@ never edited, so every export is `Independent`.
 - Operator: `pyxis federation media --account` lists rows with provenance, permission and
   status, and what the mirror wants; `media-permit --account --file [--forbid]` grants or
   takes back permission for one original.
+
+**Byte channel (U78, D73).** ALPN `pyxis/federation/media/1`, beside sync. One stream per
+`Request { account, key, offset }`; the holder answers `Offer { proof, offset, length }`
+and the raw bytes, or `Refused { reason }` and no byte. Per request the holder checks that
+the authenticated peer is a current member of that account in its own view
+(`notMember`), that the key is a current offer (`notCurrent`) and that it holds a ready
+file of the signed digest (`notHeld`). The proof is the origin's record as the holder
+stored it. A transfer in flight is a registered live round: a removal cancels it
+(`revokedMidTransfer`). So a removed peer gets no byte on a live transfer, an existing
+connection or a fresh one (`a_removed_peer_gets_no_bytes_on_a_live_or_a_fresh_connection`).
+
+**Transfers (U78, D74, D77).** A pass runs every interval on its own task, per bound
+account where this core is a member:
+
+1. Settle: release copies of withdrawn versions and stale copies whose successor is
+   published here; drop partials of versions nobody wants; list current offers this core
+   lacks with their holders (origin first, then holders by held record).
+2. Fetch, at most 4 offers and `PYXIS_FEDERATION_MEDIA_TURN_BYTES` per pass. The partial
+   is `media/<account>/.mirror-partials/<digest>.partial`, never longer than the manifest,
+   inside `PYXIS_FEDERATION_MEDIA_PARTIAL_BYTES`. It resumes from its length from any
+   holder. The offer frame must carry exactly the origin's record, a verifying signature,
+   the manifest length and the asked offset. A refusal or an unreachable holder moves on.
+3. Publish: length and blake3 must match the manifest; this core must still be a member
+   and the offer still current with the same proof. Then rename, row, candidate (U76). A
+   wrong digest or an overlong stream discards the partial and skips that holder for that
+   version for 10 minutes. The copy a new version replaces is released only now.
+
+A crash at any step is finished by the next pass. Peer choice and back-off are in-memory
+hints and never order a fact.
+
+**Playback (D75).** A peer is never a playback candidate. A copy is a local candidate only
+after step 3, so candidate resolution, listings, the output path and `/stream` see the same
+set, a manifest or a partial is never listed as playable, and a peer that never answers
+delays nothing. A track with no playable candidate here is `unavailable`. The
+quality-first rule that ranks provider candidates is unchanged (`resolve_best`).
 
 ## Client outboxes and snapshots
 
@@ -488,6 +524,9 @@ the worked example.
 | `PYXIS_FEDERATION_ROUND_LIMIT` | 512 | Records one round sends in one direction |
 | `PYXIS_FEDERATION_INVITE_SECONDS` | 600 | Ticket and pending-join lifetime, at most 600 |
 | `PYXIS_FEDERATION_SEND_DELAY_MS`, `PYXIS_FEDERATION_REPLAY_ALL` | 0, off | Test settings: slow a round, resend everything |
+| `PYXIS_FEDERATION_MEDIA_TURN_BYTES` | 268435456 | Bytes one media pass fetches per account before it pauses (at least 4096) |
+| `PYXIS_FEDERATION_MEDIA_PARTIAL_BYTES` | 8589934592 | Bytes all unfinished media transfers of one account may hold |
+| `PYXIS_FEDERATION_MEDIA_SEND_DELAY_MS` | 0 | Test setting: pause before each 64 KiB chunk this core serves |
 
 `pyxis federation --state-dir <dir> <command>` talks to the running core:
 `status`, `invite --account`, `join --account --ticket [--label]`, `join-status --account`,
@@ -527,6 +566,21 @@ the joiner and its writes are accepted by that member and by nobody who knows th
 B is stopped. A records listen L. A's state directory is deleted. B never receives L.
 Before the deletion, `pyxis federation readiness` on A reported one unsent write. No
 protocol can replicate a write to a peer that is not reachable before the disk is gone.
+
+**B for bytes. A holder that has not heard a removal still serves the removed peer.**
+Counterexample, reproduced by
+`a_holder_that_has_not_heard_a_removal_still_serves_the_removed_peer`
+(`tests/federation_media_revocation.rs`): A, B and C share an account and B holds a copy.
+B and C stop; A removes C and stops. B and C start without A. B still sees C as a member
+and serves it the copy; C plays it. When A returns, B learns the removal and refuses C from
+then on, but the delivered copy cannot be taken back. Nothing waits; the remover cuts its
+own transfers at once (`a_removed_peer_gets_no_bytes_on_a_live_or_a_fresh_connection`).
+
+**C for bytes. Permitted bytes held only on a destroyed or retired core are lost.**
+Readiness says so first: `an_origin_is_not_ready_while_its_only_other_copy_is_released_or_partial`
+and `only_permitted_files_are_announced_and_readiness_counts_what_no_peer_holds` show the
+origin reporting its bytes as unreplicated while its only other copy is a partial file, a
+manifest or a released copy. Playback of every copy elsewhere never waits.
 
 **D. A conflicting listen payload stays a conflict.** Two cores accept one event id with
 different content while apart (`a_conflicting_listen_is_listed_on_both_cores_and_counted_once`

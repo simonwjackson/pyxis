@@ -59,16 +59,17 @@ enum Frame {
     End,
 }
 
-/// A registered live round; dropping it unregisters.
-struct Live<'a> {
+/// A registered live round (or media transfer); dropping it unregisters. Revocation cancels
+/// its token.
+pub(crate) struct Live<'a> {
     engine: &'a Engine,
     key: (NodeId, AccountKey),
     id: u64,
-    token: CancellationToken,
+    pub(crate) token: CancellationToken,
 }
 
 impl<'a> Live<'a> {
-    fn register(engine: &'a Engine, peer: NodeId, account: AccountKey) -> Self {
+    pub(crate) fn register(engine: &'a Engine, peer: NodeId, account: AccountKey) -> Self {
         let id = engine.live_ids.fetch_add(1, Ordering::Relaxed);
         let token = CancellationToken::new();
         engine
@@ -99,7 +100,7 @@ impl Drop for Live<'_> {
     }
 }
 
-fn authorized(engine: &Engine, account: &AccountKey, peer: &NodeId) -> bool {
+pub(crate) fn authorized(engine: &Engine, account: &AccountKey, peer: &NodeId) -> bool {
     let me = engine.id();
     engine.read(|s| {
         s.binding(account)

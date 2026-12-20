@@ -580,6 +580,9 @@ impl Engine {
                 }
                 keep
             });
+        if let Some(mirror) = &self.media {
+            mirror.keep_peers(&still);
+        }
         // Re-project: a membership change can authorize or deauthorize stored records.
         self.project_all(account);
     }
