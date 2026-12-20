@@ -373,14 +373,17 @@ async fn commit_batch(
         return Err("peer lost membership".into());
     }
     let worker = engine.clone();
-    let imported = tokio::task::spawn_blocking(move || worker.import(&account, batch))
-        .await
-        .map_err(|e| e.to_string())??;
-    if !imported.keys.is_empty() {
-        let worker = engine.clone();
-        tokio::task::spawn_blocking(move || worker.project(&account, &imported.keys))
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    // Import and projection are one blocking task, which runs to its end even when this
+    // round is dropped while it waits (its push failed, a revocation, the round timeout).
+    // Split in two, a dropped round left stored records unprojected until a restart: every
+    // later round finds them already held and projects nothing (D86).
+    tokio::task::spawn_blocking(move || {
+        let imported = worker.import(&account, batch)?;
+        if !imported.keys.is_empty() {
+            worker.project(&account, &imported.keys);
+        }
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
