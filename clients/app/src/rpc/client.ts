@@ -63,84 +63,96 @@ export interface WorkerRpcConfig {
   readonly timeoutMs?: number
 }
 
+/// One RPC round trip: POST the envelope, refuse what is not ours (HTTP errors, a
+/// captive portal's page, a malformed envelope, a protocol rejection), return the envelope.
+async function rpcCall(
+  request: typeof fetch,
+  origin: string,
+  token: string,
+  timeoutMs: number,
+  body: unknown,
+): Promise<Record<string, unknown>> {
+  let response: Response
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    response = await request(`${origin}/rpc`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-pyxis-contract": RPC_CONTRACT_ID,
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    })
+  } catch (cause) {
+    throw new RpcError(
+      controller.signal.aborted
+        ? `network request timed out after ${timeoutMs}ms`
+        : cause instanceof Error
+          ? cause.message
+          : "network request failed",
+      true,
+    )
+  } finally {
+    clearTimeout(timeout)
+  }
+
+  // A proxy or captive portal answers with a status and a body that is not ours.
+  if (!response.ok) {
+    // 408 and 429 are the intermediary asking for patience, not a verdict on the
+    // request. Treating them as permanent would throw away queued writes whenever a
+    // proxy rate-limits a reconnect, which is exactly when the queue is longest.
+    const transient = response.status >= 500 || response.status === 408 || response.status === 429
+    const auth = response.status === 401 || response.status === 403
+    throw new RpcError(`server returned HTTP ${response.status}`, transient, undefined, auth)
+  }
+
+  let parsed: unknown
+  try {
+    parsed = await response.json()
+  } catch {
+    throw new RpcError("server response was not JSON", true)
+  }
+  if (!isRecord(parsed) || typeof parsed._tag !== "string" || !isRecord(parsed.outcome)) {
+    throw new RpcError("server response was not an RPC envelope", true)
+  }
+  if (parsed._tag === "rpc.failure") {
+    const failure = isRecord(parsed.outcome.value) ? parsed.outcome.value : {}
+    const code = typeof failure.code === "string" ? failure.code : undefined
+    throw new RpcError(
+      typeof failure.message === "string" ? failure.message : "request was rejected",
+      failure.retryable === true,
+      code,
+      code === "auth.invalidToken" || code === "auth.required",
+    )
+  }
+  return parsed
+}
+
+/// The outcome of an envelope for `tag`, refused when the envelope answers another operation.
+function outcomeOf(
+  envelope: Record<string, unknown>,
+  tag: string,
+): { status: string; value: unknown } {
+  if (envelope._tag !== tag) {
+    throw new RpcError(`server answered '${String(envelope._tag)}' for '${tag}'`, true)
+  }
+  const outcome = envelope.outcome as Record<string, unknown>
+  if (typeof outcome.status !== "string") {
+    throw new RpcError("outcome carried no status", true)
+  }
+  return { status: outcome.status, value: outcome.value }
+}
+
 export function createWorkerRpc(config: WorkerRpcConfig): WorkerRpc {
   const request = config.fetch ?? globalThis.fetch
   const origin = config.origin ?? ""
   const timeoutMs = config.timeoutMs ?? 15_000
 
-  const call = async (body: unknown): Promise<Record<string, unknown>> => {
-    let response: Response
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), timeoutMs)
-    try {
-      response = await request(`${origin}/rpc`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-pyxis-contract": RPC_CONTRACT_ID,
-          authorization: `Bearer ${config.token}`,
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      })
-    } catch (cause) {
-      throw new RpcError(
-        controller.signal.aborted
-          ? `network request timed out after ${timeoutMs}ms`
-          : cause instanceof Error
-            ? cause.message
-            : "network request failed",
-        true,
-      )
-    } finally {
-      clearTimeout(timeout)
-    }
-
-    // A proxy or captive portal answers with a status and a body that is not ours.
-    if (!response.ok) {
-      // 408 and 429 are the intermediary asking for patience, not a verdict on the
-      // request. Treating them as permanent would throw away queued writes whenever a
-      // proxy rate-limits a reconnect, which is exactly when the queue is longest.
-      const transient = response.status >= 500 || response.status === 408 || response.status === 429
-      const auth = response.status === 401 || response.status === 403
-      throw new RpcError(`server returned HTTP ${response.status}`, transient, undefined, auth)
-    }
-
-    let parsed: unknown
-    try {
-      parsed = await response.json()
-    } catch {
-      throw new RpcError("server response was not JSON", true)
-    }
-    if (!isRecord(parsed) || typeof parsed._tag !== "string" || !isRecord(parsed.outcome)) {
-      throw new RpcError("server response was not an RPC envelope", true)
-    }
-    if (parsed._tag === "rpc.failure") {
-      const failure = isRecord(parsed.outcome.value) ? parsed.outcome.value : {}
-      const code = typeof failure.code === "string" ? failure.code : undefined
-      throw new RpcError(
-        typeof failure.message === "string" ? failure.message : "request was rejected",
-        failure.retryable === true,
-        code,
-        code === "auth.invalidToken" || code === "auth.required",
-      )
-    }
-    return parsed
-  }
-
-  const outcomeOf = (
-    envelope: Record<string, unknown>,
-    tag: string,
-  ): { status: string; value: unknown } => {
-    if (envelope._tag !== tag) {
-      throw new RpcError(`server answered '${String(envelope._tag)}' for '${tag}'`, true)
-    }
-    const outcome = envelope.outcome as Record<string, unknown>
-    if (typeof outcome.status !== "string") {
-      throw new RpcError("outcome carried no status", true)
-    }
-    return { status: outcome.status, value: outcome.value }
-  }
+  const call = (body: unknown): Promise<Record<string, unknown>> =>
+    rpcCall(request, origin, config.token, timeoutMs, body)
 
   return {
     async librarySnapshot() {

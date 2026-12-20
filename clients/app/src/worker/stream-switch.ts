@@ -3,6 +3,7 @@
 /// fence. Split out of `client.ts` without a change in behaviour.
 
 import type { WorkerSettings } from "./contract"
+import { WorkerUnavailableError } from "./worker-unavailable"
 
 export interface PendingStreamSwitch {
   readonly fromEpoch: number
@@ -245,4 +246,106 @@ export async function authorizeServiceWorkerStreams(message: {
     controller.postMessage({ _tag: "pyxis.stream.authorize", ...message }, [channel.port2])
   })
   if (!authorized) throw new Error("service worker did not authorize the new stream account")
+}
+
+/// The identity a page streams with: the account, device and token it booted with, and the
+/// service-worker stream epoch it holds. `fencedWrite` updates it in place.
+export interface StreamIdentity {
+  accountId: string | undefined
+  deviceId: string | undefined
+  bearerToken: string | undefined
+  streamEpoch: number
+}
+
+/// Switch the credentials the service worker streams with, fenced: revoke the current
+/// epoch, write the new identity at the next epoch, roll back if the write fails.
+export async function fencedWrite(
+  active: StreamIdentity,
+  changesAccount: boolean,
+  epochHint: number | undefined,
+  write: (nextEpoch: number) => Promise<WorkerSettings>,
+): Promise<WorkerSettings> {
+  if (changesAccount && pendingStreamSwitches().length > 0) {
+    throw new Error("a previous account switch is unresolved; reload before retrying")
+  }
+  const serviceWorkerFence = changesAccount
+    ? await serviceWorkerStreamFence()
+    : { streamEpoch: active.streamEpoch }
+  const nextEpoch = changesAccount
+    ? Math.max(active.streamEpoch + 1, serviceWorkerFence.streamEpoch + 1, epochHint ?? 0, 1)
+    : Math.max(active.streamEpoch, epochHint ?? 0)
+  const previous = {
+    accountId: active.accountId,
+    deviceId: active.deviceId,
+    token: active.bearerToken,
+    streamEpoch: active.streamEpoch,
+  }
+  const transactionId = changesAccount ? crypto.randomUUID() : undefined
+  let revoked = false
+  if (changesAccount && transactionId !== undefined) {
+    const pending =
+      active.accountId !== undefined &&
+      active.deviceId !== undefined &&
+      active.bearerToken !== undefined
+        ? {
+            fromEpoch: nextEpoch,
+            transactionId,
+            streamEpoch: active.streamEpoch,
+            accountId: active.accountId,
+            deviceId: active.deviceId,
+            token: active.bearerToken,
+          }
+        : undefined
+    if (pending !== undefined) savePendingStreamSwitch(pending)
+    try {
+      await revokeServiceWorkerStreams(nextEpoch, transactionId)
+      revoked = true
+    } catch (cause) {
+      if (pending !== undefined) {
+        try {
+          const fence = await serviceWorkerStreamFence()
+          if (
+            fence.streamEpoch === pending.fromEpoch &&
+            fence.transactionId === pending.transactionId
+          ) {
+            await rollbackServiceWorkerStreams(pending)
+          }
+          // A different transaction owns the fence, or this revoke never landed.
+          clearPendingStreamSwitch(pending.transactionId)
+        } catch {
+          // Preserve exact recovery ownership when the fence cannot be inspected.
+        }
+      }
+      throw cause
+    }
+  }
+  try {
+    const settings = await write(nextEpoch)
+    active.accountId = settings.accountId
+    active.deviceId = settings.deviceId
+    active.bearerToken = settings.bearerToken
+    active.streamEpoch = settings.streamEpoch ?? nextEpoch
+    if (transactionId !== undefined) clearPendingStreamSwitch(transactionId)
+    return settings
+  } catch (cause) {
+    if (
+      revoked &&
+      !(cause instanceof WorkerUnavailableError) &&
+      previous.accountId !== undefined &&
+      previous.deviceId !== undefined &&
+      previous.token !== undefined
+    ) {
+      await rollbackServiceWorkerStreams({
+        fromEpoch: nextEpoch,
+        transactionId: transactionId as string,
+        streamEpoch: previous.streamEpoch,
+        accountId: previous.accountId,
+        deviceId: previous.deviceId,
+        token: previous.token,
+      })
+        .then(() => clearPendingStreamSwitch(transactionId as string))
+        .catch(() => undefined)
+    }
+    throw cause
+  }
 }
