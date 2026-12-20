@@ -125,6 +125,7 @@ impl Library {
             .filter(|link| link.album_id == record.id)
             .collect();
         links.sort_by_key(|link| link.position);
+        let sources = self.plugin_sources(account)?;
         let mut tracks = Vec::with_capacity(links.len());
         for link in links {
             let Some(track) =
@@ -133,18 +134,31 @@ impl Library {
             else {
                 continue;
             };
+            let track_sources = sources.get(&track.id).cloned().unwrap_or_default();
             tracks.push(TrackFact {
                 id: track.id,
                 title: track.title,
                 artist: track.artist,
                 duration_ms: track.duration_ms,
                 track_number: link.track_number,
+                sources: track_sources,
             });
         }
         let base = match base {
             Some(AlbumValue::Live(fact)) if fact.ids().contains(&record.id) => Some(fact),
             _ => None,
         };
+        // References a peer replicated stay, also for a plugin this core does not run.
+        if let Some(fact) = base {
+            for track in &mut tracks {
+                if let Some(held) = fact.tracks.iter().find(|t| t.id == track.id) {
+                    track.sources.extend(held.sources.iter().cloned());
+                    track.sources.sort();
+                    track.sources.dedup();
+                    track.sources.truncate(16);
+                }
+            }
+        }
         let tags = match base {
             Some(fact) => fact.tags.edit(&record.tags, origin),
             None => TagSet::default().edit(&record.tags, origin),

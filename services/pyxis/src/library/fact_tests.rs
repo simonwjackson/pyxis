@@ -25,6 +25,7 @@ fn fact(id: &str, track_ids: &[&str]) -> AlbumFact {
                 artist: "Boards of Canada".into(),
                 duration_ms: Some(1000),
                 track_number: Some(index as u32 + 1),
+                sources: vec![],
             })
             .collect(),
         tags: TagSet::default(),

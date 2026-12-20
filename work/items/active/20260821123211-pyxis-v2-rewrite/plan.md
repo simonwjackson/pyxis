@@ -2515,6 +2515,22 @@ once (L2 already committed by the destroyed core) and keeps its album, pin and m
 **Verification:** `--test federation_devices`, `vitest run src` in `clients/app` (with
 `target/debug/pyxis` built), `bun run typecheck`, `biome check .`.
 
+### U72a. Survivor playback of provider tracks
+
+**Goal:** a replicated track carries its upstream references (plugin id, external id; no
+credential), captured from this core's plugin candidates at edit time and merged by
+position. Projection registers a plugin candidate for every reference whose plugin is
+installed on this core, through `Media::ensure_plugin_candidates`, also when the rows were
+unchanged, so a plugin installed later plays them after the next projection. The ranking
+is unchanged. A core without the plugin registers nothing and the track reports
+`unavailable`.
+
+**Test scenarios:** after the adding core is destroyed, a survivor with the same plugin
+lists the track as playable and `/stream` serves its bytes; a survivor without it reports
+`unavailable`; a restart (re-projection) leaves one candidate per reference.
+
+**Verification:** `--test federation_playback`, `--test federation_library`, `--lib`.
+
 ### Later federation stages (not scheduled)
 
 - **Library domain (stage 2).** Built in M18 (U69–U72).

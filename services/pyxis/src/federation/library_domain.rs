@@ -140,6 +140,14 @@ impl LibraryDomain {
                 &settle,
             )
             .map_err(failure)?;
+        // Also when the rows were unchanged: a plugin installed since then plays them now.
+        if let (AlbumValue::Live(fact), false) =
+            (&merged.value, outcome == AlbumProjection::Collision)
+        {
+            if let Err(error) = self.library.ensure_replicated_candidates(account, fact) {
+                tracing::warn!(%key, %error, "replicated tracks got no local candidates");
+            }
+        }
         Ok(match (outcome, merged.conflict) {
             (AlbumProjection::Collision, _) => Projection::Conflict(format!(
                 "{key}: an album or track id is already used by another local account"

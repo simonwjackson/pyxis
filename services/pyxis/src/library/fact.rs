@@ -22,7 +22,7 @@ pub const ALBUM_PREFIX: &str = "album/";
 const MAX_TRACKS: usize = 1000;
 const MAX_ALIASES: usize = 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceFact {
     pub plugin_id: String,
@@ -37,6 +37,10 @@ pub struct TrackFact {
     pub artist: String,
     pub duration_ms: Option<u32>,
     pub track_number: Option<u32>,
+    /// Upstream references of the recording (plugin id, external id), sorted. A core that
+    /// runs one of these plugins makes the track playable with its own credentials.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<SourceFact>,
 }
 
 /// An add-wins set. Each entry is `(member, origin, counter)`; `context` holds, per
@@ -213,7 +217,11 @@ pub fn check(key: &str, value: &AlbumValue) -> Result<(), &'static str> {
             if !id_ok(&fact.id) || fact.title.trim().is_empty() || fact.artist.trim().is_empty() {
                 return Err("album needs an id, a title and an artist");
             }
-            if fact.tracks.len() > MAX_TRACKS || !fact.tracks.iter().all(|t| id_ok(&t.id)) {
+            let sources_ok =
+                |t: &TrackFact| t.sources.len() <= 16 && t.sources.windows(2).all(|w| w[0] < w[1]);
+            if fact.tracks.len() > MAX_TRACKS
+                || !fact.tracks.iter().all(|t| id_ok(&t.id) && sources_ok(t))
+            {
                 return Err("album tracks are malformed");
             }
             if fact.aliases.len() > MAX_ALIASES
@@ -291,6 +299,12 @@ pub fn merge(values: &[AlbumValue]) -> Option<Merged> {
             if old.id != new.id {
                 track_aliases.insert(old.id.clone(), new.id.clone());
             }
+        }
+        for (merged_track, other) in merged.tracks.iter_mut().zip(&fact.tracks) {
+            merged_track.sources.extend(other.sources.iter().cloned());
+            merged_track.sources.sort();
+            merged_track.sources.dedup();
+            merged_track.sources.truncate(16);
         }
     }
     aliases.extend(removed.iter().cloned());

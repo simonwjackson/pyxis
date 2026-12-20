@@ -6,6 +6,7 @@
 pub mod albums;
 mod artwork;
 pub mod fact;
+pub mod playback;
 mod query;
 pub mod replicated;
 pub mod rows;
@@ -135,6 +136,8 @@ pub struct Library {
     /// Basis capture for every replicated library write (D54). Lock order: `mutation`,
     /// then the replica lock.
     replica: Replica,
+    /// Media and plugins, so projection can make replicated tracks playable (U72a).
+    playback: Option<playback::Playback>,
 }
 
 fn append_capture(
@@ -163,6 +166,7 @@ impl Library {
             store,
             mutation: Arc::new(Mutex::new(())),
             replica,
+            playback: None,
         }
     }
 
@@ -257,6 +261,7 @@ impl Library {
                     artist: track.artist.clone(),
                     duration_ms: track.duration_ms,
                     track_number: input.track_number,
+                    sources: Vec::new(),
                 });
             } else {
                 track_facts.push(TrackFact {
@@ -265,6 +270,7 @@ impl Library {
                     artist: input.artist.clone(),
                     duration_ms: input.duration_ms,
                     track_number: input.track_number,
+                    sources: Vec::new(),
                 });
                 let track = TrackRecord {
                     id: track_id.clone(),
@@ -303,6 +309,11 @@ impl Library {
             plugin_id: r.plugin_id.clone(),
             external_id: r.external_id.clone(),
         });
+        // Candidates a source read registered before this add carry the tracks' upstream ids.
+        let sources = self.plugin_sources(account)?;
+        for track in &mut track_facts {
+            track.sources = sources.get(&track.id).cloned().unwrap_or_default();
+        }
         let new_fact = AlbumFact {
             id: id.clone(),
             title: album.title.clone(),

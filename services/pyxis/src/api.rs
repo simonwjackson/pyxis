@@ -91,10 +91,11 @@ impl AppState {
         // One replica lock for every register writer: library, settings and overrides.
         let replica = crate::replica::Replica::new(store.clone());
         let accounts = Accounts::open_with_replica(store.clone(), replica.clone())?;
-        let library = Library::open_with_replica(replica.clone(), store.clone());
+        let media = Media::open(store.clone())?;
+        let library = Library::open_with_replica(replica.clone(), store.clone())
+            .with_playback(media.clone(), plugins.clone());
         let listen = ListenLog::open(store.clone());
         let matcher = Matcher::open_with_replica(store.clone(), replica);
-        let media = Media::open(store.clone())?;
         let plugin_credentials = CredentialVault::open(store.clone())?;
         let output_stream_tokens = plugin_credentials.output_stream_tokens();
         let sessions = Sessions::open(store.clone());

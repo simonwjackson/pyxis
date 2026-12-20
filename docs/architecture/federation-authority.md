@@ -135,7 +135,7 @@ the merge rule; the deletion rule; how a conflict is read; the recovery path.
 | `apiTokens` | `auth.token.create/revoke` | local account | Local |
 | `pluginCredentials` | `plugin.config.set/remove` | local account | Local, sealed by `credentials.key` |
 | `mediaFiles` | media store, fidelity upgrades, `media import-local` | local account | Local rows; bytes only by permitted mirror |
-| `trackCandidates` | library add, fidelity upgrades | local account | Local, derived from local plugins |
+| `trackCandidates` | source reads, library projection (U72a), fidelity upgrades | local account | Local, derived from local plugins; projection derives them from replicated track references |
 | `fidelityUpgradeJobs` | fidelity upgrader | local account | Local |
 | `sessionCommandReceipts` | sessions | local account | Local |
 | `playlistCommandReceipts` | library playlists | local account | Local |
@@ -179,6 +179,12 @@ covers the whole captured basis. Lock order: library mutation, then the replica 
   stays everywhere and the key is a listed conflict. A peer that lacks the album proves
   nothing; a stale peer that replays an old live record cannot undo a removal
   (`a_stale_peer_replaying_an_old_album_cannot_undo_its_removal`).
+- Playback (U72a): each track also carries its upstream references (plugin id, external
+  id), taken from this core's plugin candidates when the edit is captured and merged by
+  position. Projection registers a plugin candidate on this core for every reference whose
+  plugin is installed here, through the media module's candidate API (idempotent; the
+  ranking is unchanged). Credentials never move: without the plugin, no candidate, and the
+  track reports `unavailable`.
 - Aliases: the losing core deletes its old album and link rows, points its track
   candidates at the canonical tracks and writes a tombstone with the successor for every
   album and track alias. Every core writes the alias tombstones, so a listen, playlist or
