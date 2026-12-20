@@ -252,6 +252,12 @@ unavailable, never hidden.
     playback back into its own session, paused, at a new epoch, when that session is
     still empty at the release epoch; otherwise it keeps the playback in its book and lists
     it (stranded). A cancel after the accept answers `accepted` with the target.
+  - A stranded queue is reachable through the same path: `session.stranded.list` shows
+    it on the core that holds it, and `session.stranded.continue` (with a caller-chosen
+    `continueId`) makes it a new session hosted by the calling device, paused. The
+    settlement and the new session are one durable book write (an intent that start
+    finishes), so the queue settles exactly once: a repeat with the same `continueId`
+    returns that session, any other answers `alreadyContinued`.
   - `session.continue` creates a new session hosted by the calling device, seeded with a
     copy of the view's queue, cursor and position, paused. It cancels this core's waiting
     takeovers of that view. The view stays a view, and the old host keeps its session; when

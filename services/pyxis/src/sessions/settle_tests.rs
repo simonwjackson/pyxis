@@ -281,3 +281,109 @@ fn a_view_is_reachable_only_while_its_host_answered_recently() {
         PeerHost::Unreachable
     );
 }
+
+/// A returned release into a session that moved on: the queue is held as stranded.
+fn stranded_on_a() -> (Core, Core, String) {
+    let (a, b, s, t) = setup();
+    deliver(&b, &a);
+    a.play(&s, &["new"]);
+    b.sessions.cancel_handoff(&b.device, &s, &t).unwrap();
+    deliver(&b, &a);
+    let held = a.sessions.stranded_queues(&a.device);
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].carried.queue, ["t1", "t2"]);
+    let id = held[0].id.clone();
+    (a, b, id)
+}
+
+#[test]
+fn a_stranded_queue_continues_once_and_a_repeat_returns_the_same_session() {
+    let (a, _b, id) = stranded_on_a();
+    let unresolved = a.sessions.unresolved(&account()).unwrap();
+    let StrandedContinue::Created(first) = a
+        .sessions
+        .continue_stranded(&a.device, &id, "c-1", Some("Den"))
+        .unwrap()
+    else {
+        panic!("created")
+    };
+    assert_eq!(first.queue, ["t1", "t2"]);
+    assert_eq!(first.transport, Transport::Paused);
+    assert_eq!(first.host_device_id, device_id_of(&a.device));
+    assert!(a.sessions.stranded_queues(&a.device).is_empty(), "settled");
+    assert_eq!(
+        a.sessions.unresolved(&account()).unwrap(),
+        unresolved,
+        "the stranded entry no longer counts; the new session holds the queue instead"
+    );
+    // A lost reply: the same continue id returns the same session.
+    assert!(matches!(
+        a.sessions.continue_stranded(&a.device, &id, "c-1", None).unwrap(),
+        StrandedContinue::Created(again) if again.id == first.id
+    ));
+    // A second continue is refused and names the session the first one made.
+    assert_eq!(
+        a.sessions
+            .continue_stranded(&a.device, &id, "c-2", None)
+            .unwrap(),
+        StrandedContinue::AlreadyContinued(first.id.clone())
+    );
+    let sessions = a.sessions.list(&a.device, true).unwrap();
+    assert_eq!(
+        sessions.iter().filter(|s| s.queue == ["t1", "t2"]).count(),
+        1
+    );
+}
+
+#[test]
+fn a_restart_between_the_settlement_and_the_new_session_finishes_it_once() {
+    let (mut a, _b, id) = stranded_on_a();
+    let decision = a
+        .sessions
+        .read_book(|d| d.account("default").unwrap().decisions.get(&id).cloned())
+        .flatten()
+        .unwrap();
+    let ReleaseOutcome::Released { carried } = decision.release.outcome else {
+        panic!("released")
+    };
+    // The durable book write happened; the process died before ProseQL had the row.
+    a.sessions
+        .commit_book(|d| {
+            d.account_mut("default")
+                .decisions
+                .get_mut(&id)
+                .unwrap()
+                .returned = Some(Returned::Continued {
+                session: "01CONTINUED".into(),
+                continue_id: "c-1".into(),
+            });
+            d.intents.push(Intent {
+                account: "default".into(),
+                session: "01CONTINUED".into(),
+                from_revision: 0,
+                action: IntentAction::Create {
+                    name: "Den".into(),
+                    host_device: device_id_of(&a.device),
+                    carried,
+                },
+            });
+        })
+        .unwrap();
+    assert!(a.sessions.get(&a.device, "01CONTINUED").unwrap().is_none());
+    a.restart();
+    assert_eq!(a.queue("01CONTINUED"), ["t1", "t2"]);
+    a.restart();
+    let copies = a.sessions.list(&a.device, true).unwrap();
+    assert_eq!(copies.iter().filter(|s| s.queue == ["t1", "t2"]).count(), 1);
+    assert!(a.sessions.stranded_queues(&a.device).is_empty());
+    assert!(matches!(
+        a.sessions.continue_stranded(&a.device, &id, "c-1", None).unwrap(),
+        StrandedContinue::Created(s) if s.id == "01CONTINUED"
+    ));
+    assert_eq!(
+        a.sessions
+            .continue_stranded(&a.device, &id, "c-2", None)
+            .unwrap(),
+        StrandedContinue::AlreadyContinued("01CONTINUED".into())
+    );
+}

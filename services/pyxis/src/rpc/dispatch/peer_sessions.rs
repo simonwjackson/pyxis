@@ -6,11 +6,12 @@
 
 use super::*;
 use crate::rpc::contract::{
-    RpcPeerHost, RpcPeerSession, SessionContinueOutcome, SessionHandoffCancelOutcome,
-    SessionPeersListOutcome,
+    RpcContinuedRef, RpcPeerHost, RpcPeerSession, RpcStrandedQueue, SessionContinueOutcome,
+    SessionHandoffCancelOutcome, SessionPeersListOutcome, SessionStrandedContinueOutcome,
+    SessionStrandedListOutcome,
 };
 use crate::sessions::remote::RemoteHandoff;
-use crate::sessions::settle::{CancelOutcome, PeerHost};
+use crate::sessions::settle::{CancelOutcome, PeerHost, StrandedContinue};
 use crate::sessions::{book::Refusal, Effect, SessionEvents};
 
 /// `session.state.get` for a session that is not hosted here.
@@ -225,4 +226,64 @@ pub(super) fn peers(state: &AppState, auth: Option<AuthContext>) -> RpcResponse 
         })
         .collect();
     RpcResponse::SessionPeersList(SessionPeersListOutcome::Ready(peers))
+}
+
+/// `session.stranded.list`: queues a cancelled handoff returned into a session that had
+/// moved on. They are held here until a person continues them.
+pub(super) fn stranded(state: &AppState, auth: Option<AuthContext>) -> RpcResponse {
+    let Some(auth) = auth else {
+        return auth_required();
+    };
+    let queues = state
+        .sessions
+        .stranded_queues(&auth)
+        .into_iter()
+        .map(|s| RpcStrandedQueue {
+            id: s.id,
+            source_session_id: s.source_session,
+            cursor: s.carried.cursor.and_then(|c| u32::try_from(c).ok()),
+            position_ms: u32::try_from(s.carried.position_ms).unwrap_or(u32::MAX),
+            queue: s.carried.queue,
+        })
+        .collect();
+    RpcResponse::SessionStrandedList(SessionStrandedListOutcome::Ready(queues))
+}
+
+/// `session.stranded.continue`: the held queue becomes a new session here, once.
+pub(super) fn continue_stranded(
+    state: &AppState,
+    auth: Option<AuthContext>,
+    request: &crate::rpc::contract::SessionStrandedContinueRequest,
+) -> RpcResponse {
+    let Some(auth) = auth else {
+        return auth_required();
+    };
+    let id = &request.continue_id;
+    if id.is_empty() || id.chars().count() > 128 {
+        return RpcResponse::SessionStrandedContinue(SessionStrandedContinueOutcome::Invalid(
+            RpcFailure::permanent(
+                "session.invalidContinueId",
+                "continueId must contain 1 to 128 characters",
+            ),
+        ));
+    }
+    let outcome = match state.sessions.continue_stranded(
+        &auth,
+        &request.stranded_id,
+        id,
+        request.name.as_deref(),
+    ) {
+        Ok(StrandedContinue::Created(session)) => {
+            let session = rpc_session(*session);
+            publish_session(state, &auth, &session);
+            SessionStrandedContinueOutcome::Ready(Box::new(session))
+        }
+        Ok(StrandedContinue::AlreadyContinued(session_id)) => {
+            SessionStrandedContinueOutcome::AlreadyContinued(RpcContinuedRef { session_id })
+        }
+        Ok(StrandedContinue::Unknown) => SessionStrandedContinueOutcome::UnknownStranded,
+        Err(SessionError::NotDevice) => SessionStrandedContinueOutcome::NotDevice,
+        Err(error) => SessionStrandedContinueOutcome::Unavailable(session_failure(error)),
+    };
+    RpcResponse::SessionStrandedContinue(outcome)
 }

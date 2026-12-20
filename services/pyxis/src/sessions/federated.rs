@@ -153,14 +153,37 @@ impl Sessions {
     /// path would have written. Returns the session when it changed.
     pub(super) fn finish_intent(&self, intent: &Intent) -> Result<Option<Session>, SessionError> {
         let account = AccountId::new(&intent.account);
-        let Some(mut record) =
+        let existing =
             self.store
-                .get::<SessionRecord>(schema::SESSIONS, &account, &intent.session)?
-        else {
+                .get::<SessionRecord>(schema::SESSIONS, &account, &intent.session)?;
+        let timestamp = self.timestamp();
+        if let IntentAction::Create {
+            name,
+            host_device,
+            carried,
+        } = &intent.action
+        {
+            // Created once: a replay after the row exists changes nothing.
+            if existing.is_some() {
+                return Ok(None);
+            }
+            let record = super::settle::seeded_record(
+                &intent.session,
+                name,
+                host_device,
+                carried,
+                "federation",
+                timestamp,
+            );
+            self.store
+                .put_session_snapshot(&account, &intent.session, &record)?;
+            return Ok(Some(self.session(record)));
+        }
+        let Some(mut record) = existing else {
             return Ok(None);
         };
-        let timestamp = self.timestamp();
         match &intent.action {
+            IntentAction::Create { .. } => return Ok(None),
             IntentAction::Retire => {
                 self.store.retire_session(&account, &intent.session)?;
                 return Ok(None);
@@ -441,7 +464,10 @@ impl Sessions {
                         .values()
                         .filter(|d| {
                             !d.accepted
-                                && d.returned != Some(Returned::Restored)
+                                && !matches!(
+                                    d.returned,
+                                    Some(Returned::Restored | Returned::Continued { .. })
+                                )
                                 && matches!(
                                     d.release.outcome,
                                     super::book::ReleaseOutcome::Released { .. }

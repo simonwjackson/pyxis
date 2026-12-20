@@ -439,6 +439,38 @@
           "properties": {
             "_tag": {
               "type": "string",
+              "const": "session.stranded.list"
+            },
+            "payload": {
+              "$ref": "#/$defs/EmptyRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.stranded.continue"
+            },
+            "payload": {
+              "$ref": "#/$defs/SessionStrandedContinueRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
               "const": "source.search.suggest"
             },
             "payload": {
@@ -1716,6 +1748,30 @@
       "additionalProperties": false,
       "required": [
         "sessionId"
+      ]
+    },
+    "SessionStrandedContinueRequest": {
+      "description": "Continue a stranded queue into a new session hosted by the calling device.",
+      "type": "object",
+      "properties": {
+        "strandedId": {
+          "type": "string"
+        },
+        "continueId": {
+          "description": "Chosen by the caller, 1 to 128 characters. A repeat with the same id returns the\nsame session; a continue with another id is refused once one succeeded.",
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "strandedId",
+        "continueId"
       ]
     },
     "SourceSuggestRequest": {
@@ -3350,6 +3406,38 @@
             },
             "outcome": {
               "$ref": "#/$defs/SessionPeersListOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.stranded.list"
+            },
+            "outcome": {
+              "$ref": "#/$defs/SessionStrandedListOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.stranded.continue"
+            },
+            "outcome": {
+              "$ref": "#/$defs/SessionStrandedContinueOutcome"
             }
           },
           "required": [
@@ -5919,6 +6007,192 @@
           "type": "string",
           "const": "removed"
         }
+      ]
+    },
+    "SessionStrandedListOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RpcStrandedQueue"
+              }
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RpcStrandedQueue": {
+      "description": "A queue that a cancelled handoff returned into a session that had moved on. It is held\nin this core's session book until a person continues it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "sourceSessionId": {
+          "description": "The session it was released from.",
+          "type": "string"
+        },
+        "queue": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cursor": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "positionMs": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "sourceSessionId",
+        "queue",
+        "positionMs"
+      ]
+    },
+    "SessionStrandedContinueOutcome": {
+      "oneOf": [
+        {
+          "description": "The new session; also the answer to a repeat with the same continue id.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcSession"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "Another continue already took this queue.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "alreadyContinued"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcContinuedRef"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "No stranded queue with that id, or its session is gone.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unknownStranded"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "notDevice"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "invalid"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RpcContinuedRef": {
+      "description": "The session an earlier continue created.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sessionId"
       ]
     },
     "SourceReadOutcome": {

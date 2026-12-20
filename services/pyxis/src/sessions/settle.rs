@@ -43,6 +43,23 @@ pub enum PeerHost {
     Removed,
 }
 
+/// A queue that a cancelled handoff returned into a session that had moved on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stranded {
+    pub id: String,
+    pub source_session: String,
+    pub carried: super::book::Carried,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StrandedContinue {
+    /// The new session (also on a repeat with the same continue id).
+    Created(Box<Session>),
+    /// Another continue already took it, into this session id.
+    AlreadyContinued(String),
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeerSession {
     pub session: Session,
@@ -304,38 +321,127 @@ impl Sessions {
             }
         })?;
         let summary = &view.summary;
-        let cued = summary.cursor.is_some_and(|c| c < summary.queue.len());
-        let record = SessionRecord {
-            sleep_timer: None,
-            fading: false,
-            pending_restore: None,
-            stream_digest: None,
-            retire_command_id: None,
+        let carried = super::book::Carried {
             repeat: summary.repeat,
             shuffle: summary.shuffle,
             queue_order: (0..summary.queue.len() as u32).collect(),
-            id: ulid::Ulid::new().to_string(),
-            account_id: String::new(),
-            name: name.unwrap_or(&summary.name).to_string(),
-            host_device_id: host,
-            transport: if cued {
-                Transport::Paused
-            } else {
-                Transport::Stopped
-            },
-            position_ms: if cued { summary.position_ms } else { 0 },
-            duration_ms: None,
-            volume: 100,
-            cursor: summary.cursor.filter(|_| cued),
-            output_ref: None,
             queue: summary.queue.clone(),
-            revision: 1,
-            updated_by: auth.principal_id().to_string(),
-            updated_at: self.timestamp(),
+            cursor: summary.cursor,
+            position_ms: summary.position_ms,
+            duration_ms: None,
+            transport: Transport::Paused,
+            sleep_timer: None,
         };
+        let record = seeded_record(
+            &ulid::Ulid::new().to_string(),
+            name.unwrap_or(&summary.name),
+            &host,
+            &carried,
+            auth.principal_id(),
+            self.timestamp(),
+        );
         self.store
             .put_session_snapshot(&auth.account_id, &record.id, &record)?;
         Ok(self.session(record))
+    }
+
+    /// Queues that came back from a cancelled handoff into a session that had moved on.
+    pub fn stranded_queues(&self, auth: &AuthContext) -> Vec<Stranded> {
+        self.read_book(|d| {
+            d.account(auth.account_id.as_str())
+                .map(|b| {
+                    b.decisions
+                        .iter()
+                        .filter(|(_, d)| d.returned == Some(Returned::Stranded))
+                        .filter_map(|(id, d)| match &d.release.outcome {
+                            ReleaseOutcome::Released { carried } => Some(Stranded {
+                                id: id.clone(),
+                                source_session: d.release.source_session.clone(),
+                                carried: carried.clone(),
+                            }),
+                            ReleaseOutcome::Refused { .. } => None,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .unwrap_or_default()
+    }
+
+    /// Continue a stranded queue into a new session hosted by the caller's device. The
+    /// settlement and the new session are one durable book write (an intent that start
+    /// finishes), so the entry settles exactly once. A repeat with the same continue id
+    /// returns that session; any other continue is refused.
+    pub fn continue_stranded(
+        &self,
+        auth: &AuthContext,
+        id: &str,
+        continue_id: &str,
+        name: Option<&str>,
+    ) -> Result<StrandedContinue, SessionError> {
+        let host = device_id(auth)?.to_string();
+        let account = auth.account_id.as_str();
+        let _guard = self.mutation.lock().expect("session mutation poisoned");
+        let Some(decision) = self
+            .read_book(|d| {
+                d.account(account)
+                    .and_then(|b| b.decisions.get(id).cloned())
+            })
+            .flatten()
+        else {
+            return Ok(StrandedContinue::Unknown);
+        };
+        let carried = match (&decision.returned, &decision.release.outcome) {
+            (
+                Some(Returned::Continued {
+                    session,
+                    continue_id: done,
+                }),
+                _,
+            ) => {
+                let existing = self
+                    .store
+                    .get::<SessionRecord>(schema::SESSIONS, &auth.account_id, session)?
+                    .map(|r| self.session(r));
+                return Ok(if done == continue_id {
+                    existing.map_or(StrandedContinue::Unknown, |s| {
+                        StrandedContinue::Created(Box::new(s))
+                    })
+                } else {
+                    StrandedContinue::AlreadyContinued(session.clone())
+                });
+            }
+            (Some(Returned::Stranded), ReleaseOutcome::Released { carried }) => carried.clone(),
+            _ => return Ok(StrandedContinue::Unknown),
+        };
+        let mut carried = carried;
+        if carried.transport == Transport::Playing {
+            carried.transport = Transport::Paused;
+        }
+        // A timer set for music that stopped long ago would stop the new session at once.
+        carried.sleep_timer = None;
+        let session = ulid::Ulid::new().to_string();
+        let intent = Intent {
+            account: account.to_string(),
+            session: session.clone(),
+            from_revision: 0,
+            action: IntentAction::Create {
+                name: name.unwrap_or("Continued").to_string(),
+                host_device: host,
+                carried,
+            },
+        };
+        let created = self.run_intent(intent, |d| {
+            if let Some(decision) = d.account_mut(account).decisions.get_mut(id) {
+                decision.returned = Some(Returned::Continued {
+                    session: session.clone(),
+                    continue_id: continue_id.to_string(),
+                });
+            }
+        })?;
+        Ok(created.map_or(StrandedContinue::Unknown, |s| {
+            StrandedContinue::Created(Box::new(s))
+        }))
     }
 
     /// A sync hello from `node` completed; it counts as reachable until `until`.
@@ -382,6 +488,46 @@ impl Sessions {
                 .unwrap_or_default()
         })
         .unwrap_or_default()
+    }
+}
+
+/// A new session record hosted by `host`, filled with `carried`.
+pub(super) fn seeded_record(
+    id: &str,
+    name: &str,
+    host: &str,
+    carried: &super::book::Carried,
+    by: &str,
+    at: String,
+) -> SessionRecord {
+    let cued = carried.cursor.is_some_and(|c| c < carried.queue.len());
+    SessionRecord {
+        sleep_timer: carried.sleep_timer.clone(),
+        fading: false,
+        pending_restore: None,
+        stream_digest: None,
+        retire_command_id: None,
+        repeat: carried.repeat,
+        shuffle: carried.shuffle,
+        queue_order: carried.queue_order.clone(),
+        id: id.to_string(),
+        account_id: String::new(),
+        name: name.to_string(),
+        host_device_id: host.to_string(),
+        transport: if cued {
+            carried.transport
+        } else {
+            Transport::Stopped
+        },
+        position_ms: if cued { carried.position_ms } else { 0 },
+        duration_ms: carried.duration_ms.filter(|_| cued),
+        volume: 100,
+        cursor: carried.cursor.filter(|_| cued),
+        output_ref: None,
+        queue: carried.queue.clone(),
+        revision: 1,
+        updated_by: by.to_string(),
+        updated_at: at,
     }
 }
 

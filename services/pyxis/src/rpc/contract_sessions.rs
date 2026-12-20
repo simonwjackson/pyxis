@@ -84,3 +84,62 @@ pub enum SessionPeersListOutcome {
     Ready(Vec<RpcPeerSession>),
     Unavailable(RpcFailure),
 }
+
+/// A queue that a cancelled handoff returned into a session that had moved on. It is held
+/// in this core's session book until a person continues it.
+#[typeshare]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RpcStrandedQueue {
+    pub id: String,
+    /// The session it was released from.
+    pub source_session_id: String,
+    pub queue: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<u32>,
+    pub position_ms: u32,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "status", content = "value", rename_all = "camelCase")]
+pub enum SessionStrandedListOutcome {
+    Ready(Vec<RpcStrandedQueue>),
+    Unavailable(RpcFailure),
+}
+
+/// Continue a stranded queue into a new session hosted by the calling device.
+#[typeshare]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionStrandedContinueRequest {
+    pub stranded_id: String,
+    /// Chosen by the caller, 1 to 128 characters. A repeat with the same id returns the
+    /// same session; a continue with another id is refused once one succeeded.
+    pub continue_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// The session an earlier continue created.
+#[typeshare]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RpcContinuedRef {
+    pub session_id: String,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "status", content = "value", rename_all = "camelCase")]
+pub enum SessionStrandedContinueOutcome {
+    /// The new session; also the answer to a repeat with the same continue id.
+    Ready(Box<RpcSession>),
+    /// Another continue already took this queue.
+    AlreadyContinued(RpcContinuedRef),
+    /// No stranded queue with that id, or its session is gone.
+    UnknownStranded,
+    NotDevice,
+    Invalid(RpcFailure),
+    Unavailable(RpcFailure),
+}

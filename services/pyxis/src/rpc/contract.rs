@@ -22,8 +22,9 @@ use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
 pub use super::contract_sessions::{
-    RpcPeerHost, RpcPeerSession, SessionContinueOutcome, SessionContinueRequest,
-    SessionHandoffCancelOutcome, SessionPeersListOutcome,
+    RpcContinuedRef, RpcPeerHost, RpcPeerSession, RpcStrandedQueue, SessionContinueOutcome,
+    SessionContinueRequest, SessionHandoffCancelOutcome, SessionPeersListOutcome,
+    SessionStrandedContinueOutcome, SessionStrandedContinueRequest, SessionStrandedListOutcome,
 };
 use crate::plugins::protocol::{PluginRequestEnvelope, PluginResponseEnvelope, PluginValue};
 
@@ -2213,6 +2214,10 @@ pub enum RpcRequest {
     SessionContinue(SessionContinueRequest),
     #[serde(rename = "session.peers.list")]
     SessionPeersList(EmptyRequest),
+    #[serde(rename = "session.stranded.list")]
+    SessionStrandedList(EmptyRequest),
+    #[serde(rename = "session.stranded.continue")]
+    SessionStrandedContinue(SessionStrandedContinueRequest),
     #[serde(rename = "source.search.suggest")]
     SourceSearchSuggest(SourceSuggestRequest),
     #[serde(rename = "source.artist.discography")]
@@ -2351,6 +2356,10 @@ pub enum RpcResponse {
     SessionContinue(SessionContinueOutcome),
     #[serde(rename = "session.peers.list")]
     SessionPeersList(SessionPeersListOutcome),
+    #[serde(rename = "session.stranded.list")]
+    SessionStrandedList(SessionStrandedListOutcome),
+    #[serde(rename = "session.stranded.continue")]
+    SessionStrandedContinue(SessionStrandedContinueOutcome),
     #[serde(rename = "source.search.suggest")]
     SourceSearchSuggest(SourceReadOutcome<SourcePage<String>>),
     #[serde(rename = "source.artist.discography")]
@@ -2429,7 +2438,7 @@ pub enum RpcResponse {
 }
 
 impl RpcRequest {
-    pub const KNOWN_TAGS: [&'static str; 60] = [
+    pub const KNOWN_TAGS: [&'static str; 62] = [
         "system.status.get",
         "auth.device.claim",
         "auth.device.pair",
@@ -2455,6 +2464,8 @@ impl RpcRequest {
         "session.handoff.cancel",
         "session.continue",
         "session.peers.list",
+        "session.stranded.list",
+        "session.stranded.continue",
         "source.search.suggest",
         "source.artist.discography",
         "source.track.related",
@@ -2523,6 +2534,8 @@ impl RpcRequest {
             RpcRequest::SessionHandoffCancel(_) => "session.handoff.cancel",
             RpcRequest::SessionContinue(_) => "session.continue",
             RpcRequest::SessionPeersList(_) => "session.peers.list",
+            RpcRequest::SessionStrandedList(_) => "session.stranded.list",
+            RpcRequest::SessionStrandedContinue(_) => "session.stranded.continue",
             RpcRequest::SourceSearchSuggest(_) => "source.search.suggest",
             RpcRequest::SourceArtistDiscography(_) => "source.artist.discography",
             RpcRequest::SourceTrackRelated(_) => "source.track.related",
@@ -2590,7 +2603,8 @@ impl RpcRequest {
             RpcRequest::OutputTargetsList(_) => Some("session:read"),
             RpcRequest::SessionList(_)
             | RpcRequest::SessionStateGet(_)
-            | RpcRequest::SessionPeersList(_) => Some("session:read"),
+            | RpcRequest::SessionPeersList(_)
+            | RpcRequest::SessionStrandedList(_) => Some("session:read"),
             RpcRequest::OutputSessionCreate(_)
             | RpcRequest::OutputGroupSet(_)
             | RpcRequest::SessionCreate(_)
@@ -2598,7 +2612,8 @@ impl RpcRequest {
             | RpcRequest::SessionCommandSend(_)
             | RpcRequest::SessionHandoff(_)
             | RpcRequest::SessionHandoffCancel(_)
-            | RpcRequest::SessionContinue(_) => Some("session:control"),
+            | RpcRequest::SessionContinue(_)
+            | RpcRequest::SessionStrandedContinue(_) => Some("session:control"),
             RpcRequest::SourceSearchRun(_) => Some("source:read"),
             // --- library.tracks.get (U40) ---
             RpcRequest::LibraryTracksGet(_) => Some("library:read"),
@@ -2648,7 +2663,7 @@ impl RpcRequest {
 }
 
 impl RpcResponse {
-    pub const KNOWN_OPERATION_TAGS: [&'static str; 60] = RpcRequest::KNOWN_TAGS;
+    pub const KNOWN_OPERATION_TAGS: [&'static str; 62] = RpcRequest::KNOWN_TAGS;
 
     pub fn tag(&self) -> &'static str {
         match self {
@@ -2677,6 +2692,8 @@ impl RpcResponse {
             RpcResponse::SessionHandoffCancel(_) => "session.handoff.cancel",
             RpcResponse::SessionContinue(_) => "session.continue",
             RpcResponse::SessionPeersList(_) => "session.peers.list",
+            RpcResponse::SessionStrandedList(_) => "session.stranded.list",
+            RpcResponse::SessionStrandedContinue(_) => "session.stranded.continue",
             RpcResponse::SourceSearchSuggest(_) => "source.search.suggest",
             RpcResponse::SourceArtistDiscography(_) => "source.artist.discography",
             RpcResponse::SourceTrackRelated(_) => "source.track.related",

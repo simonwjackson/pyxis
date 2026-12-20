@@ -11,6 +11,7 @@ import {
   RpcRepeatMode,
   type RpcResponse,
   type RpcSession,
+  type RpcStrandedQueue,
   RpcTransport,
   type SessionHandoffOutcome,
   type SessionHandoffRequest,
@@ -57,7 +58,9 @@ async function sessionEndpoint(
   seed: RpcSession[] = [],
   handoffOutcome?: SessionHandoffOutcome,
   peers: RpcPeerSession[] = [],
+  stranded: RpcStrandedQueue[] = [],
 ) {
+  const continued = new Map<string, string>()
   const sessions = new Map(seed.map((row) => [row.id, row]))
   const handoffs: SessionHandoffRequest[] = []
   const server = createServer(async (request, response) => {
@@ -99,6 +102,27 @@ async function sessionEndpoint(
                   status: "ready",
                   value: { ...view.session, id: `copy-${view.session.id}`, hostDeviceId: deviceId },
                 },
+        }
+      } else if (operation._tag === "session.stranded.list") {
+        const held = stranded.filter((queue) => !continued.has(queue.id))
+        reply = { _tag: operation._tag, outcome: { status: "ready", value: held } }
+      } else if (operation._tag === "session.stranded.continue") {
+        const { strandedId, continueId } = operation.payload
+        const first = continued.get(strandedId)
+        const queue = stranded.find((held) => held.id === strandedId)
+        if (first === undefined && queue !== undefined) continued.set(strandedId, continueId)
+        const winner = continued.get(strandedId)
+        reply = {
+          _tag: operation._tag,
+          outcome:
+            queue === undefined
+              ? { status: "unknownStranded" }
+              : winner === continueId
+                ? {
+                    status: "ready",
+                    value: session(`from-${strandedId}`, { queue: queue.queue, reachable: true }),
+                  }
+                : { status: "alreadyContinued", value: { sessionId: `from-${strandedId}` } },
         }
       } else if (operation._tag === "session.handoff" && handoffOutcome !== undefined) {
         handoffs.push(operation.payload)
@@ -236,7 +260,10 @@ describe("lean-back host API", () => {
     const host = createLeanBackClient(worker, endpoint.rpc)
 
     expect(await host.takeoverCandidates()).toEqual([near.session])
-    expect(await host.continueCandidates()).toEqual([cutOff, removed])
+    expect(await host.continueCandidates()).toEqual([
+      { kind: "view", peer: cutOff },
+      { kind: "view", peer: removed },
+    ])
     expect(await host.continueFrom("removed")).toMatchObject({
       status: "ready",
       value: { id: "copy-removed", hostDeviceId: deviceId, queue: ["first", "second"] },
@@ -244,5 +271,28 @@ describe("lean-back host API", () => {
     // A view stored by sync is never resumed as this device's own session.
     await worker.putSession(cutOff.session)
     expect(await host.resumeForDevice()).toEqual(Option.none())
+  })
+
+  test("a queue held after a cancelled handoff is a continue candidate and continues once", async () => {
+    const worker = await pairedWorker()
+    const held: RpcStrandedQueue = {
+      id: "held-1",
+      sourceSessionId: "desk",
+      queue: ["first", "second"],
+      cursor: 1,
+      positionMs: 0,
+    }
+    const endpoint = await sessionEndpoint([], undefined, [], [held])
+    const host = createLeanBackClient(worker, endpoint.rpc)
+
+    expect(await host.continueCandidates()).toEqual([{ kind: "stranded", stranded: held }])
+    const first = await host.continueStranded("held-1", "c-1")
+    expect(first).toMatchObject({ status: "ready", value: { queue: ["first", "second"] } })
+    expect(await host.continueStranded("held-1", "c-1")).toEqual(first)
+    expect(await host.continueStranded("held-1", "c-2")).toEqual({
+      status: "alreadyContinued",
+      value: { sessionId: "from-held-1" },
+    })
+    expect(await host.continueCandidates()).toEqual([])
   })
 })

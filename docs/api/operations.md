@@ -34,6 +34,8 @@ Read [README.md](README.md) first for the envelope rules, and
 | `session.handoff.cancel` | `session:control` | `cancelled`, `accepted`, `nothingPending`, `unknownSession`, `unavailable` |
 | `session.continue` | `session:control` | `ready`, `unknownSession`, `notDevice`, `unavailable` |
 | `session.peers.list` | `session:read` | `ready`, `unavailable` |
+| `session.stranded.list` | `session:read` | `ready`, `unavailable` |
+| `session.stranded.continue` | `session:control` | `ready`, `alreadyContinued`, `unknownStranded`, `notDevice`, `invalid`, `unavailable` |
 | `source.search.run` | `source:read` | `ready`, `noSources`, `invalid`, `unavailable` |
 | `source.search.suggest` | `source:read` | `ready`, `unsupported`, `invalid`, `unavailable` |
 | `source.artist.discography` | `source:read` | `ready`, `unsupported`, `invalid`, `unavailable` |
@@ -366,7 +368,9 @@ from a view asks its host to release and answers `pending` until the host answer
 `ready`, `superseded` (the playback moved first), `sourceUnreachable` or `hostRemoved`.
 `session.handoff.cancel` gives the request up. `session.continue` starts a new session on
 this core from a copy of a view's queue, cursor and position; the other core keeps its
-session. Without federation these operations see no views: `pending`, `superseded` and
+session. A queue that came back from a cancelled handoff into a session that had
+moved on is listed by `session.stranded.list` and becomes a new session, once, through
+`session.stranded.continue`. Without federation these operations see no views: `pending`, `superseded` and
 `hostRemoved` are never sent, `session.peers.list` is empty.
 
 ## Listening history

@@ -537,6 +537,11 @@ export interface RpcBookmark {
 	createdAt: string;
 }
 
+/** The session an earlier continue created. */
+export interface RpcContinuedRef {
+	sessionId: string;
+}
+
 /**
  * Uniform failure envelope.
  *
@@ -945,6 +950,19 @@ export interface RpcStationSeed {
 }
 
 /**
+ * A queue that a cancelled handoff returned into a session that had moved on. It is held
+ * in this core's session book until a person continues it.
+ */
+export interface RpcStrandedQueue {
+	id: string;
+	/** The session it was released from. */
+	sourceSessionId: string;
+	queue: string[];
+	cursor?: number;
+	positionMs: number;
+}
+
+/**
  * Service health and capability summary.
  *
  * `pluginCount` and `capabilities` are part of status because the core is required to run
@@ -1018,6 +1036,17 @@ export interface SessionIdRequest {
  */
 export interface SessionListRequest {
 	includeUnreachable?: boolean;
+}
+
+/** Continue a stranded queue into a new session hosted by the calling device. */
+export interface SessionStrandedContinueRequest {
+	strandedId: string;
+	/**
+	 * Chosen by the caller, 1 to 128 characters. A repeat with the same id returns the
+	 * same session; a continue with another id is refused once one succeeded.
+	 */
+	continueId: string;
+	name?: string;
 }
 
 export interface ShelfAlbumsListRequest {
@@ -1328,6 +1357,8 @@ export type RpcRequest =
 	| { _tag: "session.handoff.cancel", payload: SessionHandoffRequest }
 	| { _tag: "session.continue", payload: SessionContinueRequest }
 	| { _tag: "session.peers.list", payload: EmptyRequest }
+	| { _tag: "session.stranded.list", payload: EmptyRequest }
+	| { _tag: "session.stranded.continue", payload: SessionStrandedContinueRequest }
 	| { _tag: "source.search.suggest", payload: SourceSuggestRequest }
 	| { _tag: "source.artist.discography", payload: SourceEntityPageRequest }
 	| { _tag: "source.track.related", payload: SourceEntityPageRequest }
@@ -1390,6 +1421,8 @@ export type RpcResponse =
 	| { _tag: "session.handoff.cancel", outcome: SessionHandoffCancelOutcome }
 	| { _tag: "session.continue", outcome: SessionContinueOutcome }
 	| { _tag: "session.peers.list", outcome: SessionPeersListOutcome }
+	| { _tag: "session.stranded.list", outcome: SessionStrandedListOutcome }
+	| { _tag: "session.stranded.continue", outcome: SessionStrandedContinueOutcome }
 	| { _tag: "source.search.suggest", outcome: SourceReadOutcome<SourcePage<string>> }
 	| { _tag: "source.artist.discography", outcome: SourceReadOutcome<SourcePage<RpcSourceAlbumSummary>> }
 	| { _tag: "source.track.related", outcome: SourceReadOutcome<SourcePage<RpcSearchTrack>> }
@@ -1541,6 +1574,21 @@ export type SessionRetireOutcome =
 export type SessionStateOutcome =
 	| { status: "ready", value: RpcSession }
 	| { status: "unknown", value?: undefined }
+	| { status: "unavailable", value: RpcFailure };
+
+export type SessionStrandedContinueOutcome =
+	/** The new session; also the answer to a repeat with the same continue id. */
+	| { status: "ready", value: RpcSession }
+	/** Another continue already took this queue. */
+	| { status: "alreadyContinued", value: RpcContinuedRef }
+	/** No stranded queue with that id, or its session is gone. */
+	| { status: "unknownStranded", value?: undefined }
+	| { status: "notDevice", value?: undefined }
+	| { status: "invalid", value: RpcFailure }
+	| { status: "unavailable", value: RpcFailure };
+
+export type SessionStrandedListOutcome =
+	| { status: "ready", value: RpcStrandedQueue[] }
 	| { status: "unavailable", value: RpcFailure };
 
 export type ShelfAlbumsListOutcome =

@@ -193,14 +193,20 @@ pub struct Decision {
     pub returned: Option<Returned>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
 pub enum Returned {
     /// The carried playback went back into the source session.
     Restored,
     /// The source session was busy, retired or moved on: the playback stays in this
-    /// decision, listed as unresolved.
+    /// decision, listed as unresolved, until a person continues it.
     Stranded,
+    /// A person continued it into a new session here (`session.stranded.continue`). The
+    /// continue id makes a repeated call return that session; any other is refused.
+    Continued {
+        session: String,
+        continue_id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -225,6 +231,13 @@ pub enum IntentAction {
     Carry { carried: Carried },
     /// Delete the session: it was retired.
     Retire,
+    /// Create the session (its id is the intent's session) with this playback: a
+    /// stranded queue was continued. Recovery creates it if it does not exist yet.
+    Create {
+        name: String,
+        host_device: String,
+        carried: Carried,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
