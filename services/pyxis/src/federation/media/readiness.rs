@@ -47,6 +47,9 @@ pub struct Assessment {
     /// Ready files no peer may receive, by where they came from (`soulseek`, `unknown`,
     /// an operator's forbidden `operatorImport`): (files, bytes). They stay behind.
     pub staying: BTreeMap<String, (u64, u64)>,
+    /// Permitted versions here that a better version of the same (origin, track)
+    /// supersedes: (files, bytes). Never copied, never a blocker (D94).
+    pub superseded: (u64, u64),
 }
 
 /// Where a file that may not be copied came from, in the words readiness uses.
@@ -95,6 +98,14 @@ pub fn assess(
         };
         *assessment.track_bytes.entry(track.clone()).or_default() += file.bytes;
         match offered {
+            // Superseded by a better version of the same (origin, track): nobody copies
+            // it, and the current version is what keeps the track playable (D94).
+            Some(id) if plan.stale.contains_key(&id) => {
+                if counted.insert(id) {
+                    assessment.superseded.0 += 1;
+                    assessment.superseded.1 += file.bytes;
+                }
+            }
             Some(id) => {
                 permitted_here.insert(track.clone());
                 if !plan.held_elsewhere(&id, me) && counted.insert(id) {
@@ -210,7 +221,11 @@ fn consequences(assessment: &Assessment) -> Value {
         .iter()
         .map(|(origin, (files, bytes))| (origin.clone(), json!({ "files": files, "bytes": bytes })))
         .collect();
-    json!({ "tracks": tracks, "filesStayingBehind": staying })
+    json!({
+        "tracks": tracks,
+        "filesStayingBehind": staying,
+        "supersededVersions": { "files": assessment.superseded.0, "bytes": assessment.superseded.1 },
+    })
 }
 
 impl Engine {

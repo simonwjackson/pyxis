@@ -90,6 +90,8 @@ export async function readinessAfterSync({ source, work, bins, log }: Args) {
       (n, f) => n + f.files,
       0,
     )
+    const superseded = (consequences as { supersededVersions?: { files: number } })
+      ?.supersededVersions
     const reasons = Object.entries(consequences?.tracks ?? {})
       .filter(([, r]) => r.count > 0)
       .map(([name]) => name)
@@ -111,8 +113,11 @@ export async function readinessAfterSync({ source, work, bins, log }: Args) {
       permission,
       checks: {
         ready: report.ready === true,
+        // Every permitted file is copied, except older versions a better version of the
+        // same track supersedes (D94), which readiness lists instead.
         peerHoldsEveryPermittedFile:
-          peerFiles.filter((f) => f.provenance === "mirror" && f.playable).length ===
+          peerFiles.filter((f) => f.provenance === "mirror" && f.playable).length +
+            (superseded?.files ?? 0) ===
           permission.replicate,
         localOnlyFilesListedAsStaying: staying === permission.localOnly,
         // Soulseek downloads the policy permits are copies the peer holds, never a

@@ -361,3 +361,33 @@ fn readiness_counts_files_and_bytes_per_provenance_and_permission() {
         "released rows hold no bytes"
     );
 }
+
+/// A version its origin's better version of the same track supersedes (stale, D72) is
+/// never copied, so it must not block readiness forever: once a peer holds the current
+/// version nothing playable is lost, and the superseded bytes are a consequence (D94).
+/// Found by the real-data trial: 8 of 1,766 files were such versions and readiness stayed
+/// `false` after every other file was copied.
+#[test]
+fn a_superseded_version_is_a_consequence_not_a_blocker() {
+    let (a, b) = (Node::new(), Node::new());
+    let members: BTreeSet<_> = [a.id(), b.id()].into();
+    let mut book = Book::default();
+    let mut old = file("v1", "t1", b"lossy", Provenance::OperatorImport);
+    old.fidelity.lossless = false;
+    let new = file("v2", "t1", b"lossless", Provenance::OperatorImport);
+    let old_manifest = manifest("t1", "v1", b"lossy", false);
+    let new_manifest = manifest("t1", "v2", b"lossless", true);
+    book.write(&a, Value::Manifest(old_manifest));
+    book.write(&a, Value::Manifest(new_manifest.clone()));
+    book.write(&b, held("fb", &new_manifest, Some(&a)));
+    let report = assess(
+        &a.id(),
+        &plan(&book.heads(), &members),
+        &[old, new],
+        &library(&["t1"]),
+        &BTreeSet::new(),
+    );
+    assert_eq!(report.uncopied_versions, 0, "{report:?}");
+    assert_eq!(report.superseded, (1, 5));
+    assert!(report.unavailable.is_empty());
+}

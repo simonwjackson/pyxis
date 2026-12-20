@@ -885,7 +885,7 @@ Blockers (something only this core holds would be lost):
 |---|---|
 | `membership` | This core is not a current member, so nothing can be judged |
 | `unsentWrites` | A record this core holds that no other current member's last durable summary covers, or a local write not exported yet |
-| `unreplicatedPermittedBytes` | Judged as if this core were gone (D76): bytes and versions of every permitted version on this core (its offered originals, its copies of current offers) that no other current member holds by an unreleased held record for the signed digest. This core never counts, as holder or origin; a manifest on a peer or a partial file proves nothing |
+| `unreplicatedPermittedBytes` | Judged as if this core were gone (D76): bytes and versions of every current permitted version on this core (its offered originals, its copies of current offers) that no other current member holds; a version a better one of the same (origin, track) supersedes is never copied and is a consequence instead (D94) by an unreleased held record for the signed digest. This core never counts, as holder or origin; a manifest on a peer or a partial file proves nothing |
 | `unsettledSessions` | A session playing here (the music would stop, and a summary carries no live position, D67), a release no target accepted yet, or this core's request still `pending` or released into a busy target (limit A) |
 | `conflictsOnlyHere` | A listed conflict with a record that no other current member holds |
 
@@ -895,6 +895,7 @@ Consequences (nothing is lost from the account, but something changes):
 |---|---|
 | `tracks.<reason>` | Library tracks (those a live album links, D85) that no other member can play, by reason, with a count and this core's bytes of them: `excludedByPermission` (bytes here that may not be copied), `providerOnly` (only provider streams; another core plays them with its own plugin or not at all), `missing` (nothing playable anywhere), `notCopied` (a permitted copy not made yet; its bytes are also a blocker) |
 | `filesStayingBehind.<origin>` | Ready files whose permission does not allow a copy, by origin, with files and bytes (`soulseek`, `unknown`, `operatorImport`, `mirror`). The permission is each file's own: the one policy (`media::provenance::default_replication`) sets it, an operator grant changes it; readiness never decides by kind. Permitted files are never here: until a peer holds them they are the `unreplicatedPermittedBytes` blocker |
+| `supersededVersions` | Permitted versions on this core that a better version of the same (origin, track) supersedes (D72), with files and bytes: nobody copies them, and the track stays playable from the current version (D94) |
 | `sessionsToContinueFromViews` | Paused or stopped sessions hosted here that hold a queue; every peer holds their summary and continues them with `session.continue` |
 | `conflictsListedOnlyHere` | Projection-only listings (an id held by another local account) and equivocation evidence; the records stay on the peers |
 

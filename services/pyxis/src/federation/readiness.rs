@@ -167,6 +167,7 @@ impl Engine {
         let consequences = json!({
             "tracks": media.consequences["tracks"].clone(),
             "filesStayingBehind": media.consequences["filesStayingBehind"].clone(),
+            "supersededVersions": media.consequences["supersededVersions"].clone(),
             "sessionsToContinueFromViews": sessions.queued,
             "conflictsListedOnlyHere": listed_here,
         });
@@ -294,6 +295,14 @@ fn summary(
             "consequence: {} {name} stay behind: their permission does not allow a copy ({} bytes)",
             files["files"].as_u64().unwrap_or(0),
             files["bytes"].as_u64().unwrap_or(0),
+        ));
+    }
+    let superseded = &consequences["supersededVersions"];
+    if superseded["files"].as_u64().unwrap_or(0) > 0 {
+        out.push(format!(
+            "consequence: {} older version(s) stay behind: a better version of the same track is the one copied ({} bytes)",
+            superseded["files"].as_u64().unwrap_or(0),
+            superseded["bytes"].as_u64().unwrap_or(0),
         ));
     }
     if sessions.queued > 0 {
