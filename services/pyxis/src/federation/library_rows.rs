@@ -31,6 +31,23 @@ pub(super) fn is_library_key(key: &str) -> bool {
         || key == SETTINGS_KEY
 }
 
+/// How a listing names a row key to a person (D108). Every row key names its ids except a
+/// match override's, a hash of the pair: name the pair from its value.
+fn row_label(key: &str, value: &[u8]) -> String {
+    if !key.starts_with(OVERRIDE_PREFIX) {
+        return key.to_string();
+    }
+    match serde_json::from_slice::<rows::Register>(value) {
+        Ok(rows::Register::Live(content)) => {
+            match serde_json::from_value::<rows::OverrideFact>(content) {
+                Ok(fact) => format!("override {} / {} ({key})", fact.left_id, fact.right_id),
+                Err(_) => key.to_string(),
+            }
+        }
+        _ => key.to_string(),
+    }
+}
+
 fn failure(error: impl std::fmt::Display) -> DomainError {
     DomainError::new(error.to_string())
 }
@@ -168,7 +185,8 @@ impl LibraryDomain {
             Ok(()) => {}
             Err(StoreError::Engine(message)) if message.contains("scope-collision") => {
                 return Ok(Projection::Conflict(format!(
-                    "{key}: an id is already used by another local account"
+                    "{}: an id is already used by another local account",
+                    row_label(key, &merged.value)
                 )))
             }
             Err(error) => return Err(failure(error)),

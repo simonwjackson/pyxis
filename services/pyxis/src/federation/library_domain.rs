@@ -233,12 +233,26 @@ impl LibraryDomain {
         }
         Ok(match (outcome, merged.conflict) {
             (AlbumProjection::Collision, _) => Projection::Conflict(format!(
-                "{key}: an album or track id is already used by another local account"
+                "{}: an album or track id is already used by another local account",
+                album_label(key, &merged.value)
             )),
             (_, Some(reason)) => Projection::Conflict(reason),
             (AlbumProjection::Applied, None) => Projection::Applied,
             (AlbumProjection::Unchanged, None) => Projection::Unchanged,
         })
+    }
+}
+
+/// How a listing names an album key to a person (D108): its key is a hash of the source
+/// reference, which says nothing. A live value names the title, artist and album id; a
+/// removal names the ids it removes.
+pub(super) fn album_label(key: &str, value: &AlbumValue) -> String {
+    match value {
+        AlbumValue::Live(fact) => format!(
+            "album '{}' by {} ({}, {key})",
+            fact.title, fact.artist, fact.id
+        ),
+        AlbumValue::Removed { ids } => format!("removed album {} ({key})", ids.join(", ")),
     }
 }
 

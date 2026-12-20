@@ -367,8 +367,39 @@ pub(super) fn a_member_admitted_again_by_a_gone_core_shows_its_admission() -> Pl
     )
 }
 
+/// D108, from seed 7190 (generator 3): c0 adds an album to account P, which reaches the
+/// others; c0 is restored from a copy without it, then adds the same upstream album to
+/// account Q with the same track ids. c1 holds both accounts and cannot project Q's album:
+/// the collision is listed, but under the album key, a hash that names nothing a person
+/// can read. The listing must name the album.
+pub(super) fn an_album_collision_names_the_album() -> Plan {
+    plan(
+        7190,
+        3,
+        vec![
+            Step::Snapshot { core: 0 },
+            Step::AlbumAdd {
+                core: 0,
+                account: 0,
+                external: 0,
+            },
+            Step::Gossip,
+            Step::RestoreStale { core: 0 },
+            Step::AlbumAdd {
+                core: 0,
+                account: 1,
+                external: 0,
+            },
+        ],
+    )
+}
+
 pub(super) fn all() -> Vec<(&'static str, Plan)> {
     vec![
+        (
+            "an_album_collision_names_the_album",
+            an_album_collision_names_the_album(),
+        ),
         (
             "a_member_admitted_again_by_a_gone_core_shows_its_admission",
             a_member_admitted_again_by_a_gone_core_shows_its_admission(),

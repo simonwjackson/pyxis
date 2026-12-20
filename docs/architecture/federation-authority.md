@@ -205,7 +205,10 @@ mutation, then the replica lock.
   with the removal's alternative removes the album; with a live alternative it keeps that
   value's facts and the merged tags and aliases.
 - Collision: a value whose album or track id belongs to another local account on this
-  core is not projected; the key is listed as a conflict without naming that account.
+  core is not projected; the key is listed as a conflict without naming that account. The
+  reason names this account's album by title, artist and id (D108): the key, a hash of
+  the source reference, says nothing to a person. A match override's collision names its
+  pair the same way.
 - Recovery: re-adding a removed album is a new edit whose captured basis is the removal.
 
 **`playlists`** (key `playlist/<id>`, D57)

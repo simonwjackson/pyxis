@@ -38,6 +38,13 @@ impl World {
         })
     }
 
+    /// Member `m` lists album `external`: an entry whose alternatives carry its source
+    /// reference, or whose reason names it by title, as a collision does (D108).
+    fn album_listed(&self, a: usize, m: usize, external: &str) -> bool {
+        self.listed(a, m, &format!("\"{external}\""))
+            || self.listed(a, m, &format!("album 'Album {external}' by"))
+    }
+
     pub(super) async fn check_convergence(&mut self) {
         self.check_safety().await;
         for a in 0..2 {
@@ -216,7 +223,7 @@ impl World {
                         ids.insert(f["id"].as_str().unwrap_or_default().to_string());
                     }
                     None if must_stay => {
-                        if self.listed(a, m, &format!("\"{external}\"")) {
+                        if self.album_listed(a, m, &external) {
                             self.oracle.limit("album.listedConflict");
                         } else if self.lost_with_disk(a, &unseen) {
                             self.oracle.limit("C.writeOnlyOnALostDisk");
@@ -242,7 +249,7 @@ impl World {
                         if !album.tags_removed.contains(tag)
                             && !tags.contains(tag)
                             && !excused
-                            && !self.listed(a, m, &format!("\"{external}\""))
+                            && !self.album_listed(a, m, &external)
                         {
                             self.oracle.violate(step, "editSurvivesOrListed", format!("tag {tag} of album {external} was acknowledged and never removed, but c{m} lacks it"));
                         }
