@@ -49,20 +49,25 @@ pub async fn rpc(
 
     // Authentication scans hash-only records in ProseQL, and dispatch can write. Keep the
     // entire synchronous path off the async runtime rather than wrapping each store call.
-    let response = tokio::task::spawn_blocking(move || {
-        let auth = authorize(&state, &request, bearer.as_deref())?;
-        Ok::<_, Box<RpcResponse>>(dispatch(&state, request, auth))
-    })
-    .await;
+    let response =
+        tokio::task::spawn_blocking(move || answer(&state, request, bearer.as_deref())).await;
 
     Json(match response {
-        Ok(Ok(response)) => response,
-        Ok(Err(response)) => *response,
+        Ok(response) => response,
         Err(error) => RpcResponse::rejected(RpcFailure::retryable(
             "dispatch.unavailable",
             format!("RPC dispatch task failed: {error}"),
         )),
     })
+}
+
+/// Authenticate and dispatch one decoded request: the blocking part of `/rpc`. The
+/// federation fault campaign calls it with `decode_request` and no HTTP.
+pub(crate) fn answer(state: &AppState, request: RpcRequest, bearer: Option<&str>) -> RpcResponse {
+    match authorize(state, &request, bearer) {
+        Ok(auth) => dispatch(state, request, auth),
+        Err(response) => *response,
+    }
 }
 
 fn authorize(
@@ -117,7 +122,7 @@ fn bearer_token(headers: &HeaderMap) -> Option<&str> {
         .filter(|token| !token.is_empty())
 }
 
-fn decode_request(bytes: &[u8]) -> Result<RpcRequest, Box<RpcResponse>> {
+pub(crate) fn decode_request(bytes: &[u8]) -> Result<RpcRequest, Box<RpcResponse>> {
     let value: Value = serde_json::from_slice(bytes).map_err(|error| {
         Box::new(RpcResponse::rejected(RpcFailure::permanent(
             "request.malformed",

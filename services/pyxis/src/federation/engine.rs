@@ -69,34 +69,8 @@ impl Federation {
         let slot: Arc<OnceLock<Arc<Engine>>> = Arc::default();
         let (task_stop, task_slot) = (stop.clone(), slot.clone());
         tokio::spawn(async move {
-            let mirror = Arc::new(MediaMirror::new(
-                media,
-                config.media.capabilities,
-                &store.state_dir().join("federation"),
-            ));
-            mirror.attach(library.clone(), sessions.clone());
-            let registered = mirror.clone();
-            // A domain that names this core (the library's own-ancestor fold, the session
-            // host) needs the node id, which exists once the key is loaded.
-            let held = sessions.clone();
-            let domains = move |me: NodeId| -> Vec<Arc<dyn Domain>> {
-                registered.set_node(me);
-                let mut domains: Vec<Arc<dyn Domain>> = vec![
-                    Arc::new(ListenDomain::new(listen)),
-                    Arc::new(LibraryDomain::new(library, me).with_events(events.library)),
-                    registered,
-                ];
-                match SessionDomain::new(sessions, me, events.sessions) {
-                    Ok(domain) => domains.push(Arc::new(domain)),
-                    // Sessions then stay local: no view, no handoff across cores.
-                    Err(error) => tracing::error!(%error, "sessions are not federated"),
-                }
-                domains
-            };
             let opened = crate::ambient::blocking(move || {
-                let engine = Engine::open(config, store, domains, Some(mirror))?;
-                let _ = engine.sessions.set(held);
-                Ok::<_, Fault>(engine)
+                Engine::open_core(config, store, listen, library, sessions, events, media)
             })
             .await;
             let engine = match opened {
@@ -165,6 +139,47 @@ pub struct Imported {
 }
 
 impl Engine {
+    /// Open the engine of one core with every domain registered, without the network
+    /// loop. Blocking: `Federation::start` runs it on the blocking pool, then
+    /// `network::run`; the federation fault campaign drives the opened engine itself.
+    pub(crate) fn open_core(
+        config: FederationConfig,
+        store: Store,
+        listen: ListenLog,
+        library: Library,
+        sessions: Sessions,
+        events: Events,
+        media: Media,
+    ) -> Result<Engine, Fault> {
+        let mirror = Arc::new(MediaMirror::new(
+            media,
+            config.media.capabilities,
+            &store.state_dir().join("federation"),
+        ));
+        mirror.attach(library.clone(), sessions.clone());
+        let registered = mirror.clone();
+        // A domain that names this core (the library's own-ancestor fold, the session
+        // host) needs the node id, which exists once the key is loaded.
+        let held = sessions.clone();
+        let domains = move |me: NodeId| -> Vec<Arc<dyn Domain>> {
+            registered.set_node(me);
+            let mut domains: Vec<Arc<dyn Domain>> = vec![
+                Arc::new(ListenDomain::new(listen)),
+                Arc::new(LibraryDomain::new(library, me).with_events(events.library)),
+                registered,
+            ];
+            match SessionDomain::new(sessions, me, events.sessions) {
+                Ok(domain) => domains.push(Arc::new(domain)),
+                // Sessions then stay local: no view, no handoff across cores.
+                Err(error) => tracing::error!(%error, "sessions are not federated"),
+            }
+            domains
+        };
+        let engine = Engine::open(config, store, domains, Some(mirror))?;
+        let _ = engine.sessions.set(held);
+        Ok(engine)
+    }
+
     fn open(
         config: FederationConfig,
         store: Store,
