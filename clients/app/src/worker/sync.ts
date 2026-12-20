@@ -179,7 +179,7 @@ async function drain(
       result = await pushSessionCommand(database, rpc, entry, sessions)
     } else continue
     collect(entry.id, result)
-    if (result.outcome === "deferred" && result.failure === UNCONFIRMED_REMOVAL) {
+    if (result.outcome === "deferred" && WAITING.has(result.failure ?? "")) {
       waiting.add(entry.sessionId)
       continue
     }
@@ -255,6 +255,15 @@ async function pushSessionCommand(
   try {
     updated = await rpc.runSessionCommand(entry.sessionId, entry.command, entry.commandId)
   } catch (cause) {
+    // Another core hosts the session (a client rebound to this core). The command waits
+    // for that core; only its removal from the account rejects it (`session.hostRemoved`).
+    if (rpcFailure(cause).code === HOSTED_ELSEWHERE_CODE) {
+      return settle(database, entry.id, {
+        _tag: "Defer",
+        cause: "storage",
+        reason: HOSTED_ELSEWHERE,
+      })
+    }
     return settle(
       database,
       entry.id,
@@ -295,6 +304,13 @@ async function resumeAction(
 /// proves nothing (D66): only the explicit retirement marker settles it as `Removed`.
 export const UNCONFIRMED_REMOVAL =
   "the core does not list this session and no retirement was received; its commands stay queued"
+
+/// The core lists the session as hosted by another core of the account.
+export const HOSTED_ELSEWHERE =
+  "another core hosts this session; its commands stay queued until that core answers or is removed from the account"
+const HOSTED_ELSEWHERE_CODE = "session.hostedElsewhere"
+/// Deferrals that hold one session's commands while other sessions drain.
+const WAITING = new Set([UNCONFIRMED_REMOVAL, HOSTED_ELSEWHERE])
 
 async function settleAbsent(
   database: WorkerDatabase,

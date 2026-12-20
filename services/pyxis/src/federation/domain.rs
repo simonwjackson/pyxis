@@ -117,6 +117,11 @@ pub trait Domain: Send + Sync + 'static {
         )))
     }
 
+    /// Membership of the account changed, or the engine opened: `removed` are the nodes
+    /// with an effective, durable removal (stage 3 trait change, D69). Idempotent; must
+    /// not wait on the network. Default: nothing.
+    fn membership(&self, _account: &AccountId, _removed: &[NodeId]) {}
+
     /// How a value reads in a conflict listing. Default: UTF-8 text when it is, else
     /// the byte count.
     fn describe(&self, value: &[u8]) -> serde_json::Value {

@@ -133,6 +133,9 @@ pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
                 tasks.spawn(async move {
                     let _permit = permit;
                     let Ok(connection) = incoming_connection.await else { return };
+                    if engine.paused() && connection.alpn() != PAIR_ALPN {
+                        return connection.close(0u32.into(), b"paused");
+                    }
                     if connection.alpn() == PAIR_ALPN {
                         let Ok(_slot) = pairing.try_acquire_owned() else { return };
                         let _ = tokio::time::timeout(PAIR_TIMEOUT, super::pairing::serve(&engine, connection)).await;
@@ -171,6 +174,9 @@ async fn tick_once(
     if joins.is_empty() {
         let worker = engine.clone();
         joins.spawn(async move { super::pairing::poll_joins(&worker).await });
+    }
+    if engine.paused() {
+        return;
     }
     let me = engine.id();
     for (account, _) in active {

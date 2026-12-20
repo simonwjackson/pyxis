@@ -8,10 +8,10 @@ import {
   type RpcSessionCommand,
   RpcTransport,
 } from "../../../../contracts/generated/pyxis"
-import { createWorkerRpc, type WorkerRpc } from "../rpc/client"
+import { createWorkerRpc, RpcError, type WorkerRpc } from "../rpc/client"
 import type { WorkerDatabase, WorkerOutboxEntry } from "./contract"
 import { createMemoryEngine, openWorkerDatabase } from "./database"
-import { sync, UNCONFIRMED_REMOVAL } from "./sync"
+import { HOSTED_ELSEWHERE, sync, UNCONFIRMED_REMOVAL } from "./sync"
 
 function session(id: string, overrides: Partial<RpcSession> = {}): RpcSession {
   return {
@@ -136,6 +136,39 @@ describe("session command removal needs an explicit retirement", () => {
     const report = await sync(store, rpc)
 
     expect(report.dropped).toEqual([{ id: "01A", reason: "session no longer exists" }])
+    expect(await store.outbox()).toEqual([])
+  })
+
+  test("a command for a session another core hosts waits until that core is removed", async () => {
+    const store = await database(
+      [session("s1"), session("s2")],
+      [write("01A", "s1"), write("01B", "s2")],
+    )
+    const { rpc } = core([session("s1"), session("s2")])
+    let removed = false
+    const run = rpc.runSessionCommand
+    rpc.runSessionCommand = async (sessionId, command, commandId) => {
+      if (sessionId !== "s1") return run(sessionId, command, commandId)
+      if (removed)
+        throw new RpcError(
+          "the core that hosts this session was removed",
+          false,
+          "session.hostRemoved",
+        )
+      throw new RpcError("core x hosts this session", true, "session.hostedElsewhere")
+    }
+
+    const waiting = await sync(store, rpc)
+    expect(waiting.offline).toBe(false)
+    expect(waiting.pushed).toBe(1)
+    expect(waiting.failure).toContain(HOSTED_ELSEWHERE)
+    expect((await store.outbox()).map((e) => e.id)).toEqual(["01A"])
+
+    removed = true
+    const settled = await sync(store, rpc)
+    expect(settled.dropped).toEqual([
+      { id: "01A", reason: "the core that hosts this session was removed" },
+    ])
     expect(await store.outbox()).toEqual([])
   })
 

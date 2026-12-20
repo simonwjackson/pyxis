@@ -7,6 +7,8 @@
 mod conflicts;
 mod devices;
 mod formats;
+mod peer_sessions;
+pub use peer_sessions::RealtimeSessionEvents;
 mod sleep;
 pub(crate) use formats::TrackFormats;
 pub use sleep::SleepLane;
@@ -561,7 +563,10 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
             // Output reconciliation runs in the serialized background monitor. A generic
             // session read must never wait on physical-output I/O: device-hosted workers pull
             // this snapshot before pushing renderer-confirmed commands.
-            match state.sessions.list(&auth, request.include_unreachable) {
+            match state
+                .sessions
+                .list_with_views(&auth, request.include_unreachable)
+            {
                 Ok(sessions) => RpcResponse::SessionList(SessionListOutcome::Ready(
                     sessions.into_iter().map(rpc_session).collect(),
                 )),
@@ -579,7 +584,7 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
                 Ok(Some(session)) => RpcResponse::SessionStateGet(SessionStateOutcome::Ready(
                     Box::new(rpc_session(session)),
                 )),
-                Ok(None) => RpcResponse::SessionStateGet(SessionStateOutcome::Unknown),
+                Ok(None) => peer_sessions::state_of_view(state, &auth, &request.session_id),
                 Err(error) => RpcResponse::SessionStateGet(SessionStateOutcome::Unavailable(
                     session_failure(error),
                 )),
@@ -612,7 +617,7 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
                     )))
                 }
                 Err(SessionError::UnknownSession) => {
-                    RpcResponse::SessionCommandRun(SessionCommandOutcome::UnknownSession)
+                    peer_sessions::unknown_or_not_host(state, &auth, &request.session_id)
                 }
                 Err(SessionError::NotHost) => {
                     RpcResponse::SessionCommandRun(SessionCommandOutcome::NotHost)
@@ -661,6 +666,13 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
             };
             if !console::is_console_issuable(&request.command) {
                 return RpcResponse::SessionCommandSend(SessionCommandSendOutcome::HostOnly);
+            }
+            if session.is_none() {
+                if let Some(refused) =
+                    peer_sessions::refuse_view_command(state, &auth, &request.session_id)
+                {
+                    return refused;
+                }
             }
             if let Some(output_session) =
                 session.as_ref().filter(|session| session.output.is_some())
@@ -768,10 +780,20 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
                 }
             }
         }
+        RpcRequest::SessionHandoffCancel(request) => peer_sessions::cancel(state, auth, &request),
+        RpcRequest::SessionContinue(request) => peer_sessions::continue_from(state, auth, &request),
+        RpcRequest::SessionPeersList(_) => peer_sessions::peers(state, auth),
+        RpcRequest::SessionStrandedList(_) => peer_sessions::stranded(state, auth),
+        RpcRequest::SessionStrandedContinue(request) => {
+            peer_sessions::continue_stranded(state, auth, &request)
+        }
         RpcRequest::SessionHandoff(request) => {
             let Some(auth) = auth else {
                 return auth_required();
             };
+            if let Some(response) = peer_sessions::handoff(state, &auth, &request) {
+                return response;
+            }
             let source = state.sessions.get(&auth, &request.session_id);
             let target = state.sessions.get(&auth, &request.target_session_id);
             if matches!(source, Ok(Some(ref session)) if session.output.is_some())
@@ -2760,7 +2782,12 @@ fn auth_required() -> RpcResponse {
 }
 
 pub(super) fn session_failure(error: SessionError) -> RpcFailure {
-    RpcFailure::retryable("session.unavailable", error.to_string())
+    match error {
+        SessionError::OutputHeldByPeer(_) => {
+            RpcFailure::permanent("session.outputHeldByPeer", error.to_string())
+        }
+        error => RpcFailure::retryable("session.unavailable", error.to_string()),
+    }
 }
 
 fn library_failure(error: LibraryError) -> RpcFailure {

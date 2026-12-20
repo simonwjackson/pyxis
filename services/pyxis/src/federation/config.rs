@@ -35,6 +35,10 @@ pub struct FederationConfig {
     /// Send every held record each round, ignoring the peer's summary. Default off. Tests
     /// use it to prove that import is idempotent under full replay.
     pub replay_all: bool,
+    /// While this file exists the core starts no sync round and refuses incoming rounds:
+    /// federation pauses without stopping the core. Default unset. Tests use it to cut two
+    /// running cores apart (partition limit A); it is a real setting, not a test double.
+    pub pause_file: Option<std::path::PathBuf>,
 }
 
 pub const MAX_INVITE_LIFETIME: Duration = Duration::from_secs(600);
@@ -92,6 +96,10 @@ impl FederationConfig {
         let replay_all = env
             .get("PYXIS_FEDERATION_REPLAY_ALL")
             .is_some_and(|value| matches!(value.as_str(), "1" | "on" | "true"));
+        let pause_file = env
+            .get("PYXIS_FEDERATION_PAUSE_FILE")
+            .filter(|value| !value.is_empty())
+            .map(std::path::PathBuf::from);
         Ok(Some(FederationConfig {
             bind,
             relay,
@@ -100,6 +108,7 @@ impl FederationConfig {
             invite_lifetime,
             send_delay,
             replay_all,
+            pause_file,
         }))
     }
 }

@@ -99,6 +99,8 @@ impl AppState {
         let plugin_credentials = CredentialVault::open(store.clone())?;
         let output_stream_tokens = plugin_credentials.output_stream_tokens();
         let sessions = Sessions::open(store.clone());
+        // Finish federated session intents before anything can serve (D60).
+        sessions.recover().context("recover federated sessions")?;
         let fidelity_upgrader = FidelityUpgrader::new(
             FidelityUpgradeDependencies {
                 store: store.clone(),

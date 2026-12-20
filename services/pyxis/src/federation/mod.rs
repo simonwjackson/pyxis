@@ -13,6 +13,7 @@
 //! - [`state`]: the crash-safe federation state file.
 //! - [`domain`]: the [`domain::Domain`] trait a replicated domain implements.
 //! - [`listen_domain`]: the first domain, the listen journal.
+//! - [`session_domain`]: playback sessions: host summaries and handoff across cores.
 //! - [`engine`]: the background loop: export, rounds, joins, projection.
 //! - [`pairing`], [`sync`], [`network`], [`wire`]: the peer protocol over iroh.
 //! - [`control`]: the operator socket and the `pyxis federation` CLI.
@@ -35,6 +36,7 @@ mod network;
 mod pairing;
 mod readiness;
 pub mod records;
+pub mod session_domain;
 pub mod state;
 mod sync;
 mod wire;

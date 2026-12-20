@@ -106,7 +106,8 @@ async fn dispatch(engine: &Arc<Engine>, request: Request) -> Result<Value, Fault
         }
         Request::Conflicts { account } => {
             let key = account_key(engine, &account)?;
-            Ok(engine.conflicts(&key))
+            // Listing re-projects listed keys, which touches the store.
+            blocking(engine, move |e| Ok(e.conflicts(&key))).await
         }
         Request::Resolve {
             account,

@@ -129,6 +129,12 @@ fn note_peer(
     held: &BTreeMap<NodeId, u64>,
     addrs: Vec<SocketAddr>,
 ) {
+    // A completed hello: the peer counts as reachable for a few intervals. Session
+    // listings show it; nothing decides ownership from it (D69).
+    if let Some(sessions) = engine.sessions.get() {
+        let window = (engine.config.interval * 5).max(std::time::Duration::from_secs(2));
+        sessions.note_contact(&peer.to_string(), std::time::Instant::now() + window);
+    }
     engine.with_hints(|state| {
         if !addrs.is_empty() {
             state
@@ -230,6 +236,11 @@ pub async fn serve(engine: Arc<Engine>, connection: Connection) {
             Some(_) = tasks.join_next() => continue,
         };
         let Ok((send, recv)) = accepted else { break };
+        if engine.paused() {
+            // Paused: close the connection, so the peer sees this core as unreachable.
+            connection.close(0u32.into(), b"paused");
+            break;
+        }
         let Ok(permit) = streams.clone().try_acquire_owned() else {
             continue;
         };

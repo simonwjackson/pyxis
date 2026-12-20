@@ -2,6 +2,7 @@
 
 pub mod contract;
 pub mod contract_federation;
+pub mod contract_sessions;
 pub mod dispatch;
 pub mod realtime;
 pub mod transport;

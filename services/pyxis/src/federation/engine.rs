@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::db::store::{AccountId, Store};
 use crate::listen::ListenLog;
+use crate::sessions::{SessionEvents, Sessions};
 
 use super::config::FederationConfig;
 use super::domain::{alternative_id, Domain, Export, Head, Projection};
@@ -22,6 +23,7 @@ use super::library_domain::LibraryDomain;
 use super::listen_domain::ListenDomain;
 use super::membership::{self, DOMAIN as MEMBERSHIP};
 use super::records::{heads, AccountKey, Appended, Basis, NodeId, Record, Version};
+use super::session_domain::SessionDomain;
 use super::state::{Binding, State};
 use crate::library::Library;
 
@@ -50,21 +52,34 @@ impl Federation {
         store: Store,
         listen: ListenLog,
         library: Library,
+        sessions: Sessions,
+        events: Arc<dyn SessionEvents>,
     ) -> Federation {
         let stop = CancellationToken::new();
         let slot: Arc<OnceLock<Arc<Engine>>> = Arc::default();
         let (task_stop, task_slot) = (stop.clone(), slot.clone());
         tokio::spawn(async move {
-            // A domain that names this core (the library's own-ancestor fold) needs the
-            // node id, which exists once the key is loaded.
+            // A domain that names this core (the library's own-ancestor fold, the session
+            // host) needs the node id, which exists once the key is loaded.
+            let held = sessions.clone();
             let domains = move |me: NodeId| -> Vec<Arc<dyn Domain>> {
-                vec![
+                let mut domains: Vec<Arc<dyn Domain>> = vec![
                     Arc::new(ListenDomain::new(listen)),
                     Arc::new(LibraryDomain::new(library, me)),
-                ]
+                ];
+                match SessionDomain::new(sessions, me, events) {
+                    Ok(domain) => domains.push(Arc::new(domain)),
+                    // Sessions then stay local: no view, no handoff across cores.
+                    Err(error) => tracing::error!(%error, "sessions are not federated"),
+                }
+                domains
             };
-            let opened =
-                tokio::task::spawn_blocking(move || Engine::open(config, store, domains)).await;
+            let opened = tokio::task::spawn_blocking(move || {
+                let engine = Engine::open(config, store, domains)?;
+                let _ = engine.sessions.set(held);
+                Ok::<_, Fault>(engine)
+            })
+            .await;
             let engine = match opened {
                 Ok(Ok(engine)) => Arc::new(engine),
                 Ok(Err(error)) => return tracing::error!(%error, "federation did not start"),
@@ -108,6 +123,8 @@ pub struct Engine {
     /// One join attempt at a time, so an explicit `join` and the background poll never
     /// hold two pairing streams to one inviter.
     pub(crate) joining: tokio::sync::Mutex<()>,
+    /// The session service, for readiness. Set right after open.
+    pub(crate) sessions: OnceLock<Sessions>,
 }
 
 /// What an import did.
@@ -144,17 +161,27 @@ impl Engine {
             endpoint: OnceLock::new(),
             wake: tokio::sync::Notify::new(),
             joining: tokio::sync::Mutex::new(()),
+            sessions: OnceLock::new(),
         };
         // Projection after commit: a crash between an import and its projection leaves
         // durable records that this pass applies.
         for account in engine.accounts() {
             engine.project_all(&account);
+            engine.tell_membership(&account);
         }
         Ok(engine)
     }
 
     pub fn id(&self) -> NodeId {
         self.node.id()
+    }
+
+    /// `PYXIS_FEDERATION_PAUSE_FILE` exists: no round starts and none is served.
+    pub(crate) fn paused(&self) -> bool {
+        self.config
+            .pause_file
+            .as_ref()
+            .is_some_and(|path| path.exists())
     }
 
     pub(crate) fn domains(&self) -> &[Arc<dyn Domain>] {
@@ -282,7 +309,7 @@ impl Engine {
             }
             let mut written = BTreeSet::new();
             for (domain, export) in exports {
-                if carried(binding, domain, &export) {
+                if carried(binding, &me, domain, &export) {
                     continue;
                 }
                 binding.log.write(
@@ -570,12 +597,42 @@ impl Engine {
             });
         // Re-project: a membership change can authorize or deauthorize stored records.
         self.project_all(account);
+        self.tell_membership(account);
+    }
+
+    /// Tell every domain which nodes membership removed from the account. The evidence
+    /// is the durable log, so this runs after a membership import and again at open.
+    pub(crate) fn tell_membership(&self, account: &AccountKey) {
+        let Some((local, removed)) = self.read(|s| {
+            s.binding(account)
+                .map(|b| (AccountId::new(&b.local), b.roster.removed()))
+        }) else {
+            return;
+        };
+        for domain in &self.domains {
+            domain.membership(&local, &removed);
+        }
     }
 
     /// Open conflicts of one account: keys whose projection reported a conflict (with
     /// their different heads, each with its [`alternative_id`]), post-removal records and
     /// equivocations. Different heads that the domain merged cleanly are not a conflict.
     pub fn conflicts(&self, account: &AccountKey) -> Value {
+        // The listing reads current state, not the result of the last pass: a local write
+        // since then (a continue, a cancel, an accept on retry, a retirement) can settle a
+        // listed key without a new record for it. Every listed key is projected again first;
+        // projection is idempotent. Runs on the blocking pool.
+        let listed: BTreeSet<(String, String)> = self
+            .conflicts
+            .lock()
+            .expect("conflicts poisoned")
+            .keys()
+            .filter(|(acct, _, _)| acct == account)
+            .map(|(_, domain, key)| (domain.clone(), key.clone()))
+            .collect();
+        if !listed.is_empty() {
+            self.project(account, &listed);
+        }
         let open: BTreeMap<(String, String), String> = self
             .conflicts
             .lock()
@@ -644,7 +701,8 @@ impl Engine {
 /// value on another basis does not supersede what this edit supersedes. A value held only
 /// in a stored post-removal record is carried too, so a removed peer's write cannot be
 /// laundered by re-authoring it.
-pub(crate) fn carried(binding: &Binding, domain: &str, export: &Export) -> bool {
+/// An `OwnLatest` value is carried only by what this core (`author`) wrote last.
+pub(crate) fn carried(binding: &Binding, author: &NodeId, domain: &str, export: &Export) -> bool {
     let records = binding.log.by_key(domain, &export.key);
     if records
         .iter()
@@ -660,6 +718,11 @@ pub(crate) fn carried(binding: &Binding, domain: &str, export: &Export) -> bool 
                     .iter()
                     .all(|p| super::records::covers(&r.version, p))
         }),
+        // What this core wrote last already says it; another author's equal value does not.
+        Basis::OwnLatest => {
+            let me = binding.log.own_latest(author, domain, &export.key);
+            me.iter().any(|r| r.value == export.value)
+        }
     }
 }
 
@@ -672,3 +735,7 @@ pub(crate) fn authorized_heads<'a>(binding: &Binding, records: &[&'a Record]) ->
         .collect();
     heads(&allowed)
 }
+
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod tests;

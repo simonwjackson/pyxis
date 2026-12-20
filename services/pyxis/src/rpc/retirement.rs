@@ -17,6 +17,8 @@ use crate::{
 pub(super) fn retire(state: &AppState, auth: &AuthContext, id: &str) -> Outcome {
     let output = match state.sessions.get(auth, id) {
         Ok(Some(session)) => session.output,
+        // Only the host retires a session. A peer view is refused, never deleted here.
+        Ok(None) if state.sessions.view(auth, id).is_some() => return Outcome::Unreachable,
         Ok(None) => return Outcome::UnknownSession,
         Err(e) => return Outcome::Unavailable(session_failure(e)),
     };

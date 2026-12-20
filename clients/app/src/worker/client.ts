@@ -30,7 +30,7 @@ import {
 } from "./stream-switch"
 import { type SyncReport, type SyncScope, sync as syncDatabase } from "./sync"
 
-export { createLeanBackClient, type LeanBackClient } from "./lean-back"
+export { type ContinueCandidate, createLeanBackClient, type LeanBackClient } from "./lean-back"
 
 export type WorkerRequest = { readonly id: string; readonly accountId?: string } & (
   | { readonly _tag: "worker.open" }

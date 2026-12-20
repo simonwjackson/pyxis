@@ -1,11 +1,13 @@
 # Federation authority
 
 Status: stage 1 (M17) replicates the listen journal. Stage 2 (M18) adds the library
-domain, albums first (U69). Every other domain is local-only until its own unit lands.
+domain, albums first (U69). Stage 3 (M19) adds playback sessions: host summaries, read-only
+views and handoff across cores (U73–U75). Every other domain is local-only until its own
+unit lands.
 This document is the authority specification for every stage:
 a later domain must fit the rules here or change this document in the same commit.
 
-Decisions: D41–D59 in `work/items/active/20260821123211-pyxis-v2-rewrite/plan.md`.
+Decisions: D41–D59 and D60–D69 (sessions) in `work/items/active/20260821123211-pyxis-v2-rewrite/plan.md`.
 
 ## What federation is, and what it is not
 
@@ -87,7 +89,7 @@ Never replicated, never sent to a peer, never copied when a core is retired.
 | `shelves`, `playlists`, `bookmarks`, `feedback` | `library` | 2 |
 | `settings` with `scope = account` | `settings` | 2 |
 | `stations` | `library` | 2 |
-| `sessions` (summary and handoff only) | `sessions` | 3 |
+| `sessions` (summaries, tombstones and handoff records; views on peers) | `sessions` | 3, built |
 | permitted media bytes | `media` mirror | 4 |
 
 ## Authority per collection
@@ -230,26 +232,110 @@ First export: a row that existed before federation (no basis, no pending row) is
 once as `Supersedes([])`; its key is held from projection until then. Limit: a playlist
 created before federation has no replicated receipts for its older commands.
 
-### Stage 3: sessions (not built)
+### Stage 3: sessions (built, M19: U73–U75)
 
-**`sessions`**
-- Writer: only the host. A session is hosted by one device on one core (D3). Under
-  federation the authority is the pair (host core node id, session id). Another core may
-  show a read-only summary.
-- Replicated fields: name, host core, queue, cursor, transport, position, repeat, shuffle
-  and a monotonic host lease counter. Not replicated: output refs, sleep timer internals,
-  receipts.
-- Merge: host-authoritative. A record about a session is valid only when its author is
-  the host core named by the current lease. Other cores never merge state into it.
-- Handoff: today `handoff` (sessions/mod.rs:925) checks local socket reachability and
-  rewrites both sessions in one local mixed batch. Across cores this becomes two steps:
-  the source host commits a durable release record (queue moves out, lease counter +1),
-  then the target host commits an acquire record that names that release. Until the
-  target sees the release, the handoff waits (limit A).
-- Deletion: `session.retire` and 30-day expiry stay host-local. A peer never infers a
-  retired session from absence.
-- Conflict: two acquire records for one release are a conflict; the earlier host keeps
-  playing; the conflict is listed.
+**`sessions`** (domain `sessions`, `federation/session_domain.rs`; book
+`federation/sessions.json`, `sessions/book.rs`)
+- Writer: only the host. A session has one host core for its whole life: the core that
+  created it (D3, D60). Ownership is that fact plus the session's host epoch, a counter in
+  the session book that a release raises. Ownership is never inferred from a realtime
+  socket: reachability only answers "can the host device be told to stop now".
+- Keys and their only author (`authorize`):
+
+  | Key | Value | Author |
+  |---|---|---|
+  | `session/<id>` | `Summary`: host, id, epoch, name, host device, output binding, queue, cursor, transport, repeat, shuffle; or the tombstone (`retired: true`) | the host named in it, `Basis::OwnLatest` |
+  | `handoff/<request id>` | `HandoffRequest`: source host and session, the epoch the target saw, target host and session, attempt. The id is the hash of the value | the target core |
+  | `release/<request id>` | `Release`: `released` with the carried playback (queue, order, cursor, position, transport, modes, sleep timer) and epoch + 1, or `refused` with a reason | the source host |
+  | `accept/<request id>` | `Accept`: the target holds the playback | the target core |
+  | `cancel/<request id>` | `Cancel`: the target gave the request up and never accepts it | the target core |
+
+  The summary carries the position exactly while the session is not playing and 0 while
+  it plays (a live position would make a record every second, D67). Not replicated:
+  volume, receipts, fade state, stream digests, reachability.
+- A peer record means a read-only view (D61). A view lives only in the book, never in
+  ProseQL, so no command, sleep timer, expiry or output path on the viewing core can act
+  on it. `session.list` with `includeUnreachable` lists views with `reachable: false`;
+  `session.state.get` returns them. `session.command.send` against a view answers
+  `unreachable` and applies nothing; `session.retire` answers `unreachable`.
+  `session.command.run` against a view (a client rebound to this core with commands it
+  queued while it hosted the session) answers `unavailable` with the retryable code
+  `session.hostedElsewhere` while the host is a member, so the worker keeps them queued,
+  and `rejected` with `session.hostRemoved` once the host's removal is durable.
+  `session.peers.list` lists every view with its host core and how this core sees it:
+  `reachable` (a sync round with it completed in the last 5 intervals, at least 2 s),
+  `unreachable`, or `removed`. Reachability is shown and used to filter takeover
+  candidates, never to decide ownership. Commands are not forwarded across cores in this
+  stage (Deferred): a console uses the core that hosts the session.
+- Merge: host-authoritative. A summary key has one writer, so two heads mean two cores
+  claim one session; projection applies neither and lists the key (`Domain::resolve`
+  accepts only the resolving core's own claim). A view never moves to a lower epoch.
+- Handoff across cores (D62, D63), `sessions/remote.rs`, is pulled by the target:
+  1. `session.handoff` on the target core with a view as source writes a request into
+     the book and answers `pending`. A repeated call is the same request (lost reply,
+     double request).
+  2. The source host decides once per request id. At the named epoch, with the host
+     device connected, it writes the release, the raised epoch and an intent to empty the
+     session in one durable book write, then empties the session in ProseQL and tells the
+     host device to stop. Otherwise it writes a refusal: `superseded` (the epoch moved,
+     for example another target or a local handoff took it first), `sourceUnreachable`,
+     `retired`, `unknownSession` or `outputUnsupported`.
+  3. The target accepts a release that names it: one durable book write (state
+     `accepted` and an intent to fill the target), then ProseQL. A busy or missing target
+     keeps the release waiting and lists it; the next `session.handoff` accepts it once
+     the target is idle. A refusal is answered once (`superseded`, `sourceUnreachable`,
+     `unknownSession`), then the next call is a new request.
+  A local handoff on the host raises the source epoch too. No step counts a timeout as a
+  release; a request waits in `pending` until the host answers (limit A).
+- Ways forward when the host is cut off or gone (D68, D69), `sessions/settle.rs`. None
+  makes this core a host of the other core's session.
+  - `session.handoff.cancel` cancels a waiting request durably (`cancelled`); this core
+    never accepts that release afterwards and exports `cancel/<id>`. A host that sees the
+    cancel before it decides refuses (`cancelled`). A host that released first puts the
+    playback back into its own session, paused, at a new epoch, when that session is
+    still empty at the release epoch; otherwise it keeps the playback in its book and lists
+    it (stranded). A cancel after the accept answers `accepted` with the target.
+  - A stranded queue is reachable through the same path: `session.stranded.list` shows
+    it on the core that holds it, and `session.stranded.continue` (with a caller-chosen
+    `continueId`) makes it a new session hosted by the calling device, paused. The
+    settlement and the new session are one durable book write (an intent that start
+    finishes), so the queue settles exactly once: a repeat with the same `continueId`
+    returns that session, any other answers `alreadyContinued`.
+  - `session.continue` creates a new session hosted by the calling device, seeded with a
+    copy of the view's queue, cursor and position, paused. It cancels this core's waiting
+    takeovers of that view. The view stays a view, and the old host keeps its session; when
+    it returns, each core lists both sessions once.
+  - Removal settles views. After every membership change and at start the engine calls
+    `Domain::membership` with the nodes that durable membership records remove (stage 3
+    trait change). Their views are marked `removed`; this core's waiting takeovers from
+    them are refused (`hostRemoved`), a new one is refused at once, a host refuses a
+    request from a removed target, and queued host commands against such a view are
+    rejected (`session.hostRemoved`). A timeout or an unreachable peer never does any of
+    this. A release that a removed host made before its removal is still accepted.
+- Crashes: every transition writes the book first and ProseQL second. `Sessions::recover`
+  runs before the core serves and applies each intent whose session still has the
+  revision the intent names, so a crash between the two writes neither leaves a released
+  queue playing nor loses an accepted one, and a replayed intent is a no-op. A session is
+  never filled from anything but a durable release.
+- Sleep timers move with the playback in a release: the timer was set for the music. A
+  late `SleepStop` from the old host finds no timer and is refused as stale.
+- Late commands from the old host device reach only the emptied source session, at its
+  new epoch. They never reach the target and never restore the carried queue.
+- Deletion: `session.retire` and the 30-day expiry stay host-local. The host writes the
+  tombstone to the book before it deletes the row (an intent finishes the deletion after
+  a crash) and exports it as the summary's last value. A peer drops its view only on that
+  tombstone and publishes `session.retired`; absence, an empty export or a peer's expiry
+  never removes a view (D64).
+- Outputs (D65): an output session (Sonos) is hosted by the core whose plugin drives the
+  speaker. `output.session.create` is refused with `session.outputHeldByPeer` while a
+  peer's view holds the same plugin and target. A view of an output session is never
+  driven here and never moved by handoff (`outputUnsupported`). Two cores that host one
+  speaker after a partition are listed as a conflict on both (limit E).
+- Recovery: a core switched off for good leaves its views on the peers read-only; their
+  playback cannot be taken over, because the host never released it (limit A). The way
+  forward needs no repair: cancel the waiting takeover, continue from the view, and
+  remove the core (`pyxis federation remove`) so every peer settles its views and queued
+  commands explicitly. `readiness` counts what a switch-off would lose.
 
 ### Stage 4: media (not built)
 
@@ -266,7 +352,7 @@ The worker (`clients/app/src/worker`) has two outbox kinds:
 | Kind | Server authority | Federation effect |
 |---|---|---|
 | `listen.append` | `listen.events.append` on the paired core | The core commits, then exports a record. The client never talks to a peer |
-| `session.command` | `session.command.run` on the paired core, for a session it hosts or routes | Settled as `Removed` only on an explicit retirement (the `session.retired` marker), never because a session list or the core lacks it (D66) |
+| `session.command` | `session.command.run` on the paired core, for a session it hosts or routes | Settled as `Removed` only on an explicit retirement (the `session.retired` marker), never because a session list or the core lacks it (D66). Against another core's session it waits (`session.hostedElsewhere`, that session only) until the host's removal rejects it (`session.hostRemoved`, D69) |
 
 Evidence a federation stage must respect, and what stage 2 changed (D59):
 
@@ -333,7 +419,8 @@ Evidence a federation stage must respect, and what stage 2 changed (D59):
 | `account.conflicts.list`, `account.conflict.resolve` | local principal (`account:read`, `account:admin`) | read the engine's open conflicts for the caller's binding plus local listen evidence; resolve through `Engine::resolve` (D59) |
 | `library.albums.snapshot` | local principal (`library:read`) | every album plus every `libraryRetired` tombstone; clients delete only what it names (D59) |
 | `library.*` writes | local principal | register edits with captured basis (D54), exported after commit |
-| `session.*`, `output.*` | host / local | stage 3; outputs never federate |
+| `session.*` | host | stage 3: views read-only, handoff pulled by the target (D61, D62) |
+| `output.*` | local | the speaker stays local; one host core per output target (D65) |
 | `plugin.config.*` | local | never federates |
 | `source.*` | local plugins | never federates |
 
@@ -456,6 +543,9 @@ pub trait Domain: Send + Sync + 'static {
     /// engine writes as a successor of every head. Default: refuse (stage 2, see below).
     fn resolve(&self, account: &AccountId, key: &str, heads: &[Head], choice: &str) -> Result<Vec<u8>, DomainError>;
     /// How a value reads in `conflicts`. Default: JSON if it parses, else text or size.
+    /// Membership changed or the engine opened: the nodes with an effective, durable
+    /// removal (stage 3 trait change, sessions). Default: nothing.
+    fn membership(&self, account: &AccountId, removed: &[NodeId]);
     fn describe(&self, value: &[u8]) -> serde_json::Value;
 }
 
@@ -468,6 +558,9 @@ pub enum Basis {
     Independent,
     /// A successor of exactly these head versions (an edit of what was projected).
     Supersedes(Vec<Version>),
+    /// A successor of this core's own latest records of the key, and of nothing else
+    /// (stage 3 trait change, sessions). For a key with one writer.
+    OwnLatest,
 }
 pub struct Head { pub author: NodeId, pub version: Version, pub value: Vec<u8> }
 pub enum Projection { Applied, Unchanged, Conflict(String) }
@@ -484,7 +577,10 @@ Rules for a domain:
   re-authoring it. After an export the engine projects every key it wrote, so a local
   write that is concurrent with a held head is merged or listed at once.
 - Conflicts are what projection says. `conflicts` lists a key with different heads only
-  while its latest projection returned `Projection::Conflict`. A domain that merges
+  while its latest projection returned `Projection::Conflict`. The listing reads current
+  state: before it answers, the engine projects every listed key again, so a local write
+  that settled one (a cancel, a continue, an accept on retry) drops it at once, with no new
+  record and no restart. A domain that merges
   concurrent heads deterministically (an add-wins set) returns `Applied` or `Unchanged`
   and the key is not listed. Each listed head carries its `alternative_id`.
 - Resolution (stage 2 trait change). `Engine::resolve(account, domain, key, choice)` reads
@@ -493,6 +589,15 @@ Rules for a domain:
   changed since the read. Then it projects the key. The default hook refuses, so a
   domain without conflicts needs no code. `pyxis federation resolve --account --domain
   --key --choice` and the public conflict RPC (stage 2 library) call it.
+- `OwnLatest` (stage 3 trait change, D60) is for a key that only one core writes, such as
+  a session summary written by its host. `Log::write` resolves it to the heads among this
+  core's own records of the key. A head by any other author is never superseded: it stays
+  a concurrent head, and the domain sees two claims and goes through its conflict path.
+  It is carried only by what this core wrote last, so a value that returns to an earlier
+  state is written again. It is not resolved at export time to every head: a head from
+  another core can arrive between the local commit and the export, and the write would
+  then claim to have seen it. Register edits (the library) must not use it; they capture
+  their basis when they commit.
 - A deletion is an `Export` whose value is the domain's tombstone. The engine never
   infers deletion.
 - `project` must not block on the network and must not hold its own lock across calls.
@@ -519,6 +624,7 @@ the worked example.
 | `PYXIS_FEDERATION_ROUND_LIMIT` | 512 | Records one round sends in one direction |
 | `PYXIS_FEDERATION_INVITE_SECONDS` | 600 | Ticket and pending-join lifetime, at most 600 |
 | `PYXIS_FEDERATION_SEND_DELAY_MS`, `PYXIS_FEDERATION_REPLAY_ALL` | 0, off | Test settings: slow a round, resend everything |
+| `PYXIS_FEDERATION_PAUSE_FILE` | unset | While this file exists the core starts no round and refuses incoming rounds: federation pauses without stopping the core. Tests use it to cut two running cores apart (limit A) |
 
 `pyxis federation --state-dir <dir> <command>` talks to the running core:
 `status`, `invite --account`, `join --account --ticket [--label]`, `join-status --account`,
@@ -534,9 +640,22 @@ Each limit names the operation that must wait and the operations that keep worki
 account. Session S plays on X. The network between X and Y fails. A person on Y asks to
 take over S. Y cannot tell "X is down" from "X is still playing to a room". If Y takes
 the queue, two hosts play one session. So the take-over waits for X's durable release
-record. Everything else on Y still works: Y browses, plays its own sessions and records
-listens; X keeps playing S. (Stage 3. Today `handoff` already refuses an unreachable
-source with `SourceUnreachable`.)
+record: `session.handoff` on Y answers `pending` and keeps answering it, durably, until
+X's release or refusal arrives; no timeout turns it into a release. Everything else on Y
+still works: Y creates and plays its own sessions, browses and edits the library and
+records listens; X keeps playing S. Reproduced by
+`a_takeover_from_an_unreachable_host_waits_while_both_cores_keep_working`
+(`services/pyxis/tests/federation_sessions.rs`): X and Y are cut apart with
+`PYXIS_FEDERATION_PAUSE_FILE`; Y's request stays `pending` while Y creates a session,
+adds an album, edits its tags and plays that album's track in its own session, and X
+keeps S; after the heal Y
+holds the queue and X is empty. If X never returns, S can never be taken over: its view
+on Y stays read-only, and the way forward is to cancel, continue from the view and
+remove X (`a_removal_that_reaches_a_stale_peer_late_settles_its_views`,
+`continuing_from_a_cut_off_host_leaves_its_session_whole`,
+`a_takeover_cancelled_while_the_host_is_cut_off_never_moves_the_queue` in
+`federation_sessions_settle.rs`). Two targets that ask during the partition get one release and one
+`superseded` (`two_cores_take_one_session_during_a_partition_and_exactly_one_wins`).
 
 **B. A partitioned peer cannot learn a revocation, and delivered copies cannot be
 retracted.** Counterexample, reproduced by
@@ -574,6 +693,15 @@ once, and lists both payloads with their authors under `conflicts`. Nothing wait
 person resolves it later through `account.conflict.resolve` or `pyxis federation
 resolve`, on any core, and the count stays one (D58).
 
+**E. Two cores can host one speaker while partitioned.** Counterexample, reproduced by
+`one_speaker_has_one_host_core_and_two_are_listed_not_settled_silently`
+(`services/pyxis/src/sessions/remote_tests.rs`): A hosts an output session for a Sonos
+speaker. C cannot see A's summary and creates its own output session for the same
+speaker. After the heal both cores list the pair as a conflict. Neither is stopped
+automatically, because stopping one may silence the music that is actually playing; a
+person retires one. Without a partition the second core is refused
+(`session.outputHeldByPeer`). Nothing else waits.
+
 ## Readiness before retiring a core
 
 `pyxis federation readiness --account <id>` answers `ready: true` only when all hold:
@@ -583,7 +711,7 @@ resolve`, on any core, and the count stays one (D58).
 | Unsent writes | Every record this core holds is covered by the last durable summary of at least one other current member, and every local listen is exported |
 | Unreplicated permitted bytes | Media is not federated yet: reported as `notFederated`, which is not ready |
 | Excluded or unavailable tracks | Library is not federated yet: `notFederated` |
-| Unresolved sessions | Count of sessions hosted on this core for the account; sessions are not federated: any session is not ready |
+| Unresolved sessions | Sessions hosted here that still hold a queue, releases no target accepted yet, and this core's requests still `pending` or released into a busy target. Any is not ready: a switch-off would lose that playback (limit A) |
 | Conflicts | Count of open conflicts and post-removal records; any is not ready |
 
 The report is evidence, not a lock: a core may still be switched off, and limit C says
