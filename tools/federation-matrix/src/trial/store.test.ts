@@ -119,6 +119,10 @@ describe("the trial's readiness expectation", () => {
   d: { id: d, status: released, provenance: operatorImport, replication: replicate }
   e: { id: e, status: ready, provenance: operatorImport, replication: replicate, withdrawn: true }
 `)
-    expect(permissions(store)).toEqual({ replicate: 1, localOnly: 3 })
+    expect(permissions(store)).toEqual({
+      replicate: 1,
+      localOnly: 3,
+      replicateByKind: { providerDownload: 1 },
+    })
   })
 })

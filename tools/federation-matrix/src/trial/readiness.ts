@@ -115,6 +115,11 @@ export async function readinessAfterSync({ source, work, bins, log }: Args) {
           peerFiles.filter((f) => f.provenance === "mirror" && f.playable).length ===
           permission.replicate,
         localOnlyFilesListedAsStaying: staying === permission.localOnly,
+        // Soulseek downloads the policy permits are copies the peer holds, never a
+        // consequence: they count in the peer's copies above and are not listed as staying.
+        permittedSoulseekCountedAsCopied:
+          (permission.replicateByKind.providerDownload ?? 0) === 0 ||
+          consequences?.filesStayingBehind?.soulseek === undefined,
         onlyUnavoidableReasons: reasons.every(
           (r) =>
             r === "providerOnly" ||
@@ -135,13 +140,22 @@ export async function readinessAfterSync({ source, work, bins, log }: Args) {
 }
 
 /// Ready media rows by recorded permission (`replication`; absent reads as local only).
-export function permissions(store: Collections): { replicate: number; localOnly: number } {
-  let replicate = 0
-  let localOnly = 0
+export interface Permissions {
+  replicate: number
+  localOnly: number
+  /// Ready files that may be copied, per provenance kind (absent kind: unknown).
+  replicateByKind: Record<string, number>
+}
+
+export function permissions(store: Collections): Permissions {
+  const out: Permissions = { replicate: 0, localOnly: 0, replicateByKind: {} }
   for (const row of Object.values(store.mediaFiles ?? {})) {
     if (row.status !== "ready") continue
-    if (row.replication === "replicate" && row.withdrawn !== true) replicate += 1
-    else localOnly += 1
+    if (row.replication === "replicate" && row.withdrawn !== true) {
+      out.replicate += 1
+      const kind = String(row.provenance ?? "unknown")
+      out.replicateByKind[kind] = (out.replicateByKind[kind] ?? 0) + 1
+    } else out.localOnly += 1
   }
-  return { replicate, localOnly }
+  return out
 }
