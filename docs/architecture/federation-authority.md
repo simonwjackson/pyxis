@@ -665,13 +665,14 @@ idempotent: a record at or below the held `seq` is skipped; a different record a
 Rounds run every interval in both directions, are bounded in records and bytes, and run
 on background tasks. QUIC flow control and bounded frames give backpressure.
 
-After every start a core authors no record for a binding (no export, resolve, admit or
-remove) until one member it had at that start has sent its summary, and until it holds
+After every start a core authors no data record for a binding (no export or resolve)
+until one member it had at that start has sent its summary, and until it holds
 as much of its own log as that member reported: a core whose disk is an older copy
 first takes back its own newer records, then writes after them (D100). Local writes,
 reads and playback never wait; only their records do, and readiness counts them as
-unsent. Members admitted since the start never block. Limit G is the case one member
-does not cover.
+unsent. Members admitted since the start never block. Membership changes (invite,
+admit, remove) never wait: a core left alone with gone members must still be able to
+remove them. Limit G is the case one member does not cover.
 
 ### Membership
 

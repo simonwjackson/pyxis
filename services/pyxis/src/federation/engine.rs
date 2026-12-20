@@ -363,15 +363,15 @@ impl Engine {
         entry.1 = entry.1.max(of_me);
     }
 
-    /// Whether this core may author a record for `binding` now (D100). After every start it
-    /// waits until one member it already had at that start (and still has) has sent its
-    /// summary, and until it holds as much of its own log as any member reported. Waiting
-    /// for every member would stop survivors from replicating while a gone member is not
-    /// yet removed; the member it did not wait for is limit G. Members
-    /// admitted since the start hold nothing of this core's older log, so they never block. A core restarted from an older copy of
-    /// its disk would otherwise write new records at positions its peers already hold
-    /// with other content: an equivocation each side keeps only as evidence, so both
-    /// writes are lost on the other side. Local writes never wait; only their records do.
+    /// Whether this core may author a data record for `binding` now (D100). After every start
+    /// it waits until one member it already had at that start (and still has) has sent its
+    /// summary, and until it holds as much of its own log as any member reported. A core
+    /// restarted from an older copy of its disk would otherwise write new records at
+    /// positions its peers already hold with other content: an equivocation nobody lists,
+    /// because the summaries match in length. Waiting for every member would stop survivors
+    /// from replicating while a gone member is not yet removed: limit G. Members admitted
+    /// since the start never block, and membership changes never wait, so a core left alone
+    /// with gone members can still remove them. Local writes never wait; only their records.
     pub(crate) fn may_author(&self, binding: &Binding) -> Result<(), Fault> {
         let me = self.id();
         let earlier = self.at_open.get(&binding.account);

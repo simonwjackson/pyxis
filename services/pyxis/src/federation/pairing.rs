@@ -478,7 +478,6 @@ impl Engine {
                 binding.pending[index].refused = true;
                 return Ok((pending.peer, Vec::new()));
             }
-            self.may_author(binding)?;
             binding.pending.remove(index);
             let value = membership::admission(
                 &pending.label,
@@ -523,7 +522,6 @@ impl Engine {
                 .filter_map(|(_, held)| held.get(&subject).copied())
                 .max()
                 .unwrap_or_default();
-            self.may_author(binding)?;
             let value = membership::removal(&subject, &binding.log, reported);
             put_member(self, binding, &subject, value);
             Ok(binding.account)
