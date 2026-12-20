@@ -281,6 +281,8 @@ export interface WorkerDatabase {
   applySessionVerdict(session: WorkerSession, writeId: string): Promise<WorkerSession | undefined>
   /// Only a confirmed retirement may make a durable marker. List absence is eviction.
   applySessionRetirement(id: string): Promise<boolean>
+  /// Whether a confirmed retirement marker exists: the only proof that a session is gone.
+  sessionRetired(id: string): Promise<boolean>
   removeSession(id: string): Promise<boolean>
   offlinePins(): Promise<readonly OfflinePin[]>
   offlinePin(id: string): Promise<OfflinePin | undefined>

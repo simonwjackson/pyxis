@@ -679,6 +679,9 @@ class LocalWorkerDatabase implements WorkerDatabase {
       return this.sessionRows.retire(id)
     })
   }
+  sessionRetired(id: string): Promise<boolean> {
+    return this.sessionRows.retired(id)
+  }
 
   async offlinePins(): Promise<readonly OfflinePin[]> {
     return this.engine.offlinePins.all()

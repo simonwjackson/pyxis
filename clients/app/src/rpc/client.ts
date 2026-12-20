@@ -165,7 +165,8 @@ export function createWorkerRpc(config: WorkerRpcConfig): WorkerRpc {
         payload: { sessionId, commandId, command },
       })
       const outcome = outcomeOf(envelope, "session.command.run")
-      if (outcome.status === "unknown") return undefined
+      // The core does not know the session. That is not proof of retirement (D66).
+      if (outcome.status === "unknownSession") return undefined
       if (outcome.status !== "applied") throw failure(outcome, "session command")
       return session(outcome.value)
     },

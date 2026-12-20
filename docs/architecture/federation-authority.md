@@ -223,14 +223,19 @@ The worker (`clients/app/src/worker`) has two outbox kinds:
 | Kind | Server authority | Federation effect |
 |---|---|---|
 | `listen.append` | `listen.events.append` on the paired core | The core commits, then exports a record. The client never talks to a peer |
-| `session.command` | `session.command.run` on the paired core, for a session it hosts or routes | Unchanged; sessions are not federated in stage 1 |
+| `session.command` | `session.command.run` on the paired core, for a session it hosts or routes | Settled as `Removed` only on an explicit retirement (the `session.retired` marker), never because a session list or the core lacks it (D66) |
 
 Evidence a federation stage must respect:
 
 - `sync.ts` pulls albums and sessions before it drains the outbox. `database.ts:345`
   `applyRemoteAlbums` skips rows whose revision is equal or lower and deletes local albums
-  absent from the snapshot. `sync.ts` settles a session command as `Removed` when the
-  session is absent from the list.
+  absent from the snapshot. Until stage 3, `sync.ts` settled a session command as
+  `Removed` when the session was absent from the list, also during settlement recovery,
+  and the worker RPC read the core's `unknownSession` as a failure that dropped it. Since
+  U75 only a retirement marker (from the explicit `session.retired` event, which a peer
+  also publishes when it projects a host's tombstone) settles it as `Removed`; an absent or
+  unknown session defers its own commands with a visible reason while other sessions'
+  commands drain.
 - Therefore a successful snapshot from a core that is merely stale (a peer that has not
   received the album or session yet) would delete client rows. Rule: a worker database is
   bound to one core. The worker database name is one constant per browser origin
