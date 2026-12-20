@@ -124,12 +124,19 @@ async fn two_cores_take_one_session_during_a_partition_and_exactly_one_wins() {
     assert_eq!(z.handoff(ACCOUNT, &s, &tz).await, "pending");
     x.heal();
 
+    // Each taker keeps the first answer it gets. A refusal is answered once (D63): asking
+    // again after it is a new request, at the epoch the release made, so it is not asked.
     let deadline = std::time::Instant::now() + WAIT;
+    let (mut a, mut b) = (None, None);
     let mut answers = loop {
-        let a = y.handoff(ACCOUNT, &s, &ty).await;
-        let b = z.handoff(ACCOUNT, &s, &tz).await;
-        if a != "pending" && b != "pending" {
-            break vec![a, b];
+        for (answer, core, target) in [(&mut a, &y, &ty), (&mut b, &z, &tz)] {
+            if answer.is_none() {
+                let got = core.handoff(ACCOUNT, &s, target).await;
+                *answer = (got != "pending").then_some(got);
+            }
+        }
+        if let (Some(a), Some(b)) = (&a, &b) {
+            break vec![a.clone(), b.clone()];
         }
         assert!(
             std::time::Instant::now() < deadline,
