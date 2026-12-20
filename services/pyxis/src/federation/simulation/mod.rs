@@ -45,7 +45,7 @@ use run::Outcome;
 
 /// Fixed seeds in `just verify`: small, quick, and covering every step kind between
 /// them. Seeds that once failed join this list with the defect they found.
-const REGRESSION: &[u64] = &[1, 2, 3, 5, 8, 13, 21, 34];
+const REGRESSION: &[u64] = &[2, 3, 5, 8, 13, 21, 34, 55];
 
 fn env_u64(name: &str, default: u64) -> u64 {
     std::env::var(name)

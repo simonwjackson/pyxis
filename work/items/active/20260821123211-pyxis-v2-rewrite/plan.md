@@ -94,7 +94,7 @@ everything provider-shaped lives at the edge behind a plugin protocol.
 
 ### Deferred to Follow-Up Work
 
-- **Open defects from the fault campaign (M21, generator `pyxis-fedsim-gen-2`).** The
+- **Open defects from the fault campaign (M21, seeds under generators 2 and 3).** The
   campaign still fails on these; each replays with `just fedsim-replay <seed>`, which
   prints the shrunk plan and every core's state. Not fixed in M21:
   - Account settings diverge (seeds 248, 577). Shrunk to four steps: settings on c0,

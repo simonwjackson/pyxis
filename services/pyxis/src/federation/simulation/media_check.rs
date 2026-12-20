@@ -58,6 +58,11 @@ impl World {
         let mut groups: BTreeMap<(usize, String), Vec<String>> = BTreeMap::new();
         let mut first: BTreeMap<(usize, String), usize> = BTreeMap::new();
         for o in originals.iter().filter(|o| o.granted) {
+            self.oracle.count(match o.provenance {
+                "providerDownload" => "mediaCopied.providerDownload",
+                "operatorImport" => "mediaCopied.operatorImport",
+                _ => "mediaCopied.grantedUnknown",
+            });
             let track = canonical(&successors, &o.track);
             groups
                 .entry((o.core, track.clone()))
@@ -236,7 +241,7 @@ impl World {
         }
     }
 
-    fn corrupted_on(&self, m: usize) -> bool {
+    pub(super) fn corrupted_on(&self, m: usize) -> bool {
         let dir = &self.cores[m].dir;
         self.oracle.corrupted.iter().any(|p| p.starts_with(dir))
     }

@@ -160,6 +160,11 @@ impl World {
                 account,
                 retire,
             } => self.op_alias_merge(*a, *b, *account, *retire).await,
+            Step::ProviderFails {
+                core,
+                account,
+                track,
+            } => self.op_provider_fails(*core, *account, *track).await,
             other => self.run_fault(other).await,
         }
         self.reap();

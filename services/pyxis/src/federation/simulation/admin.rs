@@ -301,6 +301,17 @@ impl World {
         let mut bytes = header.clone().into_bytes();
         let len = self.rng.gen_range(40_000..140_000usize);
         bytes.extend((0..len).map(|_| self.rng.gen::<u8>()));
+        // The operator's own file, a Soulseek download, or a row of unknown origin.
+        let (kind, provenance) = match self.rng.gen_range(0..10) {
+            0..=5 => ("operatorImport", Provenance::OperatorImport),
+            6..=8 => (
+                "providerDownload",
+                Provenance::ProviderDownload {
+                    plugin_id: "soulseek".into(),
+                },
+            ),
+            _ => ("unknown", Provenance::Unknown),
+        };
         let source = self.cores[c].dir.join(format!("import-{n}.flac"));
         if std::fs::write(&source, &bytes).is_err() {
             return;
@@ -312,7 +323,7 @@ impl World {
                 &track,
                 &source,
                 LocalCandidateInput::lossless("flac", false),
-                Provenance::OperatorImport,
+                provenance,
                 "operator:sim",
             )
         });
@@ -320,18 +331,22 @@ impl World {
         self.reap();
         if let Some(Ok(file)) = imported {
             let digest = blake3::hash(&bytes).to_hex().to_string();
-            self.oracle.wire.lock().expect("wire").accounts[a]
-                .2
-                .push(header.into_bytes());
+            let mut wire = self.oracle.wire.lock().expect("wire");
+            if !super::oracle::copyable(kind) {
+                wire.local_only.push(header.clone().into_bytes());
+            }
+            wire.accounts[a].2.push(header.into_bytes());
+            drop(wire);
             self.oracle.originals.push(Original {
                 account: a,
                 core: c,
                 track,
                 file: file.media_file_id,
                 step: self.step,
+                provenance: kind,
                 digest,
-                granted: true,
-                ever_granted: true,
+                granted: super::oracle::copyable(kind),
+                ever_granted: super::oracle::copyable(kind),
             });
         }
     }
@@ -360,6 +375,77 @@ impl World {
             let original = &mut self.oracle.originals[i];
             original.granted = permit;
             original.ever_granted |= permit;
+            if permit {
+                let header = format!("PYXSIM:{}:{i}:", self.accounts[a].name).into_bytes();
+                self.oracle
+                    .wire
+                    .lock()
+                    .expect("wire")
+                    .local_only
+                    .retain(|n| *n != header);
+            }
+        }
+    }
+}
+
+impl World {
+    /// A provider fails before its first byte (D88 in the integration plan): a provider
+    /// candidate that outranks the local file of a track, for a plugin that is not
+    /// running, so its stream fails at once. `/stream` must serve verified local bytes:
+    /// a permitted original of this account, or this core's own original.
+    pub(super) async fn op_provider_fails(&mut self, core: u8, a: u8, track: u8) {
+        let a = a as usize;
+        let Some(c) = self.pick_up(core).filter(|&c| self.local(a, c).is_some()) else {
+            return;
+        };
+        let (local, token) = self.local(a, c).unwrap();
+        let account = AccountId::new(&local);
+        let tracks: Vec<String> = self.cores[c]
+            .observe(|state, _| state.media.held_files(&account).unwrap_or_default())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|f| f.status == crate::media::MediaFileStatus::Ready)
+            .filter_map(|f| f.track_id)
+            .collect();
+        if tracks.is_empty() {
+            return;
+        }
+        let track = tracks[track as usize % tracks.len()].clone();
+        let input = crate::media::PluginCandidateInput {
+            plugin_id: "sim-provider".into(),
+            external_id: format!("x-{track}"),
+            format: Some("flac".into()),
+            fidelity: crate::media::Fidelity {
+                lossless: true,
+                bitrate_kbps: Some(4_608),
+                sample_rate_hz: Some(192_000),
+            },
+        };
+        let added = self.cores[c].inside(|state, _| {
+            state
+                .media
+                .add_plugin_candidate(&account, &track, input, "sim")
+        });
+        self.reap();
+        if !matches!(added, Some(Ok(_))) {
+            return;
+        }
+        let step = self.step;
+        let Some((status, body)) = self.cores[c].play(&token, &track).await else {
+            return;
+        };
+        self.oracle.count("providerFailureServesLocalCopy");
+        let digest = blake3::hash(&body).to_hex().to_string();
+        let verified = self
+            .oracle
+            .originals
+            .iter()
+            .any(|o| o.digest == digest && o.account == a && (o.ever_granted || o.core == c));
+        if status != 200 || !verified {
+            let corrupted = self.corrupted_on(c);
+            if !corrupted {
+                self.oracle.violate(step, "providerFailureServesLocalCopy", format!("c{c} answered {status} for {track} with {} bytes that are no verified local copy", body.len()));
+            }
         }
     }
 }

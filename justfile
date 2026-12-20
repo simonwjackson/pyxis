@@ -117,5 +117,5 @@ fedsim from="0" count="10000" jobs="6" report="fedsim-report.json":
     PYXIS_FEDSIM_FROM={{from}} PYXIS_FEDSIM_COUNT={{count}} PYXIS_FEDSIM_JOBS={{jobs}} PYXIS_FEDSIM_REPORT={{justfile_directory()}}/{{report}} cargo test --release -p pyxis --lib federation::simulation::campaign -- --ignored --nocapture
 
 # Replay one campaign seed and shrink it when it fails; the generator version must match.
-fedsim-replay seed generator="pyxis-fedsim-gen-2":
+fedsim-replay seed generator="pyxis-fedsim-gen-3":
     PYXIS_FEDSIM_SEED={{seed}} PYXIS_FEDSIM_GENERATOR={{generator}} PYXIS_FEDSIM_DEBUG=1 cargo test --release -p pyxis --lib federation::simulation::replay -- --ignored --nocapture

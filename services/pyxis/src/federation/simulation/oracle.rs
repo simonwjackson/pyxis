@@ -70,6 +70,8 @@ pub(super) struct Original {
     pub track: String,
     pub file: String,
     pub step: usize,
+    /// `operatorImport`, `providerDownload` or `unknown`.
+    pub provenance: &'static str,
     pub digest: String,
     pub granted: bool,
     pub ever_granted: bool,
@@ -84,6 +86,8 @@ pub(super) struct WireRules {
     pub removed: Vec<BTreeMap<NodeId, BTreeSet<NodeId>>>,
     /// Frames to removed nodes from senders that had not heard the removal (limit B).
     pub stale_sends: u64,
+    /// Byte needles of originals that may not be copied: they never leave their core.
+    pub local_only: Vec<Vec<u8>>,
 }
 
 #[derive(Default)]
@@ -181,6 +185,11 @@ pub(super) fn watch(wire: Arc<Mutex<WireRules>>) -> super::net::Watch {
             // `denied` evidence and a pairing `accepted` bundle carry membership records only.
             let head = &unit[4.min(unit.len())..unit.len().min(40)];
             let denied = contains(head, b"\"denied\"") || contains(head, b"\"accepted\"");
+            if rules.local_only.iter().any(|n| contains(unit, n)) {
+                return Some(format!(
+                    "bytes of a file that may not be copied left {from} for {to}"
+                ));
+            }
             for a in 0..rules.accounts.len() {
                 let (hex, granted, needles) = &rules.accounts[a];
                 let named = !hex.is_empty() && contains(unit, hex.as_bytes());
@@ -482,4 +491,11 @@ pub(super) fn markers(queue: &Value) -> BTreeSet<String> {
         .filter_map(|t| t.split('-').next())
         .map(|m| format!("pb{m}"))
         .collect()
+}
+
+/// The oracle's own statement of the copy policy (D70, D89 in the integration plan):
+/// operator imports and provider (Soulseek) downloads copy between an account's cores;
+/// rows of unknown origin stay local. Never read from the code under test.
+pub(super) fn copyable(provenance: &str) -> bool {
+    matches!(provenance, "operatorImport" | "providerDownload")
 }

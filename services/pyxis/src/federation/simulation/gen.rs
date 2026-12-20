@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::net::{DirFaults, StreamFaults};
 
-pub(crate) const GENERATOR: &str = "pyxis-fedsim-gen-2";
+pub(crate) const GENERATOR: &str = "pyxis-fedsim-gen-3";
 
 /// What a listen step sends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,6 +235,13 @@ pub(crate) enum Step {
         account: u8,
         retire: u8,
     },
+    /// A provider candidate outranks the local copy of a track and fails before its first
+    /// byte (its plugin is not running); `/stream` must serve the verified local copy (D88).
+    ProviderFails {
+        core: u8,
+        account: u8,
+        track: u8,
+    },
 }
 
 impl Step {
@@ -299,6 +306,7 @@ impl Step {
             Step::CorruptHolder { .. } => "fault.corruptHolder",
             Step::Destroy { .. } => "fault.destroyForGood",
             Step::AliasMerge { .. } => "album.aliasMerge",
+            Step::ProviderFails { .. } => "fault.providerFailsBeforeFirstByte",
         }
     }
 }
@@ -575,7 +583,12 @@ fn schedule_or_fault(rng: &mut StdRng, cores: u8, roll: u32) -> Step {
         960..=965 => Step::RestoreStale { core: core(rng) },
         966..=975 => Step::CorruptPartial { core: core(rng) },
         976..=981 => Step::CorruptHolder { core: core(rng) },
-        982..=991 => Step::AliasMerge {
+        988..=991 => Step::ProviderFails {
+            core: core(rng),
+            account: account(rng),
+            track: rng.gen_range(0..8),
+        },
+        982..=987 => Step::AliasMerge {
             a: core(rng),
             b: core(rng),
             account: account(rng),
