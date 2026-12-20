@@ -389,6 +389,63 @@ fn a_listing_reads_no_media_bytes_and_writes_no_row() {
     );
 }
 
+/// Timing guard for D84 on large files: ten listings of four 32 MiB files must cost less
+/// than one serving pass, which reads and hashes the 128 MiB once. A listing that read the
+/// bytes would cost about ten serving passes. The bound is relative, so a slow or busy
+/// host does not decide it.
+#[test]
+fn ten_listings_of_large_files_cost_less_than_one_serving_pass() {
+    let (dir, media, account) = setup();
+    let chunk: Vec<u8> = (0..1024 * 1024).map(|i| (i % 251) as u8).collect();
+    let tracks: Vec<String> = (0..4).map(|n| format!("large-{n}")).collect();
+    for (n, track) in tracks.iter().enumerate() {
+        let source = dir.path().join(format!("{track}.flac"));
+        let mut bytes = Vec::with_capacity(32 * chunk.len());
+        for _ in 0..32 {
+            bytes.extend_from_slice(&chunk);
+        }
+        bytes[0] = n as u8;
+        fs::write(&source, &bytes).expect("large source");
+        media
+            .import_local_candidate(
+                &account,
+                track,
+                &source,
+                LocalCandidateInput::lossless("flac", false),
+                "device-a",
+            )
+            .expect("import");
+        fs::remove_file(&source).expect("remove source");
+    }
+    let ids = || tracks.iter().map(String::as_str);
+
+    let started = std::time::Instant::now();
+    for _ in 0..10 {
+        let listed = media
+            .resolve_many(&account, ids(), &BTreeSet::new())
+            .expect("list");
+        assert!(listed
+            .values()
+            .all(|o| matches!(o, ResolveOutcome::Ready(_))));
+    }
+    let listing = started.elapsed();
+
+    let started = std::time::Instant::now();
+    for track in ids() {
+        assert!(media
+            .resolve(&account, track, &BTreeSet::new())
+            .expect("serve")
+            .ready()
+            .is_some());
+    }
+    let serving = started.elapsed();
+
+    assert!(
+        listing < serving,
+        "ten listings took {listing:?}, one serving pass over 128 MiB took {serving:?}: a listing reads media bytes"
+    );
+}
+
 #[test]
 fn checksum_mismatch_quarantines_the_file_instead_of_serving_it() {
     let (dir, media, account) = setup();

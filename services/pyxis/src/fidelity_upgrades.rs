@@ -167,19 +167,21 @@ impl FidelityUpgrader {
         Ok(UpgradeRun::Idle)
     }
 
+    /// The files that queued tracks would play, kept from eviction. A read, not playback:
+    /// it resolves as a listing does (D84), so it hashes no file and touches no access time.
     fn active_media_file_ids(&self, account: &AccountId) -> Result<BTreeSet<String>, UpgradeError> {
-        let mut retain = BTreeSet::new();
         let live = self.plugins.live_ids();
-        for track_id in self.sessions.active_track_ids(account)? {
-            if let ResolveOutcome::Ready(candidate) =
-                self.media.resolve(account, &track_id, &live)?
-            {
-                if let ResolvedLocation::Local { media_file_id, .. } = candidate.location {
-                    retain.insert(media_file_id);
-                }
-            }
-        }
-        Ok(retain)
+        let tracks = self.sessions.active_track_ids(account)?;
+        let outcomes =
+            self.media
+                .resolve_many(account, tracks.iter().map(String::as_str), &live)?;
+        Ok(outcomes
+            .into_values()
+            .filter_map(|outcome| match outcome.ready()?.location {
+                ResolvedLocation::Local { media_file_id, .. } => Some(media_file_id),
+                ResolvedLocation::Plugin { .. } => None,
+            })
+            .collect())
     }
 
     fn provider_is_live(&self) -> bool {
