@@ -140,6 +140,20 @@ everything provider-shaped lives at the edge behind a plugin protocol.
   permitted original whether or not its track is in the library; a copy waits for its
   track to reach this core's library before a listing shows it, but `/stream` serves it
   at once; provider-ranking versus local copies is Simon's open question (D75).
+- **Stage 2 integration findings (not fixed).** Found while merging library, sessions and
+  media; inferred from code, not reproduced. (1) Media of an aliased track: album alias
+  projection (D55) points `trackCandidates.trackId` at the canonical track but leaves
+  `mediaFiles.trackId` (D70) on the old id, and a manifest names the track it was written
+  for (`m/<version>/<track>`, never edited, D72). After two cores merge one album, a
+  permitted file of a losing track is announced and copied under the old id: the copy's
+  candidate does not attach to the canonical track on a receiver, and readiness lists the
+  canonical track as `notCopied`. Follow-up: resolve a manifest's track through
+  `libraryRetired` successors when a copy is published and in readiness, and rewrite
+  `mediaFiles.trackId` with the candidates. (2) The worker deletes a cached session row
+  that a successful `session.list` omits (`database.ts` `applyList`, unchanged since
+  484fac2): a deletion inferred from absence in client cache. Queued commands survive
+  (D66), the session's local projection does not. Follow-up: drop a row only on
+  `session.retired`, as the outbox does.
 - **D5 holds per core only (M17).** "Append-only merges trivially" is true inside one core
   because the store refuses a second payload for an id. Across cores the same event id can
   carry two payloads; D48 adds the conflict rule.
