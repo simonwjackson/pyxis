@@ -74,3 +74,27 @@ async fn only_permitted_files_are_announced_and_readiness_counts_what_no_peer_ho
     assert_eq!(reasons["missing"], 2);
     assert_eq!(report["ready"], false);
 }
+
+/// Readiness judges library tracks. Removing an album deletes its track links but keeps
+/// its track rows, so a removed album's track is no library track and never holds
+/// readiness back (found by the real-process matrix: every removed album kept readiness
+/// at `ready: false` for good).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_albums_tracks_never_hold_readiness_back() {
+    let (mut a, mut b) = (Core::new("a"), Core::new("b"));
+    for core in [&mut a, &mut b] {
+        core.start().await;
+        core.claim().await;
+    }
+    pair(&a, ACCOUNT, &b, ACCOUNT).await;
+    let album = a.add_album(ACCOUNT, "OLAK-gone", &["gone-1"]).await;
+    a.remove_album(ACCOUNT, album["id"].as_str().unwrap()).await;
+    eventually("a has no unsent write", || async {
+        check(&readiness(&a, ACCOUNT).await, "unsentWrites")["ok"] == true
+    })
+    .await;
+    let report = readiness(&a, ACCOUNT).await;
+    let tracks = check(&report, "excludedOrUnavailableTracks");
+    assert_eq!(tracks["count"], 0, "{report}");
+    assert_eq!(report["ready"], true, "{report}");
+}

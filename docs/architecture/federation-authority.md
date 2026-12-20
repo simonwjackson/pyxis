@@ -865,7 +865,7 @@ person retires one. Without a partition the second core is refused
 |---|---|
 | Unsent writes | Every record this core holds is covered by the last durable summary of at least one other current member, and every local listen is exported |
 | Unreplicated permitted bytes | Judged as if this core were gone (D76): bytes and versions of every permitted version on this core (its offered originals, its copies of current offers) that no other current member holds by an unreleased held record for the signed digest. This core never counts, as holder or origin; a manifest on a peer or a partial file proves nothing |
-| Excluded or unavailable tracks | Each library track that no other member holds a copy of, by reason: `notCopied`, `excludedByPermission`, `providerOnly`, `missing`; counts and the first 100 track ids |
+| Excluded or unavailable tracks | Each library track (one a live album links; a removed album's tracks are not library tracks, D85) that no other member holds a copy of, by reason: `notCopied`, `excludedByPermission`, `providerOnly`, `missing`; counts and the first 100 track ids |
 | Unresolved sessions | Sessions hosted here that still hold a queue, releases no target accepted yet, and this core's requests still `pending` or released into a busy target. Any is not ready: a switch-off would lose that playback (limit A) |
 | Conflicts | Count of open conflicts and post-removal records; any is not ready |
 

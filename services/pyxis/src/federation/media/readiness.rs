@@ -162,12 +162,16 @@ impl Engine {
             .media
             .tracks_with_streams(local)
             .map_err(|e| e.to_string())?;
+        // Library tracks are the tracks a live album links. Removing an album deletes its
+        // links and keeps its track rows, so `tracks` alone would count removed music.
         let tracks: Vec<String> = self
             .store
-            .list::<Value>(schema::TRACKS, local)
+            .list::<Value>(schema::ALBUM_TRACKS, local)
             .map_err(|e| e.to_string())?
             .iter()
-            .filter_map(|t| t["id"].as_str().map(str::to_owned))
+            .filter_map(|link| link["trackId"].as_str().map(str::to_owned))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
             .collect();
         let (plan, _) = self.media_plan(account);
         let assessment = assess(&self.id(), &plan, &files, &tracks, &streams);
