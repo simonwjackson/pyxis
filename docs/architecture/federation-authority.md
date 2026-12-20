@@ -448,7 +448,7 @@ account where this core is a member:
    holder. The offer frame must carry exactly the origin's record, a verifying signature,
    the manifest length and the asked offset. A refusal or an unreachable holder moves on.
 3. Publish: length and blake3 must match the manifest; this core must still be a member
-   and the offer still current with the same proof. Then rename, row, candidate (U76). A
+   and the offer still current with the same proof. Then rename, then the row and its candidate in one commit (U76, D106). A
    wrong digest or an overlong stream discards the partial and skips that holder for that
    version for 10 minutes. The copy a new version replaces is released only now.
 

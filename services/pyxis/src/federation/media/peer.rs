@@ -17,14 +17,29 @@ use std::sync::{Arc, Weak};
 use crate::db::store::AccountId;
 use crate::federation::engine::Engine;
 use crate::federation::records::{AccountKey, NodeId};
+use crate::federation::transport::Dialer;
 use crate::media::peers::{PeerFetch, PeerOffer, PeerSource, PEER_PREFIX};
 use crate::media::{MediaFileStatus, PeerFile, Provenance};
 
 use super::fetch::{fetch, Fetched};
 use super::plan::{Offer, Plan};
 
-/// The engine as a peer source; registered on the media handle when the engine opens.
-pub struct EnginePeers(pub Weak<Engine>);
+/// The engine as a peer source, dialing through `D`; registered on the media handle when
+/// the engine opens. Production dials over iroh (`Federation::start`); the federation fault
+/// campaign over its simulated network, so peer playback there runs the same code.
+pub(crate) struct EnginePeers<D: Dialer> {
+    engine: Weak<Engine>,
+    dialer: Arc<D>,
+}
+
+impl<D: Dialer> EnginePeers<D> {
+    pub(crate) fn new(engine: Weak<Engine>, dialer: D) -> Self {
+        EnginePeers {
+            engine,
+            dialer: Arc::new(dialer),
+        }
+    }
+}
 
 fn offer_id(offer: &Offer) -> String {
     format!("{PEER_PREFIX}{}:{}", offer.origin, offer.manifest.version)
@@ -82,8 +97,9 @@ impl Engine {
     }
 
     /// Fetch, verify and keep one peer candidate (see the module comment).
-    pub(crate) async fn peer_file(
+    pub(crate) async fn peer_file<D: Dialer>(
         self: Arc<Engine>,
+        dialer: Arc<D>,
         local: String,
         wanted: String,
     ) -> Result<PeerFile, String> {
@@ -113,11 +129,9 @@ impl Engine {
             .into_iter()
             .filter(|p| members.contains(p))
         {
-            // Playback streams from a peer over the production network only; the fault
-            // campaign does not route this path through its simulated dialer yet.
             match fetch(
                 &self,
-                &crate::federation::transport::Iroh,
+                dialer.as_ref(),
                 peer,
                 account,
                 &offer,
@@ -249,9 +263,9 @@ fn verified_file(path: &std::path::Path, digest: &str, bytes: u64) -> bool {
         && hasher.finalize().to_hex().as_str() == digest
 }
 
-impl PeerSource for EnginePeers {
+impl<D: Dialer> PeerSource for EnginePeers<D> {
     fn offers(&self, account: &AccountId, track_ids: &[String]) -> BTreeMap<String, PeerOffer> {
-        let Some(engine) = self.0.upgrade() else {
+        let Some(engine) = self.engine.upgrade() else {
             return BTreeMap::new();
         };
         engine
@@ -272,11 +286,12 @@ impl PeerSource for EnginePeers {
     }
 
     fn fetch(&self, account: AccountId, offer_id: String) -> PeerFetch {
-        let engine = self.0.upgrade();
+        let engine = self.engine.upgrade();
+        let dialer = self.dialer.clone();
         Box::pin(async move {
             let engine = engine.ok_or("federation stopped")?;
             engine
-                .peer_file(account.as_str().to_string(), offer_id)
+                .peer_file(dialer, account.as_str().to_string(), offer_id)
                 .await
         })
     }

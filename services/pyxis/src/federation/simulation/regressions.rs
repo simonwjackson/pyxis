@@ -302,8 +302,36 @@ pub(super) fn a_repaired_core_writes_its_cut_session_again() -> Plan {
     )
 }
 
+/// D106, the orphan media row of seeds 7167 and 13 (generator 3): c0 crashes between an
+/// import's media-file row and its candidate. The ready row was announced and peers listed
+/// the track `atFetch`, but c0 had no candidate to serve it, so `/stream` on the peers
+/// answered 502 and c0 itself never played its own file.
+pub(super) fn an_import_crash_leaves_row_and_candidate_or_neither() -> Plan {
+    plan(
+        14,
+        3,
+        vec![
+            Step::AlbumAdd {
+                core: 0,
+                account: 0,
+                external: 1,
+            },
+            Step::Crash { core: 0, after: 2 },
+            Step::MediaPublish {
+                core: 0,
+                account: 0,
+                track: 0,
+            },
+        ],
+    )
+}
+
 pub(super) fn all() -> Vec<(&'static str, Plan)> {
     vec![
+        (
+            "an_import_crash_leaves_row_and_candidate_or_neither",
+            an_import_crash_leaves_row_and_candidate_or_neither(),
+        ),
         (
             "a_repaired_core_writes_its_cut_session_again",
             a_repaired_core_writes_its_cut_session_again(),

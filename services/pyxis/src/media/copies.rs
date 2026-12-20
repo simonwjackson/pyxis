@@ -224,6 +224,12 @@ pub(super) fn publish(
             && r.provenance() == origin
             && r.mirror_version.as_deref() == Some(input.version.as_str())
     });
+    let candidate = |id: &str| LocalFileCandidate {
+        media_file_id: id.to_string(),
+        format: input.format.clone(),
+        fidelity: input.fidelity,
+        provenance: origin.clone(),
+    };
     let id = match existing {
         Some(record) => record.id,
         None => {
@@ -256,25 +262,26 @@ pub(super) fn publish(
                 updated_by: updated_by.into(),
                 updated_at: timestamp,
             };
-            local.put_record(account, &record)?;
-            record.id
+            // The row and its candidate commit together, as for an import.
+            let row =
+                crate::db::store::Store::write(schema::MEDIA_FILES, record.id.clone(), &record)
+                    .map_err(MediaStoreError::from)?;
+            candidates.add_file_with_local(
+                account,
+                row,
+                &input.track_id,
+                candidate(&record.id),
+                updated_by,
+            )?;
+            return Ok(record.id);
         }
     };
+    // A row from an earlier crash between the two writes (before they were one): name it.
     let named = candidates.locals(account)?.into_iter().any(|c| {
         matches!(&c.location, CandidateLocation::Local { media_file_id } if *media_file_id == id)
     });
     if !named {
-        candidates.add_local(
-            account,
-            &input.track_id,
-            LocalFileCandidate {
-                media_file_id: id.clone(),
-                format: input.format,
-                fidelity: input.fidelity,
-                provenance: origin,
-            },
-            updated_by,
-        )?;
+        candidates.add_local(account, &input.track_id, candidate(&id), updated_by)?;
     }
     Ok(id)
 }

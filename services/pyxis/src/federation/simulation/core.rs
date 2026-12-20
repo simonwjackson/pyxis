@@ -104,6 +104,7 @@ impl SimCore {
     pub(super) fn open(&mut self, net: &Net) -> Result<(), String> {
         self.ambient.revive();
         let dir = self.dir.clone();
+        let node = self.node;
         let opened = crate::ambient::with(self.ambient.clone(), || -> Result<Up, String> {
             let store = Store::open(&dir).map_err(|e| e.to_string())?;
             let state = AppState::open(store.clone()).map_err(|e| e.to_string())?;
@@ -121,6 +122,19 @@ impl SimCore {
                 state.media.clone(),
             )?;
             let engine = Arc::new(engine);
+            // D113 as `Federation::start` registers it, dialing over the simulated network:
+            // peer playback runs the shipping code and is judged only through `/stream`.
+            if let Some(mirror) = engine.mirror() {
+                mirror.media.set_peer_source(Arc::new(
+                    crate::federation::media::peer::EnginePeers::new(
+                        Arc::downgrade(&engine),
+                        SimDialer {
+                            net: net.clone(),
+                            me: node,
+                        },
+                    ),
+                ));
+            }
             let slot: Arc<OnceLock<Arc<Engine>>> = Arc::default();
             let _ = slot.set(engine.clone());
             Ok(Up {

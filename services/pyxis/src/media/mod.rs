@@ -173,7 +173,7 @@ impl Media {
         provenance: Provenance,
         updated_by: &str,
     ) -> Result<ImportedLocalCandidate, MediaError> {
-        let imported = self.local.import(
+        let (imported, row) = self.local.stage_import(
             account,
             source,
             FileOrigin {
@@ -184,8 +184,10 @@ impl Media {
             },
             updated_by,
         )?;
-        let candidate = match self.candidates.add_local(
+        // The row and its candidate commit together: a crash leaves both or neither.
+        let candidate = match self.candidates.add_file_with_local(
             account,
+            row,
             track_id,
             candidates::LocalFileCandidate {
                 media_file_id: imported.id.clone(),
@@ -197,7 +199,7 @@ impl Media {
         ) {
             Ok(candidate) => candidate,
             Err(error) => {
-                let _ = self.local.delete(account, &imported.id);
+                let _ = std::fs::remove_file(&imported.absolute_path);
                 return Err(error.into());
             }
         };

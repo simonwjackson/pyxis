@@ -83,9 +83,10 @@ impl Federation {
             if let Some(mirror) = engine.mirror() {
                 mirror
                     .media
-                    .set_peer_source(Arc::new(super::media::peer::EnginePeers(Arc::downgrade(
-                        &engine,
-                    ))));
+                    .set_peer_source(Arc::new(super::media::peer::EnginePeers::new(
+                        Arc::downgrade(&engine),
+                        super::transport::Iroh,
+                    )));
             }
             tracing::info!(node = %engine.node.id(), "federation started");
             super::network::run(engine, task_stop).await;

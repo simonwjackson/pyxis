@@ -201,7 +201,13 @@ impl World {
                     .unwrap_or_default()
                     .to_string();
                 self.oracle.count("unavailableReportedHonestly");
-                if status != "unavailable" && !rows.contains(&id) {
+                // A member's verified copy is a remote candidate (D113): listed `atFetch`
+                // with no local file, and judged below only by what `/stream` serves.
+                let peer = status == "atFetch" && !rows.contains(&id);
+                if peer {
+                    self.oracle.count("peerPlaybackThroughStream");
+                }
+                if status != "unavailable" && !rows.contains(&id) && !peer {
                     self.oracle.violate(
                         step,
                         "unavailableReportedHonestly",
@@ -215,7 +221,7 @@ impl World {
                     continue;
                 };
                 if code != 200 {
-                    if status == "known" && !self.corrupted_on(m) {
+                    if (status == "known" || peer) && !self.corrupted_on(m) {
                         self.oracle.violate(
                             step,
                             "unavailableReportedHonestly",

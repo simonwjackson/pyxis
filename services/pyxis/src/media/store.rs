@@ -18,7 +18,7 @@ use chrono::SecondsFormat;
 use serde::{Deserialize, Serialize};
 
 use crate::db::schema;
-use crate::db::store::{AccountId, Store, StoreError};
+use crate::db::store::{AccountId, Store, StoreError, StoreWrite};
 
 use super::provenance::{default_replication, Provenance, Replication};
 
@@ -170,13 +170,16 @@ impl LocalMediaStore {
             && checksum(&path).is_ok_and(|value| value == record.checksum))
     }
 
-    pub fn import(
+    /// Copy `source` into the media folder and build its ready row, without committing it:
+    /// the caller commits the row with its candidate in one write
+    /// (`CandidateRepository::add_file_with_local`), and removes the file if that fails.
+    pub fn stage_import(
         &self,
         account: &AccountId,
         source: &Path,
         origin: FileOrigin,
         updated_by: &str,
-    ) -> Result<ImportedMediaFile, MediaStoreError> {
+    ) -> Result<(ImportedMediaFile, StoreWrite), MediaStoreError> {
         let FileOrigin {
             track_id,
             format,
@@ -234,16 +237,15 @@ impl LocalMediaStore {
             updated_by: updated_by.into(),
             updated_at: timestamp,
         };
-        if let Err(error) = self.store.put(schema::MEDIA_FILES, account, &id, &record) {
-            let _ = fs::remove_file(&destination);
-            return Err(error.into());
-        }
-
-        Ok(ImportedMediaFile {
-            id,
-            absolute_path: destination,
-            bytes,
-        })
+        let row = Store::write(schema::MEDIA_FILES, id.clone(), &record)?;
+        Ok((
+            ImportedMediaFile {
+                id,
+                absolute_path: destination,
+                bytes,
+            },
+            row,
+        ))
     }
 
     /// Verify and return a file ready for serving. A mismatch quarantines it and returns

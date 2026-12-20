@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use chrono::SecondsFormat;
 use serde::{Deserialize, Serialize};
 
-use crate::db::store::{AccountId, Store, StoreError};
+use crate::db::store::{AccountId, Store, StoreError, StoreWrite};
 use crate::db::{aliases, schema};
 
 use super::fidelity::Fidelity;
@@ -264,22 +264,51 @@ impl CandidateRepository {
         file: LocalFileCandidate,
         updated_by: &str,
     ) -> Result<MediaCandidate, CandidateError> {
-        let candidate = MediaCandidate {
-            metadata: None,
-            id: crate::ambient::ulid().to_string(),
-            track_id: track_id.into(),
-            location: CandidateLocation::Local {
-                media_file_id: file.media_file_id,
-            },
-            format: file.format,
-            fidelity: file.fidelity,
-            discovered_at: now(),
-            provenance: file.provenance,
-        };
+        let candidate = local_candidate(track_id, file);
         self.put(account, &candidate, updated_by)?;
         Ok(candidate)
     }
 
+    /// Commit a new media file row and its local candidate in one durable write, so no
+    /// crash leaves a ready row that playback never sees while the mirror announces it.
+    /// Every path that makes a new playable file (an import, a mirror copy) goes through
+    /// here.
+    pub(super) fn add_file_with_local(
+        &self,
+        account: &AccountId,
+        file_row: StoreWrite,
+        track_id: &str,
+        file: LocalFileCandidate,
+        updated_by: &str,
+    ) -> Result<MediaCandidate, CandidateError> {
+        let candidate = local_candidate(track_id, file);
+        let candidate_row = Store::write(
+            schema::TRACK_CANDIDATES,
+            candidate.id.clone(),
+            &candidate_record(&candidate, updated_by),
+        )?;
+        self.store
+            .put_mixed_batch(account, &[file_row, candidate_row])?;
+        Ok(candidate)
+    }
+}
+
+fn local_candidate(track_id: &str, file: LocalFileCandidate) -> MediaCandidate {
+    MediaCandidate {
+        metadata: None,
+        id: crate::ambient::ulid().to_string(),
+        track_id: track_id.into(),
+        location: CandidateLocation::Local {
+            media_file_id: file.media_file_id,
+        },
+        format: file.format,
+        fidelity: file.fidelity,
+        discovered_at: now(),
+        provenance: file.provenance,
+    }
+}
+
+impl CandidateRepository {
     pub fn resolve_id(
         &self,
         account: &AccountId,
@@ -677,4 +706,32 @@ fn invalid_candidate() -> CandidateError {
 
 fn now() -> String {
     crate::ambient::now().to_rfc3339_opts(SecondsFormat::Nanos, true)
+}
+
+#[cfg(test)]
+mod guard {
+    /// D106: a new playable file's row and its candidate commit together
+    /// (`add_file_with_local`). `add_local` alone only names a row an earlier binary left
+    /// without a candidate, in the mirror's publish step. A new call elsewhere would bring
+    /// back the window in which a crash leaves an announced row that never plays.
+    #[test]
+    fn a_local_candidate_is_added_alone_only_to_repair_an_old_row() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut callers = Vec::new();
+        let mut stack = vec![root.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    if text.contains(concat!(".add_", "local(")) {
+                        callers.push(path.strip_prefix(&root).unwrap().display().to_string());
+                    }
+                }
+            }
+        }
+        assert_eq!(callers, vec!["media/copies.rs".to_string()]);
+    }
 }
