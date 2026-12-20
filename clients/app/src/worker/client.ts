@@ -19,6 +19,7 @@ import type {
 import { createMemoryEngine, openWorkerDatabase } from "./database"
 import type { OfflineDownloadManager } from "./downloads"
 import {
+  authorizeServiceWorkerStreams,
   clearPendingStreamSwitch,
   pendingStreamSwitches,
   reconcilePendingStreamSwitch,
@@ -202,6 +203,98 @@ export function createWorkerClient(channel: Channel): WorkerClient {
     })
   }
 
+  /// Switch the credentials the service worker streams with, fenced: revoke the current
+  /// epoch, write the new identity at the next epoch, roll back if the write fails.
+  const fencedWrite = async (
+    changesAccount: boolean,
+    epochHint: number | undefined,
+    write: (nextEpoch: number) => Promise<WorkerSettings>,
+  ): Promise<WorkerSettings> => {
+    if (changesAccount && pendingStreamSwitches().length > 0) {
+      throw new Error("a previous account switch is unresolved; reload before retrying")
+    }
+    const serviceWorkerFence = changesAccount
+      ? await serviceWorkerStreamFence()
+      : { streamEpoch: activeStreamEpoch }
+    const nextEpoch = changesAccount
+      ? Math.max(activeStreamEpoch + 1, serviceWorkerFence.streamEpoch + 1, epochHint ?? 0, 1)
+      : Math.max(activeStreamEpoch, epochHint ?? 0)
+    const previous = {
+      accountId: activeAccountId,
+      deviceId: activeDeviceId,
+      token: activeBearerToken,
+      streamEpoch: activeStreamEpoch,
+    }
+    const transactionId = changesAccount ? crypto.randomUUID() : undefined
+    let revoked = false
+    if (changesAccount && transactionId !== undefined) {
+      const pending =
+        activeAccountId !== undefined &&
+        activeDeviceId !== undefined &&
+        activeBearerToken !== undefined
+          ? {
+              fromEpoch: nextEpoch,
+              transactionId,
+              streamEpoch: activeStreamEpoch,
+              accountId: activeAccountId,
+              deviceId: activeDeviceId,
+              token: activeBearerToken,
+            }
+          : undefined
+      if (pending !== undefined) savePendingStreamSwitch(pending)
+      try {
+        await revokeServiceWorkerStreams(nextEpoch, transactionId)
+        revoked = true
+      } catch (cause) {
+        if (pending !== undefined) {
+          try {
+            const fence = await serviceWorkerStreamFence()
+            if (
+              fence.streamEpoch === pending.fromEpoch &&
+              fence.transactionId === pending.transactionId
+            ) {
+              await rollbackServiceWorkerStreams(pending)
+            }
+            // A different transaction owns the fence, or this revoke never landed.
+            clearPendingStreamSwitch(pending.transactionId)
+          } catch {
+            // Preserve exact recovery ownership when the fence cannot be inspected.
+          }
+        }
+        throw cause
+      }
+    }
+    try {
+      const settings = await write(nextEpoch)
+      activeAccountId = settings.accountId
+      activeDeviceId = settings.deviceId
+      activeBearerToken = settings.bearerToken
+      activeStreamEpoch = settings.streamEpoch ?? nextEpoch
+      if (transactionId !== undefined) clearPendingStreamSwitch(transactionId)
+      return settings
+    } catch (cause) {
+      if (
+        revoked &&
+        !(cause instanceof WorkerUnavailableError) &&
+        previous.accountId !== undefined &&
+        previous.deviceId !== undefined &&
+        previous.token !== undefined
+      ) {
+        await rollbackServiceWorkerStreams({
+          fromEpoch: nextEpoch,
+          transactionId: transactionId as string,
+          streamEpoch: previous.streamEpoch,
+          accountId: previous.accountId,
+          deviceId: previous.deviceId,
+          token: previous.token,
+        })
+          .then(() => clearPendingStreamSwitch(transactionId as string))
+          .catch(() => undefined)
+      }
+      throw cause
+    }
+  }
+
   return {
     open: () => send<WorkerOpenReport>({ _tag: "worker.open" }),
     settings: async () => {
@@ -213,103 +306,19 @@ export function createWorkerClient(channel: Channel): WorkerClient {
       activeStreamEpoch = Math.max(activeStreamEpoch, settings.streamEpoch ?? 0)
       return settings
     },
-    writeSettings: async (patch) => {
-      const changesAccount = patch.accountId !== undefined && patch.accountId !== activeAccountId
-      if (changesAccount && pendingStreamSwitches().length > 0) {
-        throw new Error("a previous account switch is unresolved; reload before retrying")
-      }
-      const serviceWorkerFence = changesAccount
-        ? await serviceWorkerStreamFence()
-        : { streamEpoch: activeStreamEpoch }
-      const nextEpoch = changesAccount
-        ? Math.max(
-            activeStreamEpoch + 1,
-            serviceWorkerFence.streamEpoch + 1,
-            patch.streamEpoch ?? 0,
-            1,
-          )
-        : Math.max(activeStreamEpoch, patch.streamEpoch ?? 0)
-      const previous = {
-        accountId: activeAccountId,
-        deviceId: activeDeviceId,
-        token: activeBearerToken,
-        streamEpoch: activeStreamEpoch,
-      }
-      const transactionId = changesAccount ? crypto.randomUUID() : undefined
-      let revoked = false
-      if (changesAccount && transactionId !== undefined) {
-        const pending =
-          activeAccountId !== undefined &&
-          activeDeviceId !== undefined &&
-          activeBearerToken !== undefined
-            ? {
-                fromEpoch: nextEpoch,
-                transactionId,
-                streamEpoch: activeStreamEpoch,
-                accountId: activeAccountId,
-                deviceId: activeDeviceId,
-                token: activeBearerToken,
-              }
-            : undefined
-        if (pending !== undefined) savePendingStreamSwitch(pending)
-        try {
-          await revokeServiceWorkerStreams(nextEpoch, transactionId)
-          revoked = true
-        } catch (cause) {
-          if (pending !== undefined) {
-            try {
-              const fence = await serviceWorkerStreamFence()
-              if (
-                fence.streamEpoch === pending.fromEpoch &&
-                fence.transactionId === pending.transactionId
-              ) {
-                await rollbackServiceWorkerStreams(pending)
-              }
-              // A different transaction owns the fence, or this revoke never landed.
-              clearPendingStreamSwitch(pending.transactionId)
-            } catch {
-              // Preserve exact recovery ownership when the fence cannot be inspected.
-            }
-          }
-          throw cause
-        }
-      }
-      try {
-        const settings = await send<WorkerSettings>({
-          _tag: "worker.settings.write",
-          payload: {
-            ...patch,
-            ...(patch.accountId === undefined ? {} : { streamEpoch: nextEpoch }),
-          },
-        })
-        activeAccountId = settings.accountId
-        activeDeviceId = settings.deviceId
-        activeBearerToken = settings.bearerToken
-        activeStreamEpoch = settings.streamEpoch ?? nextEpoch
-        if (transactionId !== undefined) clearPendingStreamSwitch(transactionId)
-        return settings
-      } catch (cause) {
-        if (
-          revoked &&
-          !(cause instanceof WorkerUnavailableError) &&
-          previous.accountId !== undefined &&
-          previous.deviceId !== undefined &&
-          previous.token !== undefined
-        ) {
-          await rollbackServiceWorkerStreams({
-            fromEpoch: nextEpoch,
-            transactionId: transactionId as string,
-            streamEpoch: previous.streamEpoch,
-            accountId: previous.accountId,
-            deviceId: previous.deviceId,
-            token: previous.token,
-          })
-            .then(() => clearPendingStreamSwitch(transactionId as string))
-            .catch(() => undefined)
-        }
-        throw cause
-      }
-    },
+    writeSettings: (patch) =>
+      fencedWrite(
+        patch.accountId !== undefined && patch.accountId !== activeAccountId,
+        patch.streamEpoch,
+        (nextEpoch) =>
+          send<WorkerSettings>({
+            _tag: "worker.settings.write",
+            payload: {
+              ...patch,
+              ...(patch.accountId === undefined ? {} : { streamEpoch: nextEpoch }),
+            },
+          }),
+      ),
     albums: () => send<readonly WorkerAlbum[]>({ _tag: "worker.albums.read" }),
     album: (id) => send<WorkerAlbum | undefined>({ _tag: "worker.album.read", payload: { id } }),
     replaceAlbums: (albums) => send<void>({ _tag: "worker.albums.replace", payload: { albums } }),
@@ -359,10 +368,30 @@ export function createWorkerClient(channel: Channel): WorkerClient {
       }),
     queueListen: (event) => send<void>({ _tag: "worker.queue.listen", payload: { event } }),
     rebindCore: async (grant) => {
-      const settings = await send<WorkerSettings>({ _tag: "worker.core.rebind", payload: grant })
-      activeAccountId = settings.accountId
-      activeDeviceId = settings.deviceId
-      activeBearerToken = settings.bearerToken
+      // The same fenced switch as an account change: old stream credentials stop at once,
+      // and the new ones, for the surviving core's origin, hold the next epoch (D59).
+      const settings = await fencedWrite(true, undefined, (nextEpoch) =>
+        send<WorkerSettings>({
+          _tag: "worker.core.rebind",
+          payload: { ...grant, streamEpoch: nextEpoch },
+        }),
+      )
+      if (
+        settings.accountId !== undefined &&
+        settings.deviceId !== undefined &&
+        settings.bearerToken !== undefined
+      ) {
+        await authorizeServiceWorkerStreams({
+          token: settings.bearerToken,
+          accountId: settings.accountId,
+          deviceId: settings.deviceId,
+          streamEpoch: settings.streamEpoch ?? activeStreamEpoch,
+          origin: grant.origin,
+        }).catch((cause: unknown) => {
+          // Playback authorizes again before it streams; the fence already holds.
+          console.warn("pyxis worker: stream authorization after rebind failed", cause)
+        })
+      }
       return settings
     },
     terminate: () => {

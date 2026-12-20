@@ -217,3 +217,32 @@ export async function rollbackServiceWorkerStreams(message: {
   })
   if (!rolledBack) throw new Error("service worker did not restore the previous stream account")
 }
+
+/// Authorize stream credentials at an epoch, with the origin of the core that serves them.
+/// The service worker refuses an epoch older than its fence.
+export async function authorizeServiceWorkerStreams(message: {
+  readonly token: string
+  readonly accountId: string
+  readonly deviceId: string
+  readonly streamEpoch: number
+  readonly origin?: string
+}): Promise<void> {
+  const controller = await streamServiceWorker()
+  if (controller === undefined || typeof MessageChannel === "undefined") return
+  const channel = new MessageChannel()
+  const authorized = await new Promise<boolean>((resolve) => {
+    const timeout = setTimeout(() => resolve(false), 1000)
+    channel.port1.onmessage = (event: MessageEvent<unknown>) => {
+      clearTimeout(timeout)
+      const value = event.data
+      resolve(
+        typeof value === "object" &&
+          value !== null &&
+          "authorized" in value &&
+          value.authorized === true,
+      )
+    }
+    controller.postMessage({ _tag: "pyxis.stream.authorize", ...message }, [channel.port2])
+  })
+  if (!authorized) throw new Error("service worker did not authorize the new stream account")
+}

@@ -296,6 +296,14 @@ Evidence a federation stage must respect, and what stage 2 changed (D59):
   settlement (D66) decides what a peer's view of a retired host means. A device grant whose
   id differs from the device of a queued listen is refused, because the survivor would
   refuse those listens with `listen.deviceMismatch`; an API-token grant is always allowed.
+  The page client runs the switch through the same fenced stream transaction as an
+  account change: it revokes the current service-worker stream epoch, writes the new
+  identity at the next epoch, rolls back if the write fails, then authorizes the new
+  credentials with the surviving core's origin. The retired core's stream URLs stop at
+  once, and the service worker fetches `/stream` bytes from the survivor (which must allow
+  the page's origin, D24) without a page reload. The fence logic lives in
+  `pwa/stream-fence.ts`, so the seam is tested with the real code
+  (`stream-rebind.test.ts`).
 - Device identity follows the account (D59). Device records replicate as `device/<id>`
   keys of the `library` domain: name, revocation time and the replica origins of the
   cores that continued the device. Token hashes, pairing codes and claim state never

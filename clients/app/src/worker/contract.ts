@@ -107,6 +107,8 @@ export interface WorkerCoreGrant {
   readonly accountCreatedAt: string
   readonly deviceId?: string
   readonly deviceName?: string
+  /// Set by the page client: the stream fence epoch the switch moved to.
+  readonly streamEpoch?: number
 }
 export type WorkerSession = RpcSession & { readonly id: string }
 

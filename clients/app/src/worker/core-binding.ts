@@ -88,6 +88,7 @@ export async function rebindSettings(
     ...(grant.deviceName === undefined ? {} : { deviceName: grant.deviceName }),
     coreOrigin: grant.origin,
     albumBaseline: true,
+    ...(grant.streamEpoch === undefined ? {} : { streamEpoch: grant.streamEpoch }),
   }
   // ProseQL upsert patches optional fields: delete first so dropped cursors stay dropped.
   await engine.settings.delete(SETTINGS_ROW_ID)
