@@ -25,6 +25,7 @@ use tokio_util::sync::CancellationToken;
 use crate::db::store::AccountId;
 use crate::federation::engine::{Engine, Fault};
 use crate::federation::records::{AccountKey, NodeId};
+use crate::federation::transport::Dialer;
 use crate::media::{CopyInput, MediaFileStatus, Provenance};
 
 use super::fetch::{fetch, Fetched};
@@ -54,7 +55,14 @@ pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
             continue;
         }
         for (account, local) in engine.active() {
-            if let Err(error) = pass(&engine, account, &local).await {
+            if let Err(error) = pass(
+                &engine,
+                &crate::federation::transport::Iroh,
+                account,
+                &local,
+            )
+            .await
+            {
                 tracing::debug!(%error, "media mirror pass ended");
             }
         }
@@ -79,7 +87,13 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())?
 }
 
-async fn pass(engine: &Arc<Engine>, account: AccountKey, local: &str) -> Result<(), Fault> {
+/// One mirror pass for one account, dialing holders through `dialer`.
+pub(crate) async fn pass<D: Dialer>(
+    engine: &Arc<Engine>,
+    dialer: &D,
+    account: AccountKey,
+    local: &str,
+) -> Result<(), Fault> {
     let mirror = engine.mirror().ok_or("no media mirror")?.clone();
     let owned = local.to_string();
     let (wants, targets, mut partials) =
@@ -156,7 +170,17 @@ async fn pass(engine: &Arc<Engine>, account: AccountKey, local: &str) -> Result<
             if mirror.skipped(peer, &version, engine.config.interval * BACK_OFF_INTERVALS) {
                 continue;
             }
-            match fetch(engine, *peer, account, &want.offer, &want.partial, budget).await {
+            match fetch(
+                engine,
+                dialer,
+                *peer,
+                account,
+                &want.offer,
+                &want.partial,
+                budget,
+            )
+            .await
+            {
                 Ok(Fetched::Complete { got }) => {
                     budget = budget.saturating_sub(got);
                     finish(

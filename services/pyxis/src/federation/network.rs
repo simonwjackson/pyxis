@@ -208,7 +208,9 @@ async fn tick_once(
     }
     if joins.is_empty() {
         let worker = engine.clone();
-        joins.spawn(async move { super::pairing::poll_joins(&worker).await });
+        joins.spawn(
+            async move { super::pairing::poll_joins(&worker, &super::transport::Iroh).await },
+        );
     }
     if engine.paused() {
         return;
@@ -229,7 +231,7 @@ async fn tick_once(
             rounds.spawn(async move {
                 let _ = tokio::time::timeout(
                     ROUND_TIMEOUT,
-                    super::sync::initiate(&worker, member.id, account),
+                    super::sync::initiate(&worker, &super::transport::Iroh, member.id, account),
                 )
                 .await;
                 key

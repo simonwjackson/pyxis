@@ -24,9 +24,10 @@ use crate::db::store::AccountId;
 use super::engine::{Engine, Fault};
 use super::guard;
 use super::membership::{self, DOMAIN as MEMBERSHIP};
-use super::network::{direct_addrs, own_addr, PAIR_ALPN, PAIR_TIMEOUT};
+use super::network::{PAIR_ALPN, PAIR_TIMEOUT};
 use super::records::{heads, AccountKey, Basis, NodeId, Record};
 use super::state::{now, Binding, Bytes, Invite, Join, JoinPhase, Pending, State};
+use super::transport::{Dialer, Link, StreamEnd};
 use super::wire;
 
 #[derive(Serialize, Deserialize)]
@@ -192,14 +193,14 @@ impl Engine {
         Ok(())
     }
 
-    pub(crate) fn invite(&self, local: &str) -> Result<Value, Fault> {
+    /// `own` is this core's dialable address and direct addresses (`Dialer::own`).
+    pub(crate) fn invite(
+        &self,
+        own: Option<(EndpointAddr, Vec<SocketAddr>)>,
+        local: &str,
+    ) -> Result<Value, Fault> {
         self.require_principal(local)?;
-        let endpoint = self
-            .endpoint
-            .get()
-            .ok_or("the federation network is still starting")?;
-        let host = own_addr(endpoint);
-        let addrs = direct_addrs(endpoint);
+        let (host, addrs) = own.ok_or("the federation network is still starting")?;
         guard::mark(&self.state_dir, local).map_err(|e| format!("auto-claim marker: {e}"))?;
         let lifetime = self.config.invite_lifetime.as_secs();
         let me = self.id();
@@ -241,6 +242,7 @@ impl Engine {
 
     pub(crate) async fn join(
         self: &Arc<Self>,
+        dialer: &impl Dialer,
         local: &str,
         ticket: &str,
         label: &str,
@@ -282,7 +284,7 @@ impl Engine {
         })
         .await
         .map_err(|e| e.to_string())??;
-        let _ = tokio::time::timeout(PAIR_TIMEOUT, self.attempt(local)).await;
+        let _ = tokio::time::timeout(PAIR_TIMEOUT, self.attempt(dialer, local)).await;
         Ok(self.join_status(local))
     }
 
@@ -300,7 +302,7 @@ impl Engine {
     }
 
     /// One exchange with the inviter for this core's outgoing join of `local`.
-    async fn attempt(self: &Arc<Self>, local: &str) -> Result<(), Fault> {
+    async fn attempt(self: &Arc<Self>, dialer: &impl Dialer, local: &str) -> Result<(), Fault> {
         let _one = self.joining.lock().await;
         let Some(join) = self.read(|s| s.joins.iter().find(|j| j.local == local).cloned()) else {
             return Ok(());
@@ -308,9 +310,8 @@ impl Engine {
         if join.expires_at <= now() {
             return self.set_phase(local, JoinPhase::Expired, None);
         }
-        let endpoint = self
-            .endpoint
-            .get()
+        let (_, own_addrs) = dialer
+            .own(self)
             .ok_or("the federation network is still starting")?;
         let me = self.id();
         let host = join.host.id;
@@ -323,7 +324,7 @@ impl Engine {
                 proof,
                 label: join.label.clone(),
                 next_seq,
-                addrs: direct_addrs(endpoint),
+                addrs: own_addrs,
             }
         } else {
             PairRequest::Poll {
@@ -332,16 +333,16 @@ impl Engine {
             }
         };
         tracing::debug!(%local, phase = ?join.phase, "federation join: dialing the inviter");
-        let connection = super::network::connect(endpoint, join.host.clone(), PAIR_ALPN).await?;
+        let link = dialer.address(self, join.host.clone(), PAIR_ALPN).await?;
         tracing::debug!(%local, "federation join: connected");
-        let (mut send, mut recv) = connection.open_bi().await.map_err(|e| e.to_string())?;
+        let (mut send, mut recv) = link.open().await?;
         wire::send(&mut send, &request)
             .await
             .map_err(|e| e.to_string())?;
-        let _ = send.finish();
+        let _ = send.finish_stream();
         let answer: PairAnswer = wire::receive(&mut recv).await.map_err(|e| e.to_string())?;
         tracing::debug!(%local, answer = answer.name(), "federation join: answered");
-        connection.close(0u32.into(), b"done");
+        link.done();
         match answer {
             PairAnswer::Pending => self.set_phase(
                 local,
@@ -440,7 +441,7 @@ impl Engine {
     }
 
     /// Ask every open join's inviter again. Called by the background loop.
-    pub(crate) async fn poll(self: &Arc<Self>) {
+    pub(crate) async fn poll(self: &Arc<Self>, dialer: &impl Dialer) {
         let open: Vec<String> = self.read(|s| {
             s.joins
                 .iter()
@@ -449,7 +450,7 @@ impl Engine {
                 .collect()
         });
         for local in open {
-            match tokio::time::timeout(PAIR_TIMEOUT, self.attempt(&local)).await {
+            match tokio::time::timeout(PAIR_TIMEOUT, self.attempt(dialer, &local)).await {
                 Ok(Err(error)) => tracing::debug!(%local, %error, "federation join attempt failed"),
                 Err(_) => tracing::debug!(%local, "federation join attempt timed out"),
                 Ok(Ok(())) => {}
@@ -637,11 +638,28 @@ impl Engine {
 /// Serve one incoming pairing connection: one request, one answer.
 pub async fn serve(engine: &Arc<Engine>, connection: Connection) {
     let joiner = connection.remote_id();
-    let Ok((mut send, mut recv)) = connection.accept_bi().await else {
+    let Ok((send, recv)) = connection.accept_bi().await else {
         return;
     };
+    if answer_on(engine, joiner, send, recv).await {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), connection.closed()).await;
+    }
+}
+
+/// Read one pairing request from an authenticated joiner and send its answer. True when
+/// the answer was sent.
+pub(crate) async fn answer_on<S, R>(
+    engine: &Arc<Engine>,
+    joiner: NodeId,
+    mut send: S,
+    mut recv: R,
+) -> bool
+where
+    S: tokio::io::AsyncWrite + StreamEnd + Unpin + Send,
+    R: tokio::io::AsyncRead + Unpin + Send,
+{
     let Ok(request) = wire::receive::<_, PairRequest>(&mut recv).await else {
-        return;
+        return false;
     };
     let answer = match engine.answer(joiner, request).await {
         Ok(answer) => answer,
@@ -651,11 +669,12 @@ pub async fn serve(engine: &Arc<Engine>, connection: Connection) {
         }
     };
     if wire::send(&mut send, &answer).await.is_ok() {
-        let _ = send.finish();
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), connection.closed()).await;
+        let _ = send.finish_stream();
+        return true;
     }
+    false
 }
 
-pub async fn poll_joins(engine: &Arc<Engine>) {
-    engine.poll().await;
+pub(crate) async fn poll_joins(engine: &Arc<Engine>, dialer: &impl Dialer) {
+    engine.poll(dialer).await;
 }

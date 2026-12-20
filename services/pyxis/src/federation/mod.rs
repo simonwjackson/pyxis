@@ -16,7 +16,8 @@
 //! - [`session_domain`]: playback sessions: host summaries and handoff across cores.
 //! - [`media`]: the media mirror: signed manifests and the byte channel (M20).
 //! - [`engine`]: the background loop: export, rounds, joins, projection.
-//! - [`pairing`], [`sync`], [`network`], [`wire`]: the peer protocol over iroh; `links`:
+//! - [`pairing`], [`sync`], [`network`], [`wire`]: the peer protocol; `transport`: the seam
+//!   between the protocols and the network (iroh in production); `links`:
 //!   every live connection per peer, closed when a dial to that peer times out.
 //! - [`control`]: the operator socket and the `pyxis federation` CLI.
 //! - [`guard`]: the auto-claim marker that `accounts` reads; it imports nothing above it.
@@ -43,6 +44,7 @@ pub mod records;
 pub mod session_domain;
 pub mod state;
 mod sync;
+mod transport;
 mod wire;
 
 pub use config::FederationConfig;

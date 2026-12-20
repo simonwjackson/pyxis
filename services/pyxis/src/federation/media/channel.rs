@@ -15,14 +15,15 @@
 
 use std::time::Duration;
 
-use iroh::endpoint::{Connection, RecvStream, SendStream};
+use iroh::endpoint::Connection;
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
 
 use crate::db::store::AccountId;
 use crate::federation::engine::Engine;
 use crate::federation::records::{AccountKey, NodeId, Record};
 use crate::federation::sync::{authorized, Live};
+use crate::federation::transport::StreamEnd;
 use crate::federation::wire;
 use crate::media::{HeldFile, MediaFileStatus, Provenance};
 
@@ -149,12 +150,17 @@ fn decide(
     Ok((file, proof))
 }
 
-async fn respond(
+/// Answer one byte request on one stream from an authenticated peer.
+pub(crate) async fn respond<S, R>(
     engine: &std::sync::Arc<Engine>,
     peer: NodeId,
-    mut send: SendStream,
-    mut recv: RecvStream,
-) -> Result<(), String> {
+    mut send: S,
+    mut recv: R,
+) -> Result<(), String>
+where
+    S: AsyncWrite + StreamEnd + Unpin + Send,
+    R: AsyncRead + Unpin + Send,
+{
     let request = tokio::time::timeout(FRAME_TIMEOUT, wire::receive(&mut recv))
         .await
         .map_err(|_| "no request".to_string())?
@@ -206,7 +212,7 @@ async fn respond(
             )
             .await
             .map_err(|e| e.to_string())?;
-            let _ = send.finish();
+            let _ = send.finish_stream();
             return Ok(());
         }
     };
@@ -251,12 +257,12 @@ async fn respond(
             mirror.note_served(read as u64);
             left -= read as u64;
         }
-        send.finish().map_err(|e| e.to_string())
+        send.finish_stream()
     };
     tokio::select! {
         () = live.token.cancelled() => {
             mirror.note_refused("revokedMidTransfer");
-            let _ = send.reset(0u32.into());
+            send.reset_stream();
             Err("peer lost membership".into())
         }
         result = copy => result,

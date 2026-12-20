@@ -16,8 +16,9 @@ use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use iroh::endpoint::{Connection, RecvStream, SendStream};
+use iroh::endpoint::Connection;
 use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
@@ -25,13 +26,14 @@ use super::engine::Engine;
 use super::membership::DOMAIN as MEMBERSHIP;
 use super::network::{self, direct_addrs, ROUND_TIMEOUT, SYNC_ALPN};
 use super::records::{AccountKey, NodeId, Record};
+use super::transport::{Dialer, Link, StreamEnd};
 use super::wire;
 
 const BATCH: usize = 64;
 const STREAMS_PER_CONNECTION: usize = 8;
 const HELLO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-fn forget(engine: &Engine, peer: NodeId, connection: &Connection) {
+pub(crate) fn forget(engine: &Engine, peer: NodeId, connection: &Connection) {
     let mut cached = engine.connections.lock().expect("connections poisoned");
     if cached
         .get(&peer)
@@ -148,7 +150,7 @@ fn note_peer(
     });
 }
 
-async fn connection(engine: &Engine, peer: NodeId) -> Result<Connection, String> {
+pub(crate) async fn connection(engine: &Engine, peer: NodeId) -> Result<Connection, String> {
     let cached = engine
         .connections
         .lock()
@@ -168,20 +170,21 @@ async fn connection(engine: &Engine, peer: NodeId) -> Result<Connection, String>
     Ok(connection)
 }
 
-pub async fn initiate(
+pub(crate) async fn initiate<D: Dialer>(
     engine: &Arc<Engine>,
+    dialer: &D,
     peer: NodeId,
     account: AccountKey,
 ) -> Result<(), String> {
     if !authorized(engine, &account, &peer) {
         return Ok(());
     }
-    let connection = connection(engine, peer).await?;
+    let link = dialer.member(engine, peer, SYNC_ALPN).await?;
     let live = Live::register(engine, peer, account);
     // A cached connection to a peer that restarted can look open until QUIC idles it
     // out. A silent Hello drops it, so the next round dials afresh.
     let opened = tokio::time::timeout(HELLO_TIMEOUT, async {
-        let (mut send, mut recv) = connection.open_bi().await.map_err(|e| e.to_string())?;
+        let (mut send, mut recv) = link.open().await?;
         wire::send(&mut send, &hello(engine, account))
             .await
             .map_err(|e| e.to_string())?;
@@ -192,7 +195,7 @@ pub async fn initiate(
     let (send, recv, answer) = match opened {
         Ok(Ok(opened)) => opened,
         failed => {
-            forget(engine, peer, &connection);
+            link.silent(engine);
             return Err(match failed {
                 Ok(Err(error)) => error,
                 _ => "peer did not answer hello".into(),
@@ -257,12 +260,17 @@ pub async fn serve(engine: Arc<Engine>, connection: Connection) {
     }
 }
 
-async fn respond(
+/// Answer one round on one stream from an authenticated peer.
+pub(crate) async fn respond<S, R>(
     engine: &Arc<Engine>,
     peer: NodeId,
-    mut send: SendStream,
-    mut recv: RecvStream,
-) -> Result<(), String> {
+    mut send: S,
+    mut recv: R,
+) -> Result<(), String>
+where
+    S: AsyncWrite + StreamEnd + Unpin + Send,
+    R: AsyncRead + Unpin + Send,
+{
     let Frame::Hello {
         account,
         held,
@@ -293,7 +301,7 @@ async fn respond(
         wire::send(&mut send, &Frame::Denied { evidence })
             .await
             .map_err(|e| e.to_string())?;
-        let _ = send.finish();
+        let _ = send.finish_stream();
         return Ok(());
     }
     let live = Live::register(engine, peer, account);
@@ -304,15 +312,19 @@ async fn respond(
     exchange(engine, peer, account, held, send, recv, &live.token).await
 }
 
-async fn exchange(
+async fn exchange<S, R>(
     engine: &Arc<Engine>,
     peer: NodeId,
     account: AccountKey,
     their_held: BTreeMap<NodeId, u64>,
-    mut send: SendStream,
-    mut recv: RecvStream,
+    mut send: S,
+    mut recv: R,
     revoked: &CancellationToken,
-) -> Result<(), String> {
+) -> Result<(), String>
+where
+    S: AsyncWrite + StreamEnd + Unpin + Send,
+    R: AsyncRead + Unpin + Send,
+{
     let push = async {
         let have = if engine.config.replay_all {
             BTreeMap::new()
@@ -336,7 +348,7 @@ async fn exchange(
         wire::send(&mut send, &Frame::End)
             .await
             .map_err(|e| e.to_string())?;
-        send.finish().map_err(|e| e.to_string())
+        send.finish_stream()
     };
     let pull = async {
         let mut batch = Vec::new();

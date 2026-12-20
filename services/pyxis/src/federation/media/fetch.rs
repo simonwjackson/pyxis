@@ -14,6 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::federation::engine::Engine;
 use crate::federation::records::{AccountKey, NodeId};
 use crate::federation::sync::Live;
+use crate::federation::transport::{Dialer, Link, StreamEnd};
 use crate::federation::wire;
 
 use super::channel::{Frame, CHUNK, FRAME_TIMEOUT, MEDIA_ALPN};
@@ -63,7 +64,7 @@ pub fn judge(expected: &Offer, frame: &Frame, asked: u64) -> Result<(), &'static
     Ok(())
 }
 
-pub(super) async fn connection(engine: &Engine, peer: NodeId) -> Result<Connection, String> {
+pub(crate) async fn connection(engine: &Engine, peer: NodeId) -> Result<Connection, String> {
     let mirror = engine.mirror().ok_or("no media mirror")?;
     if let Some(cached) = mirror.cached_connection(&peer) {
         return Ok(cached);
@@ -74,8 +75,9 @@ pub(super) async fn connection(engine: &Engine, peer: NodeId) -> Result<Connecti
 }
 
 /// Ask `peer` for the bytes of `offer` from the partial's length, at most `budget` bytes.
-pub async fn fetch(
-    engine: &Engine,
+pub(crate) async fn fetch<D: Dialer>(
+    engine: &std::sync::Arc<Engine>,
+    dialer: &D,
     peer: NodeId,
     account: AccountKey,
     offer: &Offer,
@@ -90,10 +92,10 @@ pub async fn fetch(
             .map_err(|e| e.to_string())?;
         have = 0;
     }
-    let connection = connection(engine, peer).await?;
+    let link = dialer.member(engine, peer, MEDIA_ALPN).await?;
     let live = Live::register(engine, peer, account);
     let opened = tokio::time::timeout(FRAME_TIMEOUT, async {
-        let (mut send, mut recv) = connection.open_bi().await.map_err(|e| e.to_string())?;
+        let (mut send, mut recv) = link.open().await?;
         let request = Frame::Request {
             account,
             key: offer.key.clone(),
@@ -102,7 +104,7 @@ pub async fn fetch(
         wire::send(&mut send, &request)
             .await
             .map_err(|e| e.to_string())?;
-        let _ = send.finish();
+        let _ = send.finish_stream();
         let answer: Frame = wire::receive(&mut recv).await.map_err(|e| e.to_string())?;
         Ok::<_, String>((recv, answer))
     })
@@ -110,15 +112,11 @@ pub async fn fetch(
     let (mut recv, answer) = match opened {
         Ok(Ok(opened)) => opened,
         Ok(Err(error)) => {
-            if let Some(mirror) = engine.mirror() {
-                mirror.forget_connection(&peer, &connection);
-            }
+            link.silent(engine);
             return Err(error);
         }
         Err(_) => {
-            if let Some(mirror) = engine.mirror() {
-                mirror.forget_connection(&peer, &connection);
-            }
+            link.silent(engine);
             return Err("holder did not answer".into());
         }
     };

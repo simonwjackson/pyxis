@@ -23,7 +23,7 @@ mod accepted;
 mod capability;
 pub mod channel;
 pub mod config;
-mod fetch;
+pub(crate) mod fetch;
 mod operator;
 pub(crate) mod peer;
 mod pins;

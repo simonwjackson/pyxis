@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::engine::{Engine, Fault};
 use super::records::AccountKey;
+use super::transport::Dialer;
 
 const MAX_REQUEST: usize = 64 * 1024;
 
@@ -117,17 +118,24 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())?
 }
 
-async fn dispatch(engine: &Arc<Engine>, request: Request) -> Result<Value, Fault> {
+async fn dispatch(
+    engine: &Arc<Engine>,
+    dialer: &impl Dialer,
+    request: Request,
+) -> Result<Value, Fault> {
     match request {
         Request::Status => Ok(engine.status()),
-        Request::Invite { account } => blocking(engine, move |e| e.invite(&account)).await,
+        Request::Invite { account } => {
+            let own = dialer.own(engine);
+            blocking(engine, move |e| e.invite(own, &account)).await
+        }
         Request::Join {
             account,
             ticket,
             label,
         } => {
             let label = label.unwrap_or_else(|| account.clone());
-            engine.join(&account, &ticket, &label).await
+            engine.join(dialer, &account, &ticket, &label).await
         }
         Request::JoinStatus { account } => Ok(engine.join_status(&account)),
         Request::Admit { account, code } => {
@@ -199,7 +207,7 @@ async fn handle(engine: &Arc<Engine>, stream: UnixStream) -> std::io::Result<()>
     let mut reader = BufReader::new(read).take(MAX_REQUEST as u64);
     reader.read_line(&mut line).await?;
     let response = match serde_json::from_str::<Request>(&line) {
-        Ok(request) => match dispatch(engine, request).await {
+        Ok(request) => match dispatch(engine, &super::transport::Iroh, request).await {
             Ok(value) => json!({ "ok": true, "value": value }),
             Err(error) => json!({ "ok": false, "error": error }),
         },
