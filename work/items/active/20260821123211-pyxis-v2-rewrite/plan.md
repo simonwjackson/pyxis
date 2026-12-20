@@ -104,8 +104,8 @@ everything provider-shaped lives at the edge behind a plugin protocol.
   a workaround in M20; see "iroh redial stall" below.
 - **Stage 2 library limits (M18).** After `rebindCore` the service worker streams from the
   surviving core's origin, which must allow the page's origin (D24 allowlist). Device facts live under the `library`
-  domain name (`device/<id>`). `database.ts` is still about 890 lines, over the 800-line
-  limit, because its session code belongs to the sessions worker. Observed once, not
+  domain name (`device/<id>`). `database.ts` is about 700 lines since the stage 2
+  integration moved session command queuing into `session-commands.ts`. Observed once, not
   root-caused: `an_admission_by_a_removed_member_is_never_accepted` timed out in one of two
   full `cargo test -p pyxis` runs on aka; it passed 5 of 5 runs alone.
 - **Federation stage 3 limits (M19).** Console commands are not forwarded across cores: a

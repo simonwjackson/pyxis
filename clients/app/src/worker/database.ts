@@ -5,7 +5,6 @@
 /// half a database is worse than one that refetches.
 
 import { Option } from "effect"
-import { monotonicFactory } from "ulid"
 import type { RpcSessionCommand } from "../../../../contracts/generated/pyxis"
 import { type ListenEventInput, listenEventId } from "../rpc/client"
 import * as albumRows from "./album-rows"
@@ -14,7 +13,6 @@ import {
   type OfflineMedia,
   type OfflinePin,
   SCHEMA_ROW_ID,
-  SESSION_CHANGED_DURING_CONFIRMATION,
   SETTINGS_ROW_ID,
   type StoredWorkerSession,
   WORKER_MIGRATIONS,
@@ -37,14 +35,23 @@ import {
 } from "./contract"
 import * as coreBinding from "./core-binding"
 import { createMemoryEngine } from "./memory-engine"
+import { nextOutboxId } from "./outbox-id"
 import { hasRetiredSessionIntent } from "./retired-session-intent"
-import { applySessionCommand, normalizeSessionModes } from "./session-local"
+import * as sessionCommands from "./session-commands"
+import {
+  authority,
+  disarmedTimer,
+  latestTimerAuthority,
+  publicSession,
+  replayPending,
+  type TimerAuthority,
+  withTimer,
+} from "./session-commands"
+import { normalizeSessionModes } from "./session-local"
 import { SessionRows } from "./session-rows"
 import { settleOutbox } from "./sync-settlement"
 
 export { createMemoryEngine }
-
-const nextOutboxId = monotonicFactory()
 
 export interface OpenOptions {
   readonly engine: WorkerEngine
@@ -196,59 +203,6 @@ async function clearCollections(engine: WorkerEngine): Promise<void> {
     const rows = await collection.all()
     for (const row of rows) await collection.delete(row.id)
   }
-}
-
-type TimerAuthority = NonNullable<StoredWorkerSession["timerAuthority"]>
-function publicSession({
-  timerAuthority: _private,
-  ...session
-}: StoredWorkerSession): WorkerSession {
-  return session
-}
-function authority(session: WorkerSession): TimerAuthority {
-  return {
-    revision: session.revision,
-    ...(session.sleepTimer ? { sleepTimer: session.sleepTimer } : {}),
-  }
-}
-function latestTimerAuthority(
-  previous: TimerAuthority | undefined,
-  session: WorkerSession,
-): TimerAuthority {
-  return previous && previous.revision > session.revision ? previous : authority(session)
-}
-function withTimer(session: WorkerSession, timer: WorkerSession["sleepTimer"]): WorkerSession {
-  const { sleepTimer: _old, ...rest } = session
-  return timer ? { ...rest, sleepTimer: timer } : rest
-}
-
-type PendingSessionCommand = Extract<WorkerOutboxEntry, { kind: "session.command" }>
-function disarmedTimer(entry: PendingSessionCommand): string | undefined {
-  return entry.command._tag === "transport.stop"
-    ? (entry.command.payload.sleepTimerId ?? entry.clearedSleepTimerId)
-    : undefined
-}
-
-// An outbox entry already passed validation when it was created. Replay playback intent,
-// but never use an old Stop to consume a replacement timer (or stop its playback).
-function replayPending(
-  session: WorkerSession,
-  entry: PendingSessionCommand,
-  now?: string,
-): WorkerSession {
-  const { command } = entry
-  if (
-    command._tag === "transport.stop" &&
-    command.payload.sleepTimerId !== undefined &&
-    command.payload.sleepTimerId !== session.sleepTimer?.id
-  )
-    return session
-  const next = applySessionCommand(session, command, now)
-  return command._tag === "transport.stop" &&
-    session.sleepTimer &&
-    disarmedTimer(entry) !== session.sleepTimer.id
-    ? withTimer(next, session.sleepTimer)
-    : next
 }
 
 class LocalWorkerDatabase implements WorkerDatabase {
@@ -517,12 +471,11 @@ class LocalWorkerDatabase implements WorkerDatabase {
     return { status: "applied", session: await this.storeLiveSession(session, false) }
   }
 
-  private async storeSession(
+  private storeSession(
     session: WorkerSession,
     timerAuthority: TimerAuthority,
   ): Promise<WorkerSession> {
-    await this.engine.sessions.upsert({ ...session, timerAuthority })
-    return session
+    return sessionCommands.storeSession(this.engine, session, timerAuthority)
   }
 
   putSession(session: WorkerSession): Promise<WorkerSession> {
@@ -650,51 +603,13 @@ class LocalWorkerDatabase implements WorkerDatabase {
     command: RpcSessionCommand,
     commandId: string,
   ): Promise<WorkerSessionCommandPreview> {
-    const current = await this.session(sessionId)
-    if (current === undefined) throw new Error("session is not in the local store")
-    const commandIdLength = [...commandId].length
-    if (commandIdLength === 0 || commandIdLength > 128) {
-      throw new Error("command ID must contain 1 to 128 characters")
-    }
-    const fingerprint = canonicalJson(command)
-    const receiptKey = `${sessionId}:${commandId}`
-    const receipt = await this.engine.commandReceipts.findById(receiptKey)
-    if (receipt !== undefined) {
-      if (receipt.sessionId === sessionId && receipt.fingerprint === fingerprint) {
-        return { session: current, replayed: true }
-      }
-      throw new Error(`command ID ${commandId} already belongs to a different session command`)
-    }
-    const outbox = await this.engine.outbox.all()
-    const existing = outbox.find(
-      (entry) =>
-        entry.kind === "session.command" &&
-        entry.sessionId === sessionId &&
-        entry.commandId === commandId,
+    return sessionCommands.previewSessionCommand(
+      this.engine,
+      await this.session(sessionId),
+      sessionId,
+      command,
+      commandId,
     )
-    if (existing !== undefined) {
-      if (
-        existing.kind !== "session.command" ||
-        existing.sessionId !== sessionId ||
-        canonicalJson(existing.command) !== fingerprint
-      ) {
-        throw new Error(`command ID ${commandId} already belongs to a different session command`)
-      }
-      const resultIsStored = sessionResultMatches(existing.resultFingerprint, current)
-      const supersededLocally = outbox.some(
-        (entry) =>
-          entry.kind === "session.command" &&
-          entry.sessionId === sessionId &&
-          entry.id > existing.id,
-      )
-      if (resultIsStored || supersededLocally) {
-        return { session: current, replayed: true }
-      }
-    }
-    // Validation is deliberately before renderer effects. A stale cursor or transport
-    // command must fail without first stopping or starting real audio.
-    applySessionCommand(current, command)
-    return { session: current, replayed: false }
   }
 
   async queueSessionCommand(
@@ -704,93 +619,15 @@ class LocalWorkerDatabase implements WorkerDatabase {
     expectedRevision?: number,
   ): Promise<WorkerSession> {
     return this.sessionRows.exclusive(() =>
-      this.queueLiveCommand(session, command, commandId, expectedRevision),
+      sessionCommands.queueLiveCommand(
+        this.engine,
+        this.sessionRows,
+        session,
+        command,
+        commandId,
+        expectedRevision,
+      ),
     )
-  }
-  private async queueLiveCommand(
-    session: WorkerSession,
-    command: RpcSessionCommand,
-    commandId?: string,
-    expectedRevision?: number,
-  ): Promise<WorkerSession> {
-    if (await this.sessionRows.retired(session.id)) throw new Error("session is retired")
-    const row = await this.engine.sessions.findById(session.id)
-    const current = row ? normalizeSessionModes(publicSession(row)) : session
-    const timerAuthority = row?.timerAuthority ?? authority(current)
-    if (expectedRevision !== undefined && current.revision !== expectedRevision) {
-      throw new Error(SESSION_CHANGED_DURING_CONFIRMATION)
-    }
-    const id = nextOutboxId()
-    const idempotencyKey = commandId ?? id
-    const commandIdLength = [...idempotencyKey].length
-    if (commandIdLength === 0 || commandIdLength > 128) {
-      throw new Error("command ID must contain 1 to 128 characters")
-    }
-    const fingerprint = canonicalJson(command)
-    const receiptKey = `${session.id}:${idempotencyKey}`
-    const receipt = await this.engine.commandReceipts.findById(receiptKey)
-    if (receipt !== undefined) {
-      if (receipt.sessionId === session.id && receipt.fingerprint === fingerprint) return current
-      throw new Error(`command ID ${idempotencyKey} already belongs to a different session command`)
-    }
-    const outbox = await this.engine.outbox.all()
-    const existing = outbox.find(
-      (entry) =>
-        entry.kind === "session.command" &&
-        entry.sessionId === session.id &&
-        entry.commandId === idempotencyKey,
-    )
-    if (existing !== undefined) {
-      if (
-        existing.kind === "session.command" &&
-        existing.sessionId === session.id &&
-        canonicalJson(existing.command) === fingerprint
-      ) {
-        const resultIsStored = sessionResultMatches(existing.resultFingerprint, current)
-        const supersededLocally = outbox.some(
-          (entry) =>
-            entry.kind === "session.command" &&
-            entry.sessionId === session.id &&
-            entry.id > existing.id,
-        )
-        const legacyResultProbablyStored =
-          existing.resultFingerprint === undefined && current.revision > existing.baseRevision
-        const repaired =
-          resultIsStored || supersededLocally || legacyResultProbablyStored
-            ? current
-            : replayPending(current, existing)
-        const stored = await this.storeSession(repaired, timerAuthority)
-        await this.engine.commandReceipts.upsert({
-          id: receiptKey,
-          sessionId: session.id,
-          fingerprint,
-        })
-        return stored
-      }
-      throw new Error(`command ID ${idempotencyKey} already belongs to a different session command`)
-    }
-    const updated = applySessionCommand(current, command)
-    await this.enqueue({
-      id,
-      createdAt: new Date().toISOString(),
-      attempts: 0,
-      kind: "session.command",
-      sessionId: session.id,
-      commandId: idempotencyKey,
-      baseRevision: current.revision,
-      ...(command._tag === "transport.stop" && current.sleepTimer
-        ? { clearedSleepTimerId: current.sleepTimer.id }
-        : {}),
-      resultFingerprint: canonicalJson(updated),
-      command,
-    })
-    const stored = await this.storeSession(updated, timerAuthority)
-    await this.engine.commandReceipts.upsert({
-      id: receiptKey,
-      sessionId: session.id,
-      fingerprint,
-    })
-    return stored
   }
 
   async queueListen(event: ListenEventInput): Promise<void> {
@@ -859,34 +696,4 @@ function mintDeviceId(): string {
   const bytes = new Uint8Array(16)
   crypto.getRandomValues(bytes)
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
-}
-
-// Current-v2 receipts can be interrupted after the optimistic snapshot but before the
-// durable receipt. New mode defaults must not make that exact snapshot look unapplied.
-function sessionResultMatches(fingerprint: string | undefined, current: WorkerSession): boolean {
-  if (fingerprint === undefined) return false
-  if (fingerprint === canonicalJson(current)) return true
-  const withDefaults = (value: unknown): unknown => {
-    if (
-      typeof value !== "object" ||
-      value === null ||
-      !("queue" in value) ||
-      !Array.isArray(value.queue)
-    )
-      return value
-    // A core timer update does not invalidate the persisted playback result.
-    const { sleepTimer: _timer, ...playback } = { sleepTimer: undefined, ...value }
-    return {
-      ...playback,
-      repeat: "repeat" in value ? value.repeat : "off",
-      shuffle: "shuffle" in value ? value.shuffle : false,
-      queueOrder: "queueOrder" in value ? value.queueOrder : value.queue.map((_, index) => index),
-    }
-  }
-  try {
-    const saved: unknown = JSON.parse(fingerprint)
-    return canonicalJson(withDefaults(saved)) === canonicalJson(withDefaults(current))
-  } catch {
-    return false
-  }
 }
