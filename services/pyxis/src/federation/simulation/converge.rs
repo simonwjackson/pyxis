@@ -668,10 +668,25 @@ impl World {
         else {
             return false;
         };
-        listed["postRemoval"]
+        let internal = listed["postRemoval"]
             .as_array()
             .into_iter()
             .flatten()
-            .any(|r| r["key"] == key && r["author"].as_str().is_some_and(|x| nodes.contains(x)))
+            .any(|r| r["key"] == key && r["author"].as_str().is_some_and(|x| nodes.contains(x)));
+        // The evidence must also be visible to a person: readiness counts it under
+        // `conflicts` (D90). Internal state alone is not accepted.
+        let local = self.accounts[a].local[&m].clone();
+        let Ok(ready) = self.cores[m]
+            .operate(json!({ "op": "readiness", "account": local }))
+            .await
+        else {
+            return false;
+        };
+        let visible = ready["checks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|c| c["check"] == "conflicts" && c["count"].as_u64().is_some_and(|n| n > 0));
+        internal && visible
     }
 }
