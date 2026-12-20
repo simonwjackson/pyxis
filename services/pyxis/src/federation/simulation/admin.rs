@@ -120,7 +120,8 @@ impl World {
             json!({ "domain": entry["domain"], "key": entry["key"], "choice": choice }),
         );
         self.reap();
-        if ok(&answer).is_some() {
+        // `account.conflict.resolve` answers `resolved` (not `ready`) when it wrote the choice.
+        if answer["outcome"]["status"] == "resolved" {
             // A resolution supersedes every alternative it saw, settings included.
             if entry["key"] == "settings/account" {
                 let seen: Vec<Vec<String>> = alternatives
