@@ -110,6 +110,15 @@ everything provider-shaped lives at the edge behind a plugin protocol.
   - A listen conflict whose only authorized head differs from the local payload is
     listed with no alternatives, so `account.conflict.resolve` cannot settle it.
   - Output sessions (limit E) are not simulated: they need an output plugin process.
+  - Waiting for the placement rework (media planning): an origin never fetches its own
+    version back. `Plan::wanted` returns only offers whose origin is another core, so a
+    core restored from an older disk, or one that lost its own file, never takes its own
+    permitted file back from a peer that holds a verified copy (seed 557 under generator
+    3: snapshot c0, alias merge, restore c0).
+  - Waiting for the placement rework: a crash between an import's media-file row and its
+    candidate leaves a ready row that playback never sees, while the mirror still
+    announces it and peers copy it (seed 7167 under generator 3, inferred from `/stream`
+    answering 404 for a track whose only file row is ready).
 
 - **Federation stage 1 limits (M17).** (The refused-listen evidence and the listen
   resolve are built in U71, D58.) The federation state file is rewritten whole per commit and logs are never
