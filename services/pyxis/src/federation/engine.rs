@@ -33,8 +33,6 @@ use crate::library::Library;
 
 pub type Fault = String;
 /// Cancellation tokens of live rounds per (peer, account), each with a registration id.
-/// The members heard since this start, and the most of each own lane they reported (D100).
-pub(crate) type Heard = (BTreeSet<NodeId>, BTreeMap<Lane, u64>);
 pub(crate) type LiveRounds = BTreeMap<(NodeId, AccountKey), Vec<(u64, CancellationToken)>>;
 
 /// The running federation of one core. Dropping it stops every task.
@@ -135,11 +133,6 @@ pub struct Engine {
     pub(crate) joining: tokio::sync::Mutex<()>,
     /// The session service, for readiness. Set right after open.
     pub(crate) sessions: OnceLock<Sessions>,
-    /// Per account, since this process opened: the members whose summary of this core's
-    /// own logs arrived, and the most of each own lane any of them said it holds (D100).
-    pub(crate) heard: Mutex<BTreeMap<AccountKey, Heard>>,
-    /// Per account, the other members this core had when this process opened (D100).
-    at_open: BTreeMap<AccountKey, BTreeSet<NodeId>>,
 }
 
 /// What an import did.
@@ -214,20 +207,6 @@ impl Engine {
                 .flat_map(|b| b.log.lanes(&me).into_keys()),
         );
         let writer = Writer::new(node.clone(), lane);
-        let at_open = state
-            .bindings
-            .iter()
-            .map(|b| {
-                let others = b
-                    .roster
-                    .members()
-                    .into_iter()
-                    .map(|m| m.id)
-                    .filter(|id| *id != me)
-                    .collect();
-                (b.account, others)
-            })
-            .collect();
         let engine = Engine {
             config,
             dir,
@@ -246,8 +225,6 @@ impl Engine {
             wake: tokio::sync::Notify::new(),
             joining: tokio::sync::Mutex::new(()),
             sessions: OnceLock::new(),
-            heard: Mutex::default(),
-            at_open,
         };
         // Projection after commit: a crash between an import and its projection leaves
         // durable records that this pass applies.
@@ -373,54 +350,6 @@ impl Engine {
         })
     }
 
-    /// A member's summary arrived: it holds `held` of this core's own lanes (D100).
-    pub(crate) fn note_own_log(
-        &self,
-        account: AccountKey,
-        peer: NodeId,
-        held: &BTreeMap<LogId, u64>,
-    ) {
-        let me = self.id();
-        let mut heard = self.heard.lock().expect("heard poisoned");
-        let entry = heard.entry(account).or_default();
-        entry.0.insert(peer);
-        for (log, seq) in held.iter().filter(|(log, _)| log.author == me) {
-            let slot = entry.1.entry(log.lane).or_default();
-            *slot = (*slot).max(*seq);
-        }
-    }
-
-    /// Whether this core may author a data record for `binding` now (D100). After every start
-    /// it waits until one member it already had at that start (and still has) has sent its
-    /// summary, and until it holds as much of its own log as any member reported. A core
-    /// restarted from an older copy of its disk would otherwise write new records at
-    /// positions its peers already hold with other content: an equivocation nobody lists,
-    /// because the summaries match in length. Waiting for every member would stop survivors
-    /// from replicating while a gone member is not yet removed: limit G. Members admitted
-    /// since the start never block, and membership changes never wait, so a core left alone
-    /// with gone members can still remove them. Local writes never wait; only their records.
-    pub(crate) fn may_author(&self, binding: &Binding) -> Result<(), Fault> {
-        let me = self.id();
-        let earlier = self.at_open.get(&binding.account);
-        let others: BTreeSet<NodeId> = binding
-            .roster
-            .members()
-            .into_iter()
-            .map(|m| m.id)
-            .filter(|id| *id != me && earlier.is_some_and(|e| e.contains(id)))
-            .collect();
-        let heard = self.heard.lock().expect("heard poisoned");
-        let (seen, reported) = heard.get(&binding.account).cloned().unwrap_or_default();
-        let own = binding.log.lanes(&me);
-        let caught_up = reported
-            .iter()
-            .all(|(lane, seq)| own.get(lane).copied().unwrap_or_default() >= *seq);
-        if (others.is_empty() || !seen.is_disjoint(&others)) && caught_up {
-            return Ok(());
-        }
-        Err("this core has not yet heard a member since it started; it writes no record until one sync round (D100)".into())
-    }
-
     /// Write a record for every exported local value that the log does not already carry
     /// (see [`carried`]), then project the keys it wrote, so a local write that is
     /// concurrent with a held head is merged or listed at once.
@@ -442,7 +371,7 @@ impl Engine {
         let writer = &self.writer;
         let written = self.commit(|state| {
             let binding = state.binding_mut(account).ok_or("binding vanished")?;
-            if !binding.roster.is_member(&me) || self.may_author(binding).is_err() {
+            if !binding.roster.is_member(&me) {
                 return Ok(BTreeSet::new());
             }
             let mut written = BTreeSet::new();
@@ -500,7 +429,6 @@ impl Engine {
             if !binding.roster.is_member(&me) {
                 return Err("this core is no longer a member of the account".into());
             }
-            self.may_author(binding)?;
             let records = binding.log.by_key(domain_name, key);
             let mut now: Vec<&Version> = authorized_heads(binding, &records)
                 .into_iter()
@@ -889,7 +817,9 @@ impl Engine {
 /// written again. A successor value is carried only by a current authorized head with the
 /// same value that also covers every version of its basis: a peer that wrote the same
 /// value on another basis does not supersede what this edit supersedes. An `OwnLatest`
-/// value is carried only by what this core (`author`) wrote last. In every case only
+/// value is carried only by what this core (`author`) wrote last. When that is two concurrent
+/// records (a start that forgot what an earlier start wrote, D122), nothing carries it, so
+/// the next write supersedes both and the single writer never lists itself. In every case only
 /// authorized records carry a value (D101, D105): a local principal's write that a removed
 /// peer also recorded after its removal is still this core's to export, and a core that
 /// pairs again writes once more what it wrote past its own removal's cut. A removed peer's
@@ -905,10 +835,10 @@ pub(crate) fn carried(binding: &Binding, author: &NodeId, domain: &str, export: 
             .iter()
             .any(|r| super::domain::carries(&r.version, &r.value, &export.value, parents)),
         // What this core wrote last already says it; another author's equal value does not.
-        Basis::OwnLatest => {
-            let me = binding.log.own_latest(author, domain, &export.key);
-            me.iter().any(|r| r.value == export.value && authorized(r))
-        }
+        Basis::OwnLatest => match binding.log.own_latest(author, domain, &export.key)[..] {
+            [only] => only.value == export.value && authorized(only),
+            _ => false,
+        },
     }
 }
 

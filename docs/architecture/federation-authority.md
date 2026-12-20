@@ -707,15 +707,12 @@ batch that adds nothing writes no state.
 Rounds run every interval in both directions, are bounded in records and bytes, and run
 on background tasks. QUIC flow control and bounded frames give backpressure.
 
-After every start a core authors no data record for a binding (no export or resolve)
-until one member it had at that start has sent its summary, and until it holds
-as much of its own log as that member reported: a core whose disk is an older copy
-first takes back its own newer records, then writes after them (D100). Local writes,
-reads and playback never wait; only their records do, and readiness counts them as
-unsent. Members admitted since the start never block. Membership changes (invite,
-admit, remove) never wait: a core left alone with gone members must still be able to
-remove them. Since D120 a restored core writes on a fresh lane, so this wait no longer
-guards a position.
+A start never waits to write (D122, superseding D100's wait). It writes on a fresh lane
+(D120), so its records never take a position a peer holds, and the records it forgot
+(a disk restored from an older copy) come back through ordinary sync from any member
+that holds them. Until they do, its new writes are concurrent with them: a domain merges
+or lists them as it does any concurrent write, and a single-writer key (`OwnLatest`) is
+carried only by one own head, so the next export supersedes both of its own heads.
 
 ### Membership
 
@@ -859,7 +856,8 @@ Rules for a domain:
   a session summary written by its host. `Log::write` resolves it to the heads among this
   core's own records of the key. A head by any other author is never superseded: it stays
   a concurrent head, and the domain sees two claims and goes through its conflict path.
-  It is carried only by what this core wrote last, so a value that returns to an earlier
+  It is carried only by what this core wrote last, and only while that is one record
+  (D122), so a value that returns to an earlier
   state is written again. It is not resolved at export time to every head: a head from
   another core can arrive between the local commit and the export, and the write would
   then claim to have seen it. Register edits (the library) must not use it; they capture

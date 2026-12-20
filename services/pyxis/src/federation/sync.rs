@@ -161,7 +161,6 @@ fn note_peer(
         let window = (engine.config.interval * 5).max(std::time::Duration::from_secs(2));
         sessions.note_contact(&peer.to_string(), crate::ambient::instant() + window);
     }
-    engine.note_own_log(*account, peer, held);
     engine.with_hints(|state| {
         if !addrs.is_empty() {
             state

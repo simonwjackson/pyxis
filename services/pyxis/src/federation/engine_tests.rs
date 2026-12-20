@@ -325,3 +325,74 @@ fn a_fork_at_one_position_is_kept_and_listed_by_every_member() {
         before
     );
 }
+
+/// A host restored from an older copy of its disk writes its summary again on a fresh lane
+/// while the summary it forgot comes back from a peer. Its two own heads are concurrent;
+/// the next export supersedes both, so the single writer never stays listed against
+/// itself (D122).
+#[test]
+fn a_restored_writer_supersedes_its_own_forgotten_head() {
+    let (_dir, a) = key();
+    let nonce = Bytes::<32>::random();
+    let account = AccountKey::derive(&a.id(), &nonce.0);
+    let mut log = Log::default();
+    let founder = admission("a", 1, vec![], &log).encode();
+    log.write(
+        &a,
+        account,
+        MEMBERSHIP,
+        &a.id().to_string(),
+        founder,
+        &Basis::Independent,
+    );
+    log.write(
+        &a,
+        account,
+        "sessions",
+        "claim",
+        b"s0".to_vec(),
+        &Basis::OwnLatest,
+    );
+    let copy = log.clone();
+    let forgotten = log.write(
+        &a,
+        account,
+        "sessions",
+        "claim",
+        b"s1".to_vec(),
+        &Basis::OwnLatest,
+    );
+    let restarted = Writer::new(
+        a.node().clone(),
+        Lane::open(copy.lanes(&a.id()).into_keys()),
+    );
+    let mut binding = Binding::new("default", account, nonce, a.id());
+    binding.log = copy;
+    binding.refresh();
+    binding.log.write(
+        &restarted,
+        account,
+        "sessions",
+        "claim",
+        b"s2".to_vec(),
+        &Basis::OwnLatest,
+    );
+    assert!(carried(&binding, &a.id(), "sessions", &export("s2")));
+    assert_eq!(binding.log.append(forgotten), Appended::Stored);
+    assert_eq!(
+        values(&binding),
+        ["s1", "s2"],
+        "both starts' claims are heads"
+    );
+    assert!(!carried(&binding, &a.id(), "sessions", &export("s2")));
+    binding.log.write(
+        &restarted,
+        account,
+        "sessions",
+        "claim",
+        b"s2".to_vec(),
+        &Basis::OwnLatest,
+    );
+    assert_eq!(values(&binding), ["s2"]);
+    assert!(carried(&binding, &a.id(), "sessions", &export("s2")));
+}
