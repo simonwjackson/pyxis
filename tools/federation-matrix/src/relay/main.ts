@@ -170,6 +170,8 @@ try {
   // iroh logs every path it selects for a peer: a relay path or a direct IP path.
   const relayLines = (c: Core) => {
     const selected = readFileSync(c.logPath(), "utf8")
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: the log colours its fields
+      .replace(/\x1b\[[0-9;]*m/g, "")
       .split("\n")
       .filter((l) => l.includes("path::selected"))
     return {

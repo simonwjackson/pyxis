@@ -96,7 +96,7 @@ export async function killAroundTransfers(world: World) {
   world.lab.cut("c", "a")
   world.lab.cut("c", "b")
   await a.must(SCOPE, "library.album.add", albumInput("Long Signal", "long-signal", [tone]))
-  a.core.setEnv("PYXIS_FEDERATION_MEDIA_SEND_DELAY_MS", "40")
+  a.core.setEnv("PYXIS_FEDERATION_MEDIA_SEND_DELAY_MS", "150")
   await a.importLocal(SCOPE, `${world.root}/audio/long`, tones(world, SCOPE, "long", [tone]))
   const made = world.audio.get(`${SCOPE}/long-t1`)
   const kills: { at: string; partials: number }[] = []
