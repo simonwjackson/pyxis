@@ -1,35 +1,81 @@
-// Mock app state: where you are, and what is sounding. A real client fills these from
-// session.list, the realtime `sessions` topic and the album read.
-import { Album } from "types.slint";
+// App state: where you are, and what is sounding. The Rust app (src/main.rs) drives
+// playback: the clock, next and previous, the queue. A real client fills these from
+// session.list and the realtime `sessions` topic.
+import { Album, Avail } from "types.slint";
 import { Library, Mock } from "fixtures.slint";
 
+export struct QueueItem {
+    title: string,
+    artist: string,
+    duration: string,
+    art: image,
+    tint: color,
+    avail: Avail,
+    where: string,
+}
+
 export global Nav {
-    // home, search, library, stations, album, now-playing, devices
+    // home, search, library, stations, playlists, artist, settings, album, now-playing, devices
     in-out property <string> screen: "home";
+    in-out property <string> back: "home";
     in-out property <Album> album: Library.all[0];
+    in-out property <string> artist: "Deafheaven";
+    // An album by the open artist: it lends the page its cover and tint.
+    in-out property <Album> artist-album: Library.all[0];
     in-out property <length> scroll: 0;
     in-out property <string> panel: "queue";
     in-out property <string> menu: "";
 
-    public function go(s: string) { self.screen = s; self.menu = ""; }
-    public function open-album(a: Album) { self.album = a; self.scroll = 0; self.screen = "album"; self.menu = ""; }
+    public function go(s: string) {
+        if (s != self.screen && self.screen != "now-playing") { self.back = self.screen; }
+        self.screen = s;
+        self.menu = "";
+    }
+    public function open-album(a: Album) { self.album = a; self.scroll = 0; self.go("album"); }
+    public function open-artist(a: Album) { self.artist = a.artist; self.artist-album = a; self.go("artist"); }
+    public function close-now-playing() { self.screen = self.back; }
 }
 
 export global Player {
-    out property <bool> active: Mock.scenario != "no-sessions";
-    out property <Album> album: Library.all[0];
-    out property <string> title: "Sunbather";
-    out property <int> track-n: 3;
-    out property <string> where: "FLAC 24/96";
+    in-out property <bool> active: Mock.scenario != "no-sessions";
+    in-out property <Album> album: Library.all[0];
+    in-out property <string> title: "Sunbather";
+    in-out property <int> track-n: 3;
+    in-out property <string> where: "FLAC 24/96";
     in-out property <bool> playing: true;
-    out property <float> progress: 0.39;
-    out property <string> elapsed: "4:02";
-    out property <string> total: "10:16";
+    in-out property <int> position-ms: 242000;
+    in-out property <int> duration-ms: 616000;
+    out property <float> progress: self.duration-ms > 0 ? self.position-ms / self.duration-ms : 0;
+    out property <string> elapsed: self.clock(self.position-ms);
+    out property <string> total: self.clock(self.duration-ms);
     in-out property <bool> shuffle: false;
     in-out property <int> repeat: 0;
     in-out property <float> volume: 0.62;
+    in-out property <bool> bookmarked: true;
     // The session host this device is controlling (it acts as a console).
-    out property <string> host: "Living Room";
-    out property <string> host-icon: "speaker";
-    out property <bool> host-is-this: false;
+    in-out property <string> host: "Living Room";
+    in-out property <string> host-icon: "speaker";
+    in-out property <bool> host-is-this: false;
+
+    in-out property <[QueueItem]> up-next: [
+        { title: "Please Remember", artist: "Deafheaven", duration: "6:15", art: @image-url("art/a01.jpg"), tint: #F2868A, avail: Avail.unavailable, where: "Unavailable" },
+        { title: "Vertigo", artist: "Deafheaven", duration: "14:27", art: @image-url("art/a01.jpg"), tint: #F2868A, avail: Avail.device, where: "unzen" },
+        { title: "Windows", artist: "Deafheaven", duration: "3:49", art: @image-url("art/a01.jpg"), tint: #F2868A, avail: Avail.fetch, where: "YouTube Music" },
+        { title: "The Pecan Tree", artist: "Deafheaven", duration: "11:33", art: @image-url("art/a01.jpg"), tint: #F2868A, avail: Avail.local, where: "FLAC 24/96" },
+    ];
+
+    // Implemented in Rust. In slint-viewer they do nothing, apart from what the
+    // functions below change directly.
+    callback next();
+    callback prev();
+    callback seek(float);
+    callback queue-move(int, int);
+    callback play-queue-item(int);
+
+    public function toggle() { self.playing = !self.playing; }
+
+    public pure function clock(ms: int) -> string {
+        if (ms < 0) { return "–:––"; }
+        return Math.floor(ms / 60000) + ":" + (Math.mod(Math.floor(ms / 1000), 60) < 10 ? "0" : "") + Math.mod(Math.floor(ms / 1000), 60);
+    }
 }

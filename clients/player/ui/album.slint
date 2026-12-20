@@ -160,7 +160,8 @@ component Meta inherits VerticalLayout {
         text: root.album.artist;
         font-size: Theme.t-lg;
         font-weight: 600;
-        color: Theme.bone;
+        color: artist-link.has-hover ? #FFFFFF : Theme.bone;
+        artist-link := TouchArea { clicked => { Nav.open-artist(root.album); } }
         wrap: root.lines > 1 ? word-wrap : no-wrap;
         overflow: elide;
         max-height: (root.lines > 1 ? 2 : 1) * 24px;

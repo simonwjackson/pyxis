@@ -1,0 +1,180 @@
+// Devices and sessions. Every session lives on one host. This device can control any
+// reachable one, or move its music here; offline hosts keep their queue and say so.
+import { Theme } from "tokens.slint";
+import { Icon } from "icons.slint";
+import { Plan } from "plan.slint";
+import { Cover, IconButton, PillButton } from "components.slint";
+import { Session } from "types.slint";
+import { Nav, Player } from "state.slint";
+import { More } from "more-fixtures.slint";
+
+component SessionCard inherits Rectangle {
+    in property <Session> s;
+    property <bool> current: Player.active && !Player.host-is-this && Player.host == root.s.name;
+    border-radius: 14px;
+    background: root.current ? root.s.tint.with-alpha(0.14) : ta.has-hover && root.s.reachable ? Theme.raised : Theme.panel;
+    border-width: root.current ? 1px : 0;
+    border-color: root.s.tint.with-alpha(0.5);
+    height: lay.preferred-height;
+    ta := TouchArea { }
+    lay := VerticalLayout {
+        padding: 18px;
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 14px;
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: 22px;
+                background: root.s.reachable ? Theme.raised-hi : transparent;
+                border-width: root.s.reachable ? 0 : 1.5px;
+                border-color: Theme.smoke;
+                Icon { name: root.s.icon; size: 22px; color: root.current ? root.s.tint : root.s.reachable ? Theme.bone : Theme.smoke; }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text { text: root.s.name; font-size: Theme.t-lg; font-weight: 700; color: root.s.reachable ? Theme.bone : Theme.ash; overflow: elide; }
+                Text {
+                    text: root.s.reachable ? root.s.kind : root.s.kind + ", offline. " + root.s.last-seen;
+                    font-size: Theme.t-sm;
+                    color: Theme.ash;
+                    overflow: elide;
+                }
+            }
+            if root.current: HorizontalLayout {
+                spacing: 6px;
+                Icon { name: "console"; size: 18px; color: root.s.tint; }
+                Text { text: "Controlling"; font-size: Theme.t-sm; font-weight: 600; color: root.s.tint; vertical-alignment: center; }
+            }
+        }
+        if root.s.title != "": HorizontalLayout {
+            spacing: 12px;
+            opacity: root.s.reachable ? 1 : 0.55;
+            Rectangle {
+                width: 48px;
+                height: 48px;
+                Cover { art: root.s.art; has-art: root.s.has-art; tint: root.s.tint; radius: 4px; }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 1px;
+                horizontal-stretch: 1;
+                Text { text: root.current ? Player.title : root.s.title; font-size: Theme.t-md; font-weight: 600; color: Theme.bone; overflow: elide; }
+                Text { text: root.current ? Player.album.artist : root.s.artist; font-size: Theme.t-sm; color: Theme.ash; overflow: elide; }
+                Text {
+                    text: (root.current ? (Player.playing ? "Playing" : "Paused") : root.s.transport) + ", " + root.s.queue-count + " in the queue";
+                    font-size: Theme.t-xs;
+                    color: Theme.smoke;
+                    overflow: elide;
+                }
+            }
+        }
+        if root.s.title == "" && root.s.reachable: Text {
+            text: "Nothing queued. Send music here from any device.";
+            font-size: Theme.t-sm;
+            color: Theme.smoke;
+        }
+        if root.s.reachable: HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            if !root.current: PillButton {
+                text: "Control";
+                icon: "console";
+                h: 38px;
+                clicked => {
+                    Player.host = root.s.name;
+                    Player.host-icon = root.s.icon;
+                    Player.host-is-this = false;
+                }
+            }
+            if root.s.title != "": PillButton {
+                text: "Move to this device";
+                icon: "move";
+                h: 38px;
+                primary: root.current;
+                clicked => {
+                    Player.host = "This device";
+                    Player.host-icon = "laptop";
+                    Player.host-is-this = true;
+                }
+            }
+        }
+        if !root.s.reachable: Text {
+            text: "Its queue is kept. You can control it when it comes back.";
+            font-size: Theme.t-sm;
+            color: Theme.smoke;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component DevicesScreen inherits Rectangle {
+    in property <length> cw;
+    in property <length> ch;
+    property <length> pad: Plan.pad(root.cw);
+    property <int> cols: root.cw >= 1000px ? 2 : 1;
+    Flickable {
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding-left: root.pad;
+            padding-right: root.pad;
+            padding-top: Plan.vpad(root.cw, root.ch);
+            padding-bottom: 32px;
+            spacing: 20px;
+            VerticalLayout {
+                spacing: 4px;
+                Text { text: "Devices"; font-size: Theme.t-3xl; font-weight: 700; color: Theme.bone; letter-spacing: -0.5px; }
+                Text { text: "Music plays on one device at a time. This one can control any of them."; font-size: Theme.t-md; color: Theme.ash; wrap: word-wrap; }
+            }
+            // This device.
+            Rectangle {
+                height: tl.preferred-height;
+                border-radius: 14px;
+                background: Player.host-is-this ? Player.album.tint.with-alpha(0.14) : Theme.raised;
+                border-width: Player.host-is-this ? 1px : 0;
+                border-color: Player.album.tint.with-alpha(0.5);
+                tl := HorizontalLayout {
+                    padding: 18px;
+                    spacing: 14px;
+                    Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 22px;
+                        background: Theme.raised-hi;
+                        Icon { name: "laptop"; size: 22px; color: Player.host-is-this ? Player.album.tint : Theme.bone; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        horizontal-stretch: 1;
+                        Text { text: "asama"; font-size: Theme.t-lg; font-weight: 700; color: Theme.bone; }
+                        Text {
+                            text: Player.host-is-this ? "This device. Playing here." : Player.active ? "This device. Controlling " + Player.host + "." : "This device. Nothing is playing.";
+                            font-size: Theme.t-sm;
+                            color: Theme.ash;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+            Text { text: "Other devices"; font-size: Theme.t-xl; font-weight: 700; color: Theme.bone; }
+            if root.cols == 1: VerticalLayout {
+                spacing: 12px;
+                for s in More.sessions: SessionCard { s: s; }
+            }
+            if root.cols == 2: HorizontalLayout {
+                spacing: 16px;
+                VerticalLayout {
+                    alignment: start;
+                    for s[i] in More.sessions: VerticalLayout { padding-bottom: Math.mod(i, 2) == 0 ? 16px : 0; if Math.mod(i, 2) == 0: SessionCard { s: s; } }
+                }
+                VerticalLayout {
+                    alignment: start;
+                    for s[i] in More.sessions: VerticalLayout { padding-bottom: Math.mod(i, 2) == 1 ? 16px : 0; if Math.mod(i, 2) == 1: SessionCard { s: s; } }
+                }
+            }
+        }
+    }
+}

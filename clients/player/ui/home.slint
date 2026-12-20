@@ -6,6 +6,7 @@ import { AlbumCard, Cover, SectionHead, PillButton } from "components.slint";
 import { Album, Station } from "types.slint";
 import { Library } from "fixtures.slint";
 import { Nav, Player } from "state.slint";
+import { LibraryView } from "library.slint";
 
 // A horizontal row of album covers that scrolls; the cut-off cover at the edge shows more.
 component AlbumRow inherits Flickable {
@@ -233,13 +234,13 @@ export component HomeScreen inherits Rectangle {
                 kind: "albums"; albums: Library.rotation;
                 title: Library.shelves[0].name; detail: "Shelf: " + Library.shelves[0].query;
                 inline: root.inline; pad: root.pad; size: root.size;
-                open => { Nav.go("library"); }
+                open => { LibraryView.tab = "albums"; LibraryView.shelf = "rotation"; Nav.go("library"); }
             }
             if !root.empty: Section {
                 kind: "albums"; albums: Library.late-night;
                 title: Library.shelves[1].name; detail: "Shelf: " + Library.shelves[1].query;
                 inline: root.inline; pad: root.pad; size: root.size;
-                open => { Nav.go("library"); }
+                open => { LibraryView.tab = "albums"; LibraryView.shelf = "late"; Nav.go("library"); }
             }
             Section {
                 kind: "stations"; title: "Stations"; detail: "From YouTube Music and Pandora";

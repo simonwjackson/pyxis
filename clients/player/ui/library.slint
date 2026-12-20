@@ -1,0 +1,184 @@
+// Library: the albums grid. A column joins whenever another cell fits; shelves and
+// tags filter it from one row of chips.
+import { Theme } from "tokens.slint";
+import { Icon } from "icons.slint";
+import { Plan } from "plan.slint";
+import { AlbumCard, Chip, PillButton } from "components.slint";
+import { Library } from "fixtures.slint";
+import { Nav, Player } from "state.slint";
+import { More } from "more-fixtures.slint";
+import { Mosaic, PlaylistView } from "playlist-parts.slint";
+import { TrackRow } from "album.slint";
+
+export global LibraryView {
+    in-out property <string> tab: "albums";
+    in-out property <string> shelf: "";
+    in-out property <string> tag: "";
+}
+
+component Tab inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    width: t.preferred-width + 4px;
+    height: 36px;
+    t := Text {
+        text: root.text;
+        font-size: Theme.t-md;
+        font-weight: root.selected ? 700 : 500;
+        color: root.selected ? Theme.bone : ta.has-hover ? Theme.bone : Theme.ash;
+        vertical-alignment: center;
+    }
+    if root.selected: Rectangle { y: parent.height - 2px; height: 2px; border-radius: 1px; background: Theme.bone; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component LibraryScreen inherits Rectangle {
+    in property <length> cw;
+    in property <length> ch;
+    property <length> pad: Plan.pad(root.cw);
+    property <int> cols: Plan.cols(root.cw);
+    property <length> cell: Plan.cell(root.cw);
+    property <length> gap: 16px;
+    property <length> row-h: root.cell + 72px;
+    property <bool> empty: Library.albums.length == 0;
+
+    Flickable {
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding-top: Plan.vpad(root.cw, root.ch);
+            padding-bottom: 32px;
+            spacing: 16px;
+            HorizontalLayout {
+                padding-left: root.pad;
+                padding-right: root.pad;
+                spacing: 24px;
+                alignment: start;
+                Tab { text: "Albums"; selected: LibraryView.tab == "albums"; clicked => { LibraryView.tab = "albums"; } }
+                Tab { text: "Playlists"; selected: LibraryView.tab == "playlists"; clicked => { LibraryView.tab = "playlists"; } }
+                Tab { text: "Bookmarks"; selected: LibraryView.tab == "bookmarks"; clicked => { LibraryView.tab = "bookmarks"; } }
+            }
+            if !root.empty && LibraryView.tab == "albums": Flickable {
+                height: 32px;
+                content-width: chips.preferred-width;
+                chips := HorizontalLayout {
+                    padding-left: root.pad;
+                    padding-right: root.pad;
+                    spacing: 8px;
+                    Chip { text: "All albums"; selected: LibraryView.shelf == "" && LibraryView.tag == ""; clicked => { LibraryView.shelf = ""; LibraryView.tag = ""; } }
+                    for s in Library.shelves: Chip {
+                        text: s.name;
+                        icon: "shelf";
+                        selected: LibraryView.shelf == s.id;
+                        clicked => { LibraryView.shelf = s.id; LibraryView.tag = ""; }
+                    }
+                    Rectangle { width: 1px; background: Theme.line; }
+                    for t in Library.tags: Chip {
+                        text: t;
+                        selected: LibraryView.tag == t;
+                        clicked => { LibraryView.tag = t; LibraryView.shelf = ""; }
+                    }
+                }
+            }
+            if !root.empty && LibraryView.tab == "albums": HorizontalLayout {
+                padding-left: root.pad;
+                padding-right: root.pad - 8px;
+                Text {
+                    text: Library.total + " albums";
+                    font-size: Theme.t-sm;
+                    color: Theme.ash;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Rectangle {
+                    width: sl.preferred-width;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: sa.has-hover ? Theme.raised : transparent;
+                    sl := HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 6px;
+                        Icon { name: "sort"; size: 18px; color: Theme.ash; }
+                        Text { text: "Recently added"; font-size: Theme.t-sm; font-weight: 600; color: Theme.bone; vertical-alignment: center; }
+                    }
+                    sa := TouchArea { }
+                }
+            }
+            if !root.empty && LibraryView.tab == "albums": Rectangle {
+                height: Math.ceil(Library.albums.length / root.cols) * (root.row-h + root.gap);
+                for a[i] in Library.albums: AlbumCard {
+                    x: root.pad + Math.mod(i, root.cols) * (root.cell + root.gap);
+                    y: Math.floor(i / root.cols) * (root.row-h + root.gap);
+                    album: a;
+                    size: root.cell;
+                    playing: Player.active && a.id == Player.album.id;
+                    clicked => { Nav.open-album(a); }
+                }
+            }
+            if LibraryView.tab == "playlists": Rectangle {
+                height: Math.ceil((More.playlists.length + 1) / root.cols) * (root.row-h + root.gap);
+                for p[i] in More.playlists: Rectangle {
+                    x: root.pad + Math.mod(i, root.cols) * (root.cell + root.gap);
+                    y: Math.floor(i / root.cols) * (root.row-h + root.gap);
+                    width: root.cell;
+                    height: root.row-h;
+                    pa := TouchArea { clicked => { PlaylistView.open = p; Nav.go("playlist"); } }
+                    VerticalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Mosaic { p: p; size: root.cell; opacity: pa.has-hover ? 0.85 : 1; }
+                        Text { text: p.name; font-size: Theme.t-md; font-weight: 600; color: Theme.bone; overflow: elide; }
+                        Text { text: p.count + " tracks"; font-size: Theme.t-sm; color: Theme.ash; }
+                    }
+                }
+                Rectangle {
+                    x: root.pad + Math.mod(More.playlists.length, root.cols) * (root.cell + root.gap);
+                    y: Math.floor(More.playlists.length / root.cols) * (root.row-h + root.gap);
+                    width: root.cell;
+                    height: root.cell;
+                    border-radius: Theme.r-cover;
+                    border-width: 1px;
+                    border-color: na.has-hover ? Theme.ash : Theme.line;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        HorizontalLayout { alignment: center; Icon { name: "plus"; size: 32px; color: Theme.ash; } }
+                        Text { text: "New playlist"; font-size: Theme.t-md; font-weight: 600; color: Theme.bone; horizontal-alignment: center; }
+                    }
+                    na := TouchArea { }
+                }
+            }
+            if LibraryView.tab == "bookmarks": VerticalLayout {
+                padding-left: root.pad;
+                padding-right: root.pad;
+                spacing: 0;
+                Text { text: "Tracks you bookmarked, newest first"; font-size: Theme.t-sm; color: Theme.ash; height: 36px; }
+                for t in More.bookmarks: TrackRow { track: t; wide: root.cw >= 640px; tint: Player.album.tint; }
+            }
+            if root.empty && LibraryView.tab == "albums": Rectangle {
+                height: max(320px, root.ch - 120px);
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    padding-left: root.pad;
+                    padding-right: root.pad;
+                    HorizontalLayout { alignment: center; Icon { name: "library"; size: 40px; color: Theme.smoke; } }
+                    Text { text: "No albums yet"; font-size: Theme.t-2xl; font-weight: 700; color: Theme.bone; horizontal-alignment: center; }
+                    Text {
+                        text: "Albums you add from Search show up here, with their tags and shelves.";
+                        font-size: Theme.t-md;
+                        color: Theme.ash;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        padding-top: 10px;
+                        PillButton { text: "Search"; icon: "search"; primary: true; clicked => { Nav.go("search"); } }
+                    }
+                }
+            }
+        }
+    }
+}

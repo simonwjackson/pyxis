@@ -6,6 +6,7 @@ import { Icon } from "icons.slint";
 import { Cover, IconButton } from "components.slint";
 import { BarMode } from "plan.slint";
 import { Nav, Player } from "state.slint";
+import { SeekBar } from "nowplaying.slint";
 
 export component Progress inherits Rectangle {
     in property <float> value;
@@ -57,7 +58,7 @@ component PlayButton inherits Rectangle {
     }
     ta := TouchArea {
         enabled: root.enabled;
-        clicked => { Player.playing = !Player.playing; }
+        clicked => { Player.toggle(); }
     }
 }
 
@@ -148,11 +149,12 @@ component Times inherits HorizontalLayout {
         horizontal-alignment: right;
         min-width: 34px;
     }
-    Progress {
+    SeekBar {
         y: (parent.height - self.height) / 2;
         value: Player.active ? Player.progress : 0;
         fill: Player.album.tint;
         horizontal-stretch: 1;
+        seek(f) => { Player.seek(f); }
     }
     Text {
         text: Player.active ? Player.total : "–:––";
@@ -191,21 +193,21 @@ export component NowPlayingBar inherits Rectangle {
                 alignment: center;
                 spacing: 8px;
                 IconButton { icon: "shuffle"; size: 18px; on: Player.shuffle; enabled: Player.active; clicked => { Player.shuffle = !Player.shuffle; } }
-                IconButton { icon: "prev"; size: 20px; on: true; enabled: Player.active; }
+                IconButton { icon: "prev"; size: 20px; on: true; enabled: Player.active; clicked => { Player.prev(); } }
                 PlayButton { d: 40px; enabled: Player.active; }
-                IconButton { icon: "next"; size: 20px; on: true; enabled: Player.active; }
-                IconButton { icon: "repeat"; size: 18px; on: Player.repeat > 0; enabled: Player.active; }
+                IconButton { icon: "next"; size: 20px; on: true; enabled: Player.active; clicked => { Player.next(); } }
+                IconButton { icon: "repeat"; size: 18px; on: Player.repeat > 0; enabled: Player.active; clicked => { Player.repeat = Math.mod(Player.repeat + 1, 3); } }
             }
             Times { max-width: 640px; }
         }
         if root.short: HorizontalLayout {
             spacing: 8px;
             horizontal-stretch: 1;
-            IconButton { y: (parent.height - self.height) / 2; icon: "shuffle"; size: 18px; on: Player.shuffle; enabled: Player.active; }
-            IconButton { y: (parent.height - self.height) / 2; icon: "prev"; size: 20px; on: true; enabled: Player.active; }
+            IconButton { y: (parent.height - self.height) / 2; icon: "shuffle"; size: 18px; on: Player.shuffle; enabled: Player.active; clicked => { Player.shuffle = !Player.shuffle; } }
+            IconButton { y: (parent.height - self.height) / 2; icon: "prev"; size: 20px; on: true; enabled: Player.active; clicked => { Player.prev(); } }
             PlayButton { y: (parent.height - self.height) / 2; d: 38px; enabled: Player.active; }
-            IconButton { y: (parent.height - self.height) / 2; icon: "next"; size: 20px; on: true; enabled: Player.active; }
-            IconButton { y: (parent.height - self.height) / 2; icon: "repeat"; size: 18px; on: Player.repeat > 0; enabled: Player.active; }
+            IconButton { y: (parent.height - self.height) / 2; icon: "next"; size: 20px; on: true; enabled: Player.active; clicked => { Player.next(); } }
+            IconButton { y: (parent.height - self.height) / 2; icon: "repeat"; size: 18px; on: Player.repeat > 0; enabled: Player.active; clicked => { Player.repeat = Math.mod(Player.repeat + 1, 3); } }
             Times { horizontal-stretch: 1; }
         }
         HorizontalLayout {
@@ -237,9 +239,9 @@ export component NowPlayingBar inherits Rectangle {
             HorizontalLayout {
                 alignment: center;
                 spacing: 4px;
-                IconButton { icon: "prev"; size: 20px; on: true; enabled: Player.active; }
+                IconButton { icon: "prev"; size: 20px; on: true; enabled: Player.active; clicked => { Player.prev(); } }
                 PlayButton { d: 36px; enabled: Player.active; }
-                IconButton { icon: "next"; size: 20px; on: true; enabled: Player.active; }
+                IconButton { icon: "next"; size: 20px; on: true; enabled: Player.active; clicked => { Player.next(); } }
             }
             if !root.short: Times { }
         }

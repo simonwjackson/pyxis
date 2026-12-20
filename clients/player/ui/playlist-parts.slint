@@ -1,0 +1,22 @@
+// Shared by Library and the playlist page.
+import { Theme } from "tokens.slint";
+import { More, Playlist } from "more-fixtures.slint";
+
+// A playlist cover: four album covers in a square.
+export component Mosaic inherits Rectangle {
+    in property <Playlist> p;
+    in property <length> size;
+    width: self.size;
+    height: self.size;
+    border-radius: Theme.r-cover;
+    clip: true;
+    Image { x: 0; y: 0; width: root.size / 2; height: root.size / 2; source: root.p.a; image-fit: cover; }
+    Image { x: root.size / 2; y: 0; width: root.size / 2; height: root.size / 2; source: root.p.b; image-fit: cover; }
+    Image { x: 0; y: root.size / 2; width: root.size / 2; height: root.size / 2; source: root.p.c; image-fit: cover; }
+    Image { x: root.size / 2; y: root.size / 2; width: root.size / 2; height: root.size / 2; source: root.p.d; image-fit: cover; }
+}
+
+export global PlaylistView {
+    in-out property <Playlist> open: More.playlists[0];
+}
+

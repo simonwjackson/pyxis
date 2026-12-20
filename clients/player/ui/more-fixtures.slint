@@ -1,0 +1,61 @@
+// Fake sample data for Now playing, Devices, Playlists and Bookmarks. Data file.
+import { Session, Lyric, Track, Avail } from "types.slint";
+import { Library, Mock } from "fixtures.slint";
+
+export struct Playlist { name: string, count: int, length: string, a: image, b: image, c: image, d: image }
+export struct Setting { group: string, label: string, value: string, icon: string }
+
+export global More {
+    // Placeholder words, not the song's lyrics. Timed: -1 sung, 0 now, 1 to come.
+    out property <[Lyric]> lyrics: [
+        { text: "The porch light hums against the dark", at: "2:41", state: -1 },
+        { text: "and every window holds the sun", at: "2:58", state: -1 },
+        { text: "I counted cars along the coast", at: "3:20", state: -1 },
+        { text: "until the counting came undone", at: "3:41", state: -1 },
+        { text: "Warm hands, a long June afternoon", at: "4:02", state: 0 },
+        { text: "the radio left on in the hall", at: "4:19", state: 1 },
+        { text: "We say the summer never ends", at: "4:37", state: 1 },
+        { text: "and then the summer ends for all", at: "4:55", state: 1 },
+        { text: "(instrumental)", at: "5:20", state: 1 },
+        { text: "I keep the light on anyway", at: "7:48", state: 1 },
+    ];
+
+    out property <[Session]> sessions: Mock.scenario == "no-sessions" ? self.offline : self.live;
+    out property <[Session]> live: [
+        { id: "living", name: "Living Room", kind: "Sonos speaker", icon: "speaker", reachable: true, output: true, transport: "Playing", title: "Sunbather", artist: "Deafheaven", art: @image-url("art/a01.jpg"), has-art: true, tint: #F2868A, queue-count: 12, position: "4:02 of 10:16" },
+        { id: "unzen", name: "unzen", kind: "Desktop", icon: "desktop", reachable: true, transport: "Paused", title: "The District Sleeps Alone Tonight", artist: "The Postal Service", art: @image-url("art/a20.jpg"), has-art: true, tint: #C9C7B0, queue-count: 10, position: "2:10 of 4:44" },
+        { id: "kitchen", name: "Kitchen", kind: "Sonos speaker", icon: "speaker", reachable: true, output: true, transport: "Idle", queue-count: 0 },
+        { id: "pixel", name: "Pixel", kind: "Phone", icon: "phone", reachable: false, transport: "Paused", title: "Dive", artist: "Tycho", art: @image-url("art/a18.jpg"), has-art: true, tint: #C9757C, queue-count: 10, last-seen: "Last seen 3 days ago" },
+    ];
+    out property <[Session]> offline: [
+        { id: "unzen", name: "unzen", kind: "Desktop", icon: "desktop", reachable: false, transport: "Paused", title: "Give Up", artist: "The Postal Service", art: @image-url("art/a20.jpg"), has-art: true, tint: #C9C7B0, queue-count: 10, last-seen: "Last seen 2 hours ago" },
+        { id: "pixel", name: "Pixel", kind: "Phone", icon: "phone", reachable: false, transport: "Paused", title: "Dive", artist: "Tycho", art: @image-url("art/a18.jpg"), has-art: true, tint: #C9757C, queue-count: 10, last-seen: "Last seen 3 days ago" },
+    ];
+
+    out property <[Playlist]> playlists: [
+        { name: "Sunday morning", count: 18, length: "1 hr 12 min", a: @image-url("art/a20.jpg"), b: @image-url("art/a18.jpg"), c: @image-url("art/a15.jpg"), d: @image-url("art/a31.jpg") },
+        { name: "Run", count: 42, length: "2 hr 50 min", a: @image-url("art/a22.jpg"), b: @image-url("art/a27.jpg"), c: @image-url("art/a04.jpg"), d: @image-url("art/a29.jpg") },
+        { name: "Long drives", count: 26, length: "1 hr 58 min", a: @image-url("art/a02.jpg"), b: @image-url("art/a13.jpg"), c: @image-url("art/a14.jpg"), d: @image-url("art/a19.jpg") },
+        { name: "Heavy", count: 31, length: "2 hr 4 min", a: @image-url("art/a07.jpg"), b: @image-url("art/a06.jpg"), c: @image-url("art/a10.jpg"), d: @image-url("art/a01.jpg") },
+    ];
+
+    out property <[Track]> bookmarks: [
+        { n: 1, title: "Sunbather", artist: "Deafheaven", duration: "10:16", avail: Avail.local, where: "FLAC 24/96", bookmarked: true },
+        { n: 2, title: "The Sound of Settling", artist: "Death Cab for Cutie", duration: "2:12", avail: Avail.local, where: "FLAC 16/44.1", bookmarked: true },
+        { n: 3, title: "Such Great Heights", artist: "The Postal Service", duration: "4:26", avail: Avail.local, where: "MP3 320", bookmarked: true },
+        { n: 4, title: "1979", artist: "The Smashing Pumpkins", duration: "4:25", avail: Avail.local, where: "FLAC 16/44.1", bookmarked: true },
+        { n: 5, title: "Uncomfortably Numb", artist: "American Football", duration: "4:39", avail: Avail.fetch, where: "YouTube Music", bookmarked: true },
+    ];
+
+    out property <[Setting]> settings: [
+        { group: "Account", label: "Account", value: "default", icon: "person" },
+        { group: "Account", label: "Pair a new device", value: "Show a code", icon: "phone" },
+        { group: "Sources", label: "YouTube Music", value: "Connected", icon: "fetch" },
+        { group: "Sources", label: "Pandora", value: "Connected", icon: "station" },
+        { group: "Sources", label: "Source order for equal quality", value: "YouTube Music, Pandora", icon: "sort" },
+        { group: "Speakers", label: "Sonos", value: "2 rooms", icon: "speaker" },
+        { group: "This device", label: "Name", value: "asama", icon: "laptop" },
+        { group: "This device", label: "Kept on this device", value: "14 albums, 6.2 GB", icon: "pin" },
+        { group: "This device", label: "Sleep timer fade", value: "30 seconds", icon: "volume" },
+    ];
+}

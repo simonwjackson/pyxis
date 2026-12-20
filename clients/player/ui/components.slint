@@ -2,6 +2,7 @@
 import { Theme } from "tokens.slint";
 import { Icon } from "icons.slint";
 import { Album } from "types.slint";
+import { Nav } from "state.slint";
 
 // An album cover. Without artwork it shows the album's tint with a disc mark, so the
 // gap reads as "no artwork yet", not as a broken image.
@@ -191,6 +192,9 @@ export component AlbumCard inherits Rectangle {
     callback clicked;
     width: self.size;
     height: col.preferred-height;
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
     col := VerticalLayout {
         spacing: 8px;
         Rectangle {
@@ -238,8 +242,9 @@ export component AlbumCard inherits Rectangle {
             Text {
                 text: root.album.artist;
                 font-size: Theme.t-sm;
-                color: Theme.ash;
+                color: artist-link.has-hover ? Theme.bone : Theme.ash;
                 overflow: elide;
+                artist-link := TouchArea { clicked => { Nav.open-artist(root.album); } }
             }
             if root.note != "": Text {
                 text: root.note;
@@ -248,8 +253,5 @@ export component AlbumCard inherits Rectangle {
                 overflow: elide;
             }
         }
-    }
-    touch := TouchArea {
-        clicked => { root.clicked(); }
     }
 }

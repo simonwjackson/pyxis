@@ -1,0 +1,257 @@
+// Stations, Artist, Playlist and Settings pages.
+import { Theme } from "tokens.slint";
+import { Icon } from "icons.slint";
+import { Plan } from "plan.slint";
+import { AlbumCard, Cover, IconButton, PillButton, SectionHead } from "components.slint";
+import { Library } from "fixtures.slint";
+import { Nav, Player } from "state.slint";
+import { More, Playlist } from "more-fixtures.slint";
+import { StationCard } from "home.slint";
+import { TrackRow } from "album.slint";
+import { Mosaic, PlaylistView } from "playlist-parts.slint";
+
+component PageTitle inherits VerticalLayout {
+    in property <string> title;
+    in property <string> detail;
+    spacing: 4px;
+    Text { text: root.title; font-size: Theme.t-3xl; font-weight: 700; color: Theme.bone; letter-spacing: -0.5px; }
+    if root.detail != "": Text { text: root.detail; font-size: Theme.t-md; color: Theme.ash; wrap: word-wrap; }
+}
+
+export component StationsScreen inherits Rectangle {
+    in property <length> cw;
+    in property <length> ch;
+    property <length> pad: Plan.pad(root.cw);
+    property <int> cols: max(1, Math.floor((root.cw - 2 * root.pad + 16px) / (300px + 16px)));
+    property <length> w: (root.cw - 2 * root.pad - (root.cols - 1) * 16px) / root.cols;
+    Flickable {
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding-left: root.pad;
+            padding-right: root.pad;
+            padding-top: Plan.vpad(root.cw, root.ch);
+            padding-bottom: 32px;
+            spacing: 24px;
+            PageTitle { title: "Stations"; detail: "Radio from YouTube Music and Pandora, kept apart from your library."; }
+            Rectangle {
+                height: Math.ceil(Library.stations.length / root.cols) * (88px + 16px);
+                for s[i] in Library.stations: StationCard {
+                    x: Math.mod(i, root.cols) * (root.w + 16px);
+                    y: Math.floor(i / root.cols) * (88px + 16px);
+                    station: s;
+                    w: root.w;
+                }
+            }
+            Rectangle {
+                height: hint.preferred-height;
+                border-radius: 14px;
+                border-width: 1px;
+                border-color: Theme.line;
+                hint := HorizontalLayout {
+                    padding: 18px;
+                    spacing: 14px;
+                    Icon { name: "station"; size: 24px; color: Theme.ash; }
+                    Text {
+                        text: "Start a station from any album, artist, playlist or song. Open one and choose Start station.";
+                        font-size: Theme.t-md;
+                        color: Theme.ash;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ArtistScreen inherits Rectangle {
+    in property <length> cw;
+    in property <length> ch;
+    property <length> pad: Plan.pad(root.cw);
+    property <length> size: clamp((root.cw - 2 * root.pad) / 6.2, 128px, 188px);
+    property <length> portrait: root.cw >= 720px ? 200px : 148px;
+    // The first library album by this artist lends its cover and tint.
+    property <int> count: root.count-of(Nav.artist);
+    pure function count-of(name: string) -> int {
+        return name == "Deftones" ? 4 : name == "American Football" ? 2 : name == "Death Cab for Cutie" ? 2
+            : name == "Minus the Bear" ? 2 : name == "Tycho" ? 2 : name == "The Smashing Pumpkins" ? 2
+            : name == "Imogen Heap" ? 2 : name == "Algernon Cadwallader" ? 2 : 1;
+    }
+    Flickable {
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding-top: Plan.vpad(root.cw, root.ch);
+            padding-bottom: 32px;
+            spacing: 32px;
+            HorizontalLayout {
+                padding-left: root.pad;
+                padding-right: root.pad;
+                spacing: 28px;
+                Rectangle {
+                    width: root.portrait;
+                    height: root.portrait;
+                    Rectangle {
+                        border-radius: self.width / 2;
+                        background: Nav.artist-album.tint;
+                        drop-shadow-blur: 48px;
+                        drop-shadow-color: Nav.artist-album.tint.with-alpha(0.35);
+                    }
+                    Cover { art: Nav.artist-album.art; tint: Nav.artist-album.tint; round: true; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    horizontal-stretch: 1;
+                    Text { text: "Artist"; font-size: Theme.t-sm; color: Theme.ash; }
+                    Text {
+                        text: Nav.artist;
+                        font-size: root.cw >= 900px ? Theme.t-4xl : Theme.t-3xl;
+                        font-weight: 700;
+                        color: Theme.bone;
+                        wrap: word-wrap;
+                        letter-spacing: -0.5px;
+                    }
+                    Text { text: root.count == 1 ? "1 album in your library" : root.count + " albums in your library"; font-size: Theme.t-sm; color: Theme.ash; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        padding-top: 8px;
+                        PillButton { text: "Play"; icon: "play"; primary: true; h: 44px; }
+                        PillButton { text: "Shuffle"; icon: "shuffle"; h: 44px; }
+                        PillButton { text: "Start station"; icon: "station"; h: 44px; }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 14px;
+                SectionHead { padding-left: root.pad; padding-right: root.pad; title: "In your library"; }
+                Flickable {
+                    height: row.preferred-height;
+                    content-width: row.preferred-width;
+                    row := HorizontalLayout {
+                        padding-left: root.pad;
+                        padding-right: root.pad - 20px;
+                        alignment: start;
+                        for a in Library.all: HorizontalLayout {
+                            padding-right: a.artist == Nav.artist ? 20px : 0;
+                            if a.artist == Nav.artist: AlbumCard {
+                                album: a;
+                                size: root.size;
+                                playing: Player.active && a.id == Player.album.id;
+                                clicked => { Nav.open-album(a); }
+                            }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 14px;
+                SectionHead { padding-left: root.pad; padding-right: root.pad; title: "Stations"; detail: "Start radio from this artist"; }
+                HorizontalLayout {
+                    padding-left: root.pad;
+                    spacing: 16px;
+                    alignment: start;
+                    StationCard {
+                        station: { name: Nav.artist + " radio", source: "YouTube Music", seed-kind: "Artist", seed: Nav.artist, art: Nav.artist-album.art, tint: Nav.artist-album.tint };
+                        w: 300px;
+                    }
+                    StationCard {
+                        station: { name: Nav.artist + " mix", source: "Pandora", seed-kind: "Artist", seed: Nav.artist, art: Nav.artist-album.art, tint: Nav.artist-album.tint };
+                        w: 300px;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component PlaylistScreen inherits Rectangle {
+    in property <length> cw;
+    in property <length> ch;
+    property <length> pad: Plan.pad(root.cw);
+    property <bool> side: root.cw >= 640px;
+    Rectangle {
+        height: 420px;
+        background: @linear-gradient(180deg, Theme.raised 0%, Theme.canvas 100%);
+    }
+    Flickable {
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding-left: root.pad;
+            padding-right: root.pad;
+            padding-top: Plan.vpad(root.cw, root.ch);
+            padding-bottom: 32px;
+            spacing: 24px;
+            HorizontalLayout {
+                spacing: 28px;
+                alignment: start;
+                Mosaic { p: PlaylistView.open; size: root.side ? 220px : 140px; }
+                VerticalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    horizontal-stretch: 1;
+                    Text { text: "Playlist"; font-size: Theme.t-sm; color: Theme.ash; }
+                    Text { text: PlaylistView.open.name; font-size: root.side ? Theme.t-4xl : Theme.t-2xl; font-weight: 700; color: Theme.bone; wrap: word-wrap; letter-spacing: -0.5px; }
+                    Text { text: PlaylistView.open.count + " tracks, " + PlaylistView.open.length; font-size: Theme.t-sm; color: Theme.ash; }
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                PillButton { text: "Play"; icon: "play"; primary: true; h: 44px; }
+                PillButton { text: "Shuffle"; icon: "shuffle"; h: 44px; }
+                IconButton { y: (parent.height - self.height) / 2; icon: "more"; size: 22px; }
+            }
+            VerticalLayout {
+                spacing: 0;
+                Rectangle { height: 1px; background: Theme.line; }
+                Rectangle { height: 8px; }
+                for t in More.bookmarks: TrackRow { track: t; wide: root.cw >= 640px; tint: Player.album.tint; }
+            }
+        }
+    }
+}
+
+export component SettingsScreen inherits Rectangle {
+    in property <length> cw;
+    in property <length> ch;
+    property <length> pad: Plan.pad(root.cw);
+    Flickable {
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding-left: root.pad;
+            padding-right: root.pad;
+            padding-top: Plan.vpad(root.cw, root.ch);
+            padding-bottom: 32px;
+            spacing: 4px;
+            PageTitle { title: "Settings"; padding-bottom: 20px; }
+            for s[i] in More.settings: VerticalLayout {
+                if i == 0 || More.settings[i - 1].group != s.group: Text {
+                    text: s.group;
+                    font-size: Theme.t-sm;
+                    font-weight: 600;
+                    color: Theme.ash;
+                    height: 44px;
+                    vertical-alignment: bottom;
+                }
+                Rectangle {
+                    height: 56px;
+                    max-width: 720px;
+                    border-radius: Theme.r-card;
+                    background: ta.has-hover ? Theme.raised : transparent;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 14px;
+                        Icon { name: s.icon; size: 20px; color: Theme.ash; }
+                        Text { text: s.label; font-size: Theme.t-md; color: Theme.bone; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        Text { text: s.value; font-size: Theme.t-sm; color: Theme.ash; vertical-alignment: center; overflow: elide; }
+                        Icon { name: "right"; size: 18px; color: Theme.smoke; }
+                    }
+                    ta := TouchArea { }
+                }
+            }
+        }
+    }
+}

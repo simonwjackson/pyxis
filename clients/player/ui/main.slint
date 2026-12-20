@@ -14,8 +14,15 @@ import { NowPlayingBar, BarMenu } from "bar.slint";
 import { HomeScreen } from "home.slint";
 import { AlbumScreen, AlbumMenu } from "album.slint";
 import { SearchScreen } from "search.slint";
+import { LibraryScreen } from "library.slint";
+import { NowPlayingScreen } from "nowplaying.slint";
+import { DevicesScreen } from "devices.slint";
+import { StationsScreen, ArtistScreen, PlaylistScreen, SettingsScreen } from "pages.slint";
 
-export { Nav, Player, Mock }
+import { Library } from "fixtures.slint";
+import { Album, Avail } from "types.slint";
+import { QueueItem } from "state.slint";
+export { Nav, Player, Mock, Library, Album, Avail, QueueItem }
 
 export component AppWindow inherits Window {
     title: "Pyxis";
@@ -34,9 +41,11 @@ export component AppWindow inherits Window {
 
     property <NavMode> nav: Plan.nav(self.width, self.height);
     property <BarMode> bar: Plan.bar(self.width, self.height);
-    property <length> bar-h: Plan.bar-h(self.width, self.height);
+    // Full Now playing replaces the bar rather than repeating it.
+    property <bool> np: Nav.screen == "now-playing";
+    property <length> bar-h: root.np ? 0 : Plan.bar-h(self.width, self.height);
     property <length> cw: Plan.content-w(self.width, self.height);
-    property <length> ch: Plan.content-h(self.width, self.height);
+    property <length> ch: Plan.content-h(self.width, self.height) + (root.np ? Plan.bar-h(self.width, self.height) : 0);
     property <length> cx: root.nav == NavMode.sidebar ? Plan.sidebar-w : root.nav == NavMode.rail ? Plan.rail-w : 0;
     property <length> cy: root.nav == NavMode.top ? Plan.top-h : 0;
     property <bool> short: self.height < Plan.short-h;
@@ -69,16 +78,16 @@ export component AppWindow inherits Window {
         if Nav.screen == "home": HomeScreen { cw: root.cw; ch: root.ch; }
         if Nav.screen == "album": AlbumScreen { cw: root.cw; ch: root.ch; }
         if Nav.screen == "search": SearchScreen { cw: root.cw; ch: root.ch; }
-        if Nav.screen != "home" && Nav.screen != "album" && Nav.screen != "search": Text {
-            text: "This screen is next in the round.";
-            font-size: Theme.t-lg;
-            color: Theme.ash;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
+        if Nav.screen == "library": LibraryScreen { cw: root.cw; ch: root.ch; }
+        if Nav.screen == "now-playing": NowPlayingScreen { cw: root.cw; ch: root.ch; }
+        if Nav.screen == "devices": DevicesScreen { cw: root.cw; ch: root.ch; }
+        if Nav.screen == "stations": StationsScreen { cw: root.cw; ch: root.ch; }
+        if Nav.screen == "artist": ArtistScreen { cw: root.cw; ch: root.ch; }
+        if Nav.screen == "playlist": PlaylistScreen { cw: root.cw; ch: root.ch; }
+        if Nav.screen == "settings": SettingsScreen { cw: root.cw; ch: root.ch; }
     }
 
-    NowPlayingBar {
+    if !root.np: NowPlayingBar {
         x: 0;
         y: root.nav == NavMode.bottom ? root.height - Plan.bottom-h - root.bar-h : root.height - root.bar-h;
         width: root.width;

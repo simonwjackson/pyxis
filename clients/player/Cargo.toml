@@ -1,0 +1,21 @@
+[package]
+name = "pyxis-player"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# A mock-up client, kept out of the root workspace.
+[workspace]
+
+[dependencies]
+slint = { version = "~1.18", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
+
+[build-dependencies]
+slint-build = "~1.18"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

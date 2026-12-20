@@ -3,6 +3,9 @@ import { Theme } from "tokens.slint";
 import { Icon } from "icons.slint";
 import { Nav } from "state.slint";
 import { Library } from "fixtures.slint";
+import { More } from "more-fixtures.slint";
+import { PlaylistView } from "playlist-parts.slint";
+import { LibraryView } from "library.slint";
 
 struct Dest { id: string, label: string, icon: string }
 
@@ -12,10 +15,11 @@ global Dests {
         { id: "search", label: "Search", icon: "search" },
         { id: "library", label: "Library", icon: "library" },
         { id: "stations", label: "Stations", icon: "station" },
+        { id: "settings", label: "Settings", icon: "settings" },
     ];
     // Album detail belongs to Library; Now playing and Devices to no tab.
     public pure function current(screen: string) -> string {
-        if (screen == "album") { return "library"; }
+        if (screen == "album" || screen == "playlist" || screen == "artist") { return "library"; }
         return screen;
     }
 }
@@ -98,7 +102,8 @@ export component Sidebar inherits Rectangle {
                 height: 36px;
                 label: s.name;
                 trailing: s.count;
-                clicked => { Nav.go("library"); }
+                selected: Nav.screen == "library" && LibraryView.tab == "albums" && LibraryView.shelf == s.id;
+                clicked => { LibraryView.tab = "albums"; LibraryView.shelf = s.id; LibraryView.tag = ""; Nav.go("library"); }
             }
             Rectangle { height: 14px; }
             Text {
@@ -110,9 +115,20 @@ export component Sidebar inherits Rectangle {
                 vertical-alignment: center;
                 x: 12px;
             }
-            SideItem { height: 36px; label: "Sunday morning"; trailing: "18"; clicked => { Nav.go("library"); } }
-            SideItem { height: 36px; label: "Run"; trailing: "42"; clicked => { Nav.go("library"); } }
-            SideItem { height: 36px; label: "Bookmarks"; trailing: "9"; clicked => { Nav.go("library"); } }
+            for p in More.playlists: SideItem {
+                height: 36px;
+                label: p.name;
+                trailing: p.count;
+                selected: Nav.screen == "playlist" && PlaylistView.open.name == p.name;
+                clicked => { PlaylistView.open = p; Nav.go("playlist"); }
+            }
+            SideItem {
+                height: 36px;
+                label: "Bookmarks";
+                trailing: More.bookmarks.length;
+                selected: Nav.screen == "library" && LibraryView.tab == "bookmarks";
+                clicked => { LibraryView.tab = "bookmarks"; Nav.go("library"); }
+            }
         }
     }
 }
