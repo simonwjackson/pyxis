@@ -67,60 +67,9 @@ pub async fn stream(
     headers: HeaderMap,
 ) -> Response {
     let (account_id, expected_candidate_id, preferred_formats, selected_format) =
-        if let Some(grant) = query.output_token.as_deref().and_then(|token| {
-            state
-                .output_stream_tokens
-                .authorize(token, &track_id, Utc::now().timestamp())
-        }) {
-            (
-                AccountId::new(grant.account_id),
-                Some(grant.candidate_id),
-                grant.preferred_formats,
-                grant.selected_format,
-            )
-        } else {
-            let Some(bearer) = bearer_token(&headers).map(str::to_owned) else {
-                return failure(
-                    StatusCode::UNAUTHORIZED,
-                    RpcFailure::permanent("auth.required", "stream requires a bearer token"),
-                );
-            };
-            let accounts = state.accounts.clone();
-            let auth =
-                match tokio::task::spawn_blocking(move || accounts.authenticate(&bearer)).await {
-                    Ok(Ok(Some(auth))) if auth.allows(SCOPE_ACCOUNT_READ) => auth,
-                    Ok(Ok(Some(_))) => {
-                        return failure(
-                            StatusCode::FORBIDDEN,
-                            RpcFailure::permanent(
-                                "auth.insufficientScope",
-                                "stream requires account:read",
-                            ),
-                        );
-                    }
-                    Ok(Ok(None)) => {
-                        return failure(
-                            StatusCode::UNAUTHORIZED,
-                            RpcFailure::permanent(
-                                "auth.invalidToken",
-                                "bearer token is invalid or revoked",
-                            ),
-                        );
-                    }
-                    Ok(Err(error)) => {
-                        return failure(
-                            StatusCode::SERVICE_UNAVAILABLE,
-                            RpcFailure::retryable("auth.unavailable", error.to_string()),
-                        );
-                    }
-                    Err(error) => {
-                        return failure(
-                            StatusCode::SERVICE_UNAVAILABLE,
-                            RpcFailure::retryable("auth.unavailable", error.to_string()),
-                        );
-                    }
-                };
-            (auth.account_id, None, Vec::new(), None)
+        match stream_grant(&state, &track_id, &query, &headers).await {
+            Ok(grant) => grant,
+            Err(response) => return response,
         };
 
     let media = state.media.clone();
@@ -379,6 +328,63 @@ async fn local_after_failure(
     };
     tracing::info!(%track_id, candidate = %local.id, "provider stream failed; serving the local copy");
     Some((local.id, absolute_path, local.format))
+}
+
+/// Who may read this stream, and for which candidate and formats: an output ticket, or a
+/// bearer with `account:read`.
+async fn stream_grant(
+    state: &AppState,
+    track_id: &str,
+    query: &StreamQuery,
+    headers: &HeaderMap,
+) -> Result<(AccountId, Option<String>, Vec<String>, Option<String>), Response> {
+    if let Some(grant) = query.output_token.as_deref().and_then(|token| {
+        state
+            .output_stream_tokens
+            .authorize(token, track_id, Utc::now().timestamp())
+    }) {
+        return Ok((
+            AccountId::new(grant.account_id),
+            Some(grant.candidate_id),
+            grant.preferred_formats,
+            grant.selected_format,
+        ));
+    }
+    let Some(bearer) = bearer_token(headers).map(str::to_owned) else {
+        return Err(failure(
+            StatusCode::UNAUTHORIZED,
+            RpcFailure::permanent("auth.required", "stream requires a bearer token"),
+        ));
+    };
+    let accounts = state.accounts.clone();
+    let auth = match tokio::task::spawn_blocking(move || accounts.authenticate(&bearer)).await {
+        Ok(Ok(Some(auth))) if auth.allows(SCOPE_ACCOUNT_READ) => auth,
+        Ok(Ok(Some(_))) => {
+            return Err(failure(
+                StatusCode::FORBIDDEN,
+                RpcFailure::permanent("auth.insufficientScope", "stream requires account:read"),
+            ));
+        }
+        Ok(Ok(None)) => {
+            return Err(failure(
+                StatusCode::UNAUTHORIZED,
+                RpcFailure::permanent("auth.invalidToken", "bearer token is invalid or revoked"),
+            ));
+        }
+        Ok(Err(error)) => {
+            return Err(failure(
+                StatusCode::SERVICE_UNAVAILABLE,
+                RpcFailure::retryable("auth.unavailable", error.to_string()),
+            ));
+        }
+        Err(error) => {
+            return Err(failure(
+                StatusCode::SERVICE_UNAVAILABLE,
+                RpcFailure::retryable("auth.unavailable", error.to_string()),
+            ));
+        }
+    };
+    Ok((auth.account_id, None, Vec::new(), None))
 }
 
 async fn resolve_plugin_stream(
