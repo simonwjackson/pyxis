@@ -38,8 +38,9 @@ pub struct RpcConflict {
     /// account holds, or a write only a removed core made).
     pub alternatives: Vec<RpcConflictAlternative>,
     /// Writes a removed core made past the point its removal cut (partition limit B,
-    /// D103). This core keeps them as evidence and never shows or counts them, so a listen
-    /// listed here is missing from this core's journal. Absent when there are none.
+    /// D103). This core keeps them as evidence and never applies them: a listen listed
+    /// here is missing from this core's journal, and any other value here is shown by no
+    /// authorized record of this key. Absent when there are none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_removal: Option<Vec<RpcPostRemovalRecord>>,
 }
@@ -53,14 +54,18 @@ pub struct RpcPostRemovalRecord {
     pub author: String,
     /// Its position in that core's log.
     pub seq: u32,
-    /// The listen's public event id.
-    pub event_id: String,
-    /// The device that sent the listen, when the event names one.
+    /// The record's value as its domain describes it.
+    pub value: PluginValue,
+    /// A listen's public event id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<String>,
+    /// The device that sent a listen, when the event names one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device_id: Option<String>,
-    /// When the listen happened (`listenedAt`, a station session's `startedAt`, a
+    /// When a listen happened (`listenedAt`, a station session's `startedAt`, a
     /// capture's `capturedAt`).
-    pub at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
 }
 
 #[typeshare]

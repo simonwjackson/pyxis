@@ -136,6 +136,8 @@ pub(crate) struct Oracle {
     /// (core, snapshot step, restore step): writes acknowledged in between were rolled back.
     pub rollbacks: Vec<(usize, usize, usize)>,
     pub violations: Vec<Violation>,
+    /// Per (account, live member): the cut writes it shows, read after the final heal.
+    pub cuts: BTreeMap<(usize, usize), super::cut::Shown>,
     /// Documented weaker outcomes accepted, by limit.
     pub limits: BTreeMap<&'static str, u64>,
     /// Checks performed, by name.

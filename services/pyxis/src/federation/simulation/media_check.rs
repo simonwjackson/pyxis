@@ -88,10 +88,27 @@ impl World {
                     .iter()
                     .filter(|o| group.contains(&o.digest))
                     .all(|o| self.cores[o.core].gone || self.corrupted_on(o.core));
+                // The versions of this group, by the origin's file ids.
+                let files: Vec<String> = self
+                    .oracle
+                    .originals
+                    .iter()
+                    .filter(|o| o.core == *origin && group.contains(&o.digest))
+                    .map(|o| format!("m/{}/", o.file))
+                    .collect();
+                let cut = self.cut_shown(a, m, &BTreeSet::from([*origin]), &|entry, _| {
+                    entry["domain"] == "media"
+                        && entry["key"]
+                            .as_str()
+                            .is_some_and(|k| files.iter().any(|f| k.starts_with(f.as_str())))
+                });
                 if !anywhere && self.lost_with_disk_media(*origin, at) {
                     self.oracle.limit("C.bytesOnlyOnALostDisk");
                 } else if self.removed_alive(a, origin) {
                     self.oracle.limit("B.removedCoresWriteKeptByStaleMember");
+                } else if cut {
+                    // The origin's manifest was cut by a removal before this member held it.
+                    self.oracle.limit("B.removalCutAWriteAnotherMemberHeld");
                 } else if corrupt_only && !self.oracle.corrupted.is_empty() {
                     self.oracle.limit("disk.everyHolderCorrupted");
                 } else {
@@ -119,9 +136,18 @@ impl World {
             }
             for &m in members.iter().filter(|&&m| m != o.core) {
                 self.oracle.count("withdrawalReachesCopies");
+                let withdrawal = format!("w/{}/", o.file);
+                let cut = self.cut_shown(a, m, &BTreeSet::from([o.core]), &|entry, _| {
+                    entry["domain"] == "media"
+                        && entry["key"]
+                            .as_str()
+                            .is_some_and(|k| k.starts_with(withdrawal.as_str()))
+                });
                 if digests[&m].contains(&o.digest) && self.removed_alive(a, o.core) {
                     // A removed origin's withdrawal is a post-removal record: limit B.
                     self.oracle.limit("B.removedCoresWriteKeptByStaleMember");
+                } else if digests[&m].contains(&o.digest) && cut {
+                    self.oracle.limit("B.removalCutAWriteAnotherMemberHeld");
                 } else if digests[&m].contains(&o.digest) {
                     self.oracle.violate(
                         step,

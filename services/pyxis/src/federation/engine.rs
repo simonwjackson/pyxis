@@ -795,7 +795,14 @@ impl Engine {
                         .iter()
                         .find(|d| d.name() == r.domain)
                         .map_or(Value::Null, |d| d.describe(&r.value));
-                    json!({ "author": r.author.to_string(), "seq": r.seq, "domain": r.domain, "key": r.key, "value": value })
+                    // `shown`: an authorized record of the key holds the same value, so the
+                    // cut takes nothing away from this core.
+                    let shown = binding
+                        .log
+                        .by_key(&r.domain, &r.key)
+                        .iter()
+                        .any(|o| o.value == r.value && binding.roster.authorized(&o.author, o.seq));
+                    json!({ "author": r.author.to_string(), "seq": r.seq, "domain": r.domain, "key": r.key, "value": value, "shown": shown })
                 })
                 .collect();
             let equivocations: Vec<Value> = binding

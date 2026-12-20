@@ -80,14 +80,14 @@ fn open(state: &AppState, auth: &AuthContext) -> Result<Vec<(RpcConflict, Seat)>
                 };
                 out.insert((domain, key), (conflict, Seat::Engine(account)));
             }
-            for (key, record) in cut_listens(state, auth, &listed)? {
-                out.entry(("listen".into(), key.clone()))
+            for ((domain, key), record) in cut_records(state, auth, &listed)? {
+                out.entry((domain.clone(), key.clone()))
                     .or_insert_with(|| {
                         (
                             RpcConflict {
-                                domain: "listen".into(),
+                                domain: domain.clone(),
                                 key: key.clone(),
-                                reason: format!("event {key}: a removed core wrote it after its removal's cut; this core keeps it as evidence and does not count it"),
+                                reason: format!("{domain} {key}: a removed core wrote it after its removal's cut; this core keeps it as evidence and does not apply it"),
                                 alternatives: Vec::new(),
                                 post_removal: None,
                             },
@@ -130,26 +130,39 @@ fn open(state: &AppState, auth: &AuthContext) -> Result<Vec<(RpcConflict, Seat)>
     Ok(out.into_values().collect())
 }
 
-/// Listens a removed core wrote past its removal's cut that this core's journal lacks
-/// (limit B, D103): the post-removal records of the engine's listing, with the event id,
-/// device and time of each. A listen this core holds anyway (projected before the removal,
-/// or sent again by its client) is not missing and is not listed.
-fn cut_listens(
+/// Writes a removed core made past its removal's cut that this core does not show (limit
+/// B, D103): the post-removal records of the engine's listing. A listen is listed when this
+/// core's journal lacks it, with its event id, device and time; a listen held anyway
+/// (projected before the removal, or sent again by its client) is not. Any other record is
+/// listed when no authorized record of its key holds the same value.
+/// A cut record with the (domain, key) it belongs to.
+type CutRecord = ((String, String), RpcPostRemovalRecord);
+
+fn cut_records(
     state: &AppState,
     auth: &AuthContext,
     listed: &Value,
-) -> Result<Vec<(String, RpcPostRemovalRecord)>, RpcFailure> {
+) -> Result<Vec<CutRecord>, RpcFailure> {
     let mut out = Vec::new();
     for entry in listed["postRemoval"].as_array().into_iter().flatten() {
-        if entry["domain"] != crate::federation::listen_domain::DOMAIN {
+        let domain = entry["domain"].as_str().unwrap_or_default().to_string();
+        let key = entry["key"].as_str().unwrap_or_default().to_string();
+        let mut record = RpcPostRemovalRecord {
+            author: entry["author"].as_str().unwrap_or_default().to_string(),
+            seq: entry["seq"]
+                .as_u64()
+                .map_or(u32::MAX, |s| u32::try_from(s).unwrap_or(u32::MAX)),
+            value: entry["value"].clone().into(),
+            event_id: None,
+            device_id: None,
+            at: None,
+        };
+        if domain != crate::federation::listen_domain::DOMAIN {
+            if entry["shown"] != true {
+                out.push(((domain, key), record));
+            }
             continue;
         }
-        let key = entry["key"].as_str().unwrap_or_default().to_string();
-        // A resolution record carries its chosen event under `resolved`.
-        let value = entry["value"].get("resolved").unwrap_or(&entry["value"]);
-        let Ok(event) = serde_json::from_value::<JournalEvent>(value.clone()) else {
-            continue;
-        };
         let held = state
             .listen
             .event(&auth.account_id, &key)
@@ -157,21 +170,19 @@ fn cut_listens(
         if held.is_some() {
             continue;
         }
-        let (device_id, at) = match event {
-            JournalEvent::TrackPlayed(e) => (Some(e.device_id), e.listened_at),
-            JournalEvent::StationSession(e) => (Some(e.device_id), e.started_at),
-            JournalEvent::Capture(e) => (e.device_id, e.captured_at),
-        };
-        let record = RpcPostRemovalRecord {
-            author: entry["author"].as_str().unwrap_or_default().to_string(),
-            seq: entry["seq"]
-                .as_u64()
-                .map_or(u32::MAX, |s| u32::try_from(s).unwrap_or(u32::MAX)),
-            event_id: key.clone(),
-            device_id,
-            at,
-        };
-        out.push((key, record));
+        // A resolution record carries its chosen event under `resolved`.
+        let value = entry["value"].get("resolved").unwrap_or(&entry["value"]);
+        if let Ok(event) = serde_json::from_value::<JournalEvent>(value.clone()) {
+            let (device_id, at) = match event {
+                JournalEvent::TrackPlayed(e) => (Some(e.device_id), e.listened_at),
+                JournalEvent::StationSession(e) => (Some(e.device_id), e.started_at),
+                JournalEvent::Capture(e) => (e.device_id, e.captured_at),
+            };
+            record.event_id = Some(key.clone());
+            record.device_id = device_id;
+            record.at = Some(at);
+        }
+        out.push(((domain, key), record));
     }
     Ok(out)
 }

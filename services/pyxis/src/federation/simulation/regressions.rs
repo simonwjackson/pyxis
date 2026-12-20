@@ -253,8 +253,37 @@ pub(super) fn a_removal_another_core_made_identically_settles() -> Plan {
     )
 }
 
+/// Limit B for a library and media write, from seed 147 (generator 3): c0 and c3 add one
+/// album apart, each imports a file, they meet and merge on c3's smaller album id, and c3
+/// goes for good. c1, which never heard of the merge, removes c3 below its records. The
+/// album settles on c0's own id, and c3's manifest is never copied. Each member must show
+/// c3's cut records in `account.conflicts.list` (D103).
+pub(super) fn a_cut_album_and_manifest_are_listed() -> Plan {
+    plan(
+        147,
+        4,
+        vec![
+            Step::AliasMerge {
+                a: 3,
+                b: 3,
+                account: 0,
+                retire: 3,
+            },
+            Step::Remove {
+                core: 1,
+                account: 0,
+                target: 3,
+            },
+        ],
+    )
+}
+
 pub(super) fn all() -> Vec<(&'static str, Plan)> {
     vec![
+        (
+            "B:a_cut_album_and_manifest_are_listed",
+            a_cut_album_and_manifest_are_listed(),
+        ),
         (
             "a_removal_another_core_made_identically_settles",
             a_removal_another_core_made_identically_settles(),

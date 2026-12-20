@@ -4955,7 +4955,7 @@
           }
         },
         "postRemoval": {
-          "description": "Writes a removed core made past the point its removal cut (partition limit B,\nD103). This core keeps them as evidence and never shows or counts them, so a listen\nlisted here is missing from this core's journal. Absent when there are none.",
+          "description": "Writes a removed core made past the point its removal cut (partition limit B,\nD103). This core keeps them as evidence and never applies them: a listen listed\nhere is missing from this core's journal, and any other value here is shown by no\nauthorized record of this key. Absent when there are none.",
           "type": [
             "array",
             "null"
@@ -5013,28 +5013,37 @@
           "format": "uint32",
           "minimum": 0
         },
+        "value": {
+          "description": "The record's value as its domain describes it.",
+          "$ref": "#/$defs/PluginValue"
+        },
         "eventId": {
-          "description": "The listen's public event id.",
-          "type": "string"
+          "description": "A listen's public event id.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "deviceId": {
-          "description": "The device that sent the listen, when the event names one.",
+          "description": "The device that sent a listen, when the event names one.",
           "type": [
             "string",
             "null"
           ]
         },
         "at": {
-          "description": "When the listen happened (`listenedAt`, a station session's `startedAt`, a\ncapture's `capturedAt`).",
-          "type": "string"
+          "description": "When a listen happened (`listenedAt`, a station session's `startedAt`, a\ncapture's `capturedAt`).",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
         "author",
         "seq",
-        "eventId",
-        "at"
+        "value"
       ]
     },
     "ConflictResolveOutcome": {

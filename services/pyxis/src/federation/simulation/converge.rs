@@ -41,6 +41,9 @@ impl World {
     pub(super) async fn check_convergence(&mut self) {
         self.check_safety().await;
         for a in 0..2 {
+            self.read_cuts(a).await;
+        }
+        for a in 0..2 {
             self.converge_listens(a).await;
             self.converge_albums(a);
             self.converge_playlists(a);
@@ -101,7 +104,7 @@ impl World {
                     self.oracle.limit("collision.listedNotImported");
                 } else if by_removed {
                     self.oracle.limit("B.removedCoresWriteKeptByStaleMember");
-                } else if self.post_removal_on(a, m, &id, &acks).await {
+                } else if self.listen_cut_shown(a, m, &id, &acks) {
                     // Limit B exactly as documented: the writer was removed, and this member
                     // holds the write as post-removal evidence (a survivor removed a gone
                     // core before it held all of its writes).
@@ -219,6 +222,11 @@ impl World {
                             self.oracle.limit("C.writeOnlyOnALostDisk");
                         } else if by_removed {
                             self.oracle.limit("B.removedCoresWriteKeptByStaleMember");
+                        } else if unseen
+                            .iter()
+                            .all(|(c, _)| self.album_cut_shown(a, m, *c, &external))
+                        {
+                            self.oracle.limit("B.removalCutAWriteAnotherMemberHeld");
                         } else {
                             self.oracle.violate(step, "editSurvivesOrListed", format!("album {external} of account {a} is gone from c{m} although an acknowledged edit was never seen by a removal: unseen {unseen:?}, adds {:?}, removals {:?}, tags {:?}", album.adds.iter().map(|x| (x.0, x.1, x.2.clone())).collect::<Vec<_>>(), album.removals, album.tags_added));
                         }
@@ -228,7 +236,9 @@ impl World {
                 if let (Some(f), true) = (&found, album.removals.is_empty()) {
                     let tags = tags_of(f);
                     for (core, at, tag) in &album.tags_added {
-                        let excused = self.lost(*core, *at) || self.removed_alive(a, core);
+                        let excused = self.lost(*core, *at)
+                            || self.removed_alive(a, core)
+                            || self.album_cut_shown(a, m, *core, &external);
                         if !album.tags_removed.contains(tag)
                             && !tags.contains(tag)
                             && !excused
@@ -245,10 +255,11 @@ impl World {
                     for (old, successor) in self.snapshot_retired(a, m) {
                         if successor.as_deref() == Some(have.as_str())
                             && old.as_str() < have.as_str()
-                            && album
-                                .adds
-                                .iter()
-                                .any(|x| x.2 == old && !self.removed_alive(a, x.0))
+                            && album.adds.iter().any(|x| {
+                                x.2 == old
+                                    && !self.removed_alive(a, x.0)
+                                    && !self.album_cut_shown(a, m, x.0, &external)
+                            })
                         {
                             self.oracle.violate(step, "converged", format!("album {external} on c{m} settled on {have}, but merged the smaller id {old} into it; adds {:?}, removals {:?}", album.adds.iter().map(|x| (x.0, x.1, x.2.clone())).collect::<Vec<_>>(), album.removals.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>()));
                         }
@@ -427,7 +438,7 @@ impl World {
                 let two_sent = entry["domain"] == "listen" && self.payloads_sent(a, key) >= 2;
                 // A release waiting for a busy or missing target is listed by design (D63).
                 let waiting = entry["domain"] == "sessions" && key.starts_with("release/");
-                // A listen only a removed core wrote past its cut (limit B, D103): real when
+                // A write only a removed core made past its cut (limit B, D103): real when
                 // every named author is a core the oracle removed.
                 let removed: BTreeSet<String> = self.oracle.ever_removed[a]
                     .iter()
@@ -435,10 +446,9 @@ impl World {
                     .collect();
                 let cut = entry["postRemoval"].as_array().is_some_and(|records| {
                     !records.is_empty()
-                        && records.iter().all(|r| {
-                            r["eventId"] == key
-                                && r["author"].as_str().is_some_and(|x| removed.contains(x))
-                        })
+                        && records
+                            .iter()
+                            .all(|r| r["author"].as_str().is_some_and(|x| removed.contains(x)))
                 });
                 if !collision && !waiting && !two_sent && !cut {
                     self.oracle.violate(
@@ -656,11 +666,9 @@ impl World {
 }
 
 impl World {
-    /// Member `m` holds a post-removal record of listen `key` by one of its writers, all
-    /// removed, and shows it to a person: `account.conflicts.list` names it with the
-    /// author, event id, device and time of an acknowledged payload (D103), and readiness
-    /// counts it under `conflicts` (D90). Internal state alone is not accepted.
-    async fn post_removal_on(
+    /// Limit B for a listen: member `m` shows listen `key` as cut, with the event id,
+    /// device and time of an acknowledged payload (D103).
+    fn listen_cut_shown(
         &self,
         a: usize,
         m: usize,
@@ -668,51 +676,27 @@ impl World {
         acks: &[super::oracle::ListenAck],
     ) -> bool {
         let writers: BTreeSet<usize> = acks.iter().map(|x| x.core).collect();
-        if writers
-            .iter()
-            .any(|c| !self.oracle.ever_removed[a].contains(c))
-        {
-            return false;
-        }
-        let nodes: BTreeSet<String> = writers.iter().map(|&c| self.node(c).to_string()).collect();
-        let local = self.accounts[a].local[&m].clone();
-        let Ok(listed) = self.cores[m]
-            .operate(json!({ "op": "conflicts", "account": local }))
-            .await
-        else {
-            return false;
-        };
-        let internal = listed["postRemoval"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|r| r["key"] == key && r["author"].as_str().is_some_and(|x| nodes.contains(x)));
-        let public = self
-            .conflicts_on(a, m)
-            .and_then(|v| v.as_array().cloned())
-            .unwrap_or_default()
-            .iter()
-            .filter(|e| e["domain"] == "listen" && e["key"] == key)
-            .flat_map(|e| e["postRemoval"].as_array().cloned().unwrap_or_default())
-            .any(|r| {
-                r["eventId"] == key
-                    && r["author"].as_str().is_some_and(|x| nodes.contains(x))
-                    && acks.iter().any(|ack| {
-                        ack.payload["deviceId"] == r["deviceId"]
-                            && ack.payload["listenedAt"] == r["at"]
-                    })
-            });
-        let Ok(ready) = self.cores[m]
-            .operate(json!({ "op": "readiness", "account": local }))
-            .await
-        else {
-            return false;
-        };
-        let visible = ready["checks"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|c| c["check"] == "conflicts" && c["count"].as_u64().is_some_and(|n| n > 0));
-        internal && public && visible
+        self.cut_shown(a, m, &writers, &|entry, r| {
+            entry["domain"] == "listen"
+                && entry["key"] == key
+                && r["eventId"] == key
+                && acks.iter().any(|ack| {
+                    ack.payload["deviceId"] == r["deviceId"] && ack.payload["listenedAt"] == r["at"]
+                })
+        })
+    }
+
+    /// Limit B for an album write: member `m` shows a cut library record of album
+    /// `external` by `writer`.
+    pub(super) fn album_cut_shown(
+        &self,
+        a: usize,
+        m: usize,
+        writer: usize,
+        external: &str,
+    ) -> bool {
+        self.cut_shown(a, m, &BTreeSet::from([writer]), &|entry, r| {
+            entry["domain"] == "library" && r["value"]["source"]["externalId"] == external
+        })
     }
 }

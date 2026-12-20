@@ -576,15 +576,17 @@ export interface RpcPostRemovalRecord {
 	author: string;
 	/** Its position in that core's log. */
 	seq: number;
-	/** The listen's public event id. */
-	eventId: string;
-	/** The device that sent the listen, when the event names one. */
+	/** The record's value as its domain describes it. */
+	value: PluginValue;
+	/** A listen's public event id. */
+	eventId?: string;
+	/** The device that sent a listen, when the event names one. */
 	deviceId?: string;
 	/**
-	 * When the listen happened (`listenedAt`, a station session's `startedAt`, a
+	 * When a listen happened (`listenedAt`, a station session's `startedAt`, a
 	 * capture's `capturedAt`).
 	 */
-	at: string;
+	at?: string;
 }
 
 /** One unresolved key of a replicated or local domain. */
@@ -600,8 +602,9 @@ export interface RpcConflict {
 	alternatives: RpcConflictAlternative[];
 	/**
 	 * Writes a removed core made past the point its removal cut (partition limit B,
-	 * D103). This core keeps them as evidence and never shows or counts them, so a listen
-	 * listed here is missing from this core's journal. Absent when there are none.
+	 * D103). This core keeps them as evidence and never applies them: a listen listed
+	 * here is missing from this core's journal, and any other value here is shown by no
+	 * authorized record of this key. Absent when there are none.
 	 */
 	postRemoval?: RpcPostRemovalRecord[];
 }

@@ -22,6 +22,7 @@ mod admin;
 mod ambient;
 mod converge;
 mod core;
+mod cut;
 mod gen;
 mod heal;
 mod media_check;
