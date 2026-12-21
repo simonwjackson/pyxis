@@ -84,7 +84,7 @@ pub struct Media {
     albums: Arc<Vec<Album>>,
     local: AtomicBool,
     tx: mpsc::UnboundedSender<Event>,
-    inhibit: tokio::sync::watch::Sender<bool>,
+    inhibit: tokio::sync::watch::Sender<inhibit::Intent>,
 }
 impl Media {
     pub fn attach(
@@ -105,21 +105,31 @@ impl Media {
             tx,
         }
     }
+    fn set_intent(&self, next: inhibit::Intent) {
+        self.inhibit.send_if_modified(|value| {
+            if *value == next {
+                return false;
+            }
+            *value = next;
+            true
+        });
+    }
     pub fn update(&self, update: &Update) {
         let event = match update {
             Update::Sessions(_, id) => {
                 self.local.store(id.is_empty(), Relaxed);
                 if !id.is_empty() {
-                    self.inhibit.send_replace(false);
+                    self.set_intent(inhibit::Intent::Remote);
                 }
                 return;
             }
             Update::Session(s) => {
-                self.inhibit.send_replace(
-                    self.local.load(Relaxed)
-                        && s.transport == Transport::Playing
-                        && !s.queue.is_empty(),
-                );
+                self.set_intent(inhibit::decide(
+                    self.local.load(Relaxed),
+                    s.transport,
+                    !s.queue.is_empty(),
+                    s.current().is_none(),
+                ));
                 Event::State(Snapshot::new(s, &self.albums, self.local.load(Relaxed)))
             }
             Update::Position(ms) => Event::Position(i64::from(*ms) * 1000),

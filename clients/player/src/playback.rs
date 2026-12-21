@@ -47,6 +47,9 @@ fn target(cursor: usize, len: usize, offset: usize) -> Option<usize> {
         .checked_add(offset)
         .filter(|i| *i < len)
 }
+fn seek_position(fraction: f32, duration: u32) -> u32 {
+    ((fraction.clamp(0., 1.) * duration as f32).round() as u32).min(duration.saturating_sub(1))
+}
 fn previous(cursor: usize, position: u32) -> usize {
     if position > 3000 {
         cursor
@@ -272,8 +275,7 @@ impl<F: Fn(Update)> Host<F> {
             }
             Control::Seek(fraction) => {
                 let duration = self.duration().filter(|d| *d > 0).ok_or(Error::Rejected)?;
-                let position_ms =
-                    ((fraction.clamp(0., 1.) * duration as f32) as u32).min(duration - 1);
+                let position_ms = seek_position(fraction, duration);
                 self.session.run(&self.client, Seek { position_ms }).await?;
                 (self.notify)(Update::Seeked(position_ms));
                 if let Some(audio) = self.audio.take() {
@@ -476,6 +478,10 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn seek_roundtrip_preserves_milliseconds() {
+        assert_eq!(seek_position(1585000. / 12000000., 12000), 1585);
+    }
     #[test]
     fn queue_offsets_are_relative_to_the_current_occurrence() {
         assert_eq!(target(0, 3, 1), Some(2));

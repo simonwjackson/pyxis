@@ -263,7 +263,7 @@ impl<F: Fn(Update)> Host<F> {
                     .filter(|&d| d > 0)
                     .ok_or(Error::Session("This track has no known duration."))?;
                 vec![Seek {
-                    position_ms: ((duration as f32 * f.clamp(0., 1.)) as u32).min(duration - 1),
+                    position_ms: seek_position(f, duration),
                 }]
             }
             Control::Next => jump(index(0)?),
