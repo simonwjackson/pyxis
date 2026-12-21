@@ -55,6 +55,18 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// Members that serve this version to this core, origin first.
+    pub fn sources(&self, me: NodeId, offer: &Offer) -> Vec<NodeId> {
+        let id = (offer.origin, offer.manifest.version.clone());
+        let mut sources = vec![offer.origin];
+        for (holder, _) in self.holders.get(&id).into_iter().flatten() {
+            if !sources.contains(holder) {
+                sources.push(*holder);
+            }
+        }
+        sources.retain(|n| *n != me && self.serves(n));
+        sources
+    }
     /// Offers this core should hold a copy of: current, from another origin.
     pub fn wanted<'a>(&'a self, me: &'a NodeId) -> impl Iterator<Item = &'a Offer> + 'a {
         self.current.values().filter(move |o| o.origin != *me)

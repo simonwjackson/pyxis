@@ -329,15 +329,8 @@ impl Engine {
         let mut wants = Vec::new();
         for offer in wanted {
             let partial = partials.join(format!("{}.partial", offer.manifest.digest));
-            let id = (offer.origin, offer.manifest.version.clone());
-            let mut sources = vec![offer.origin];
-            for (holder, _) in plan.holders.get(&id).into_iter().flatten() {
-                if !sources.contains(holder) {
-                    sources.push(*holder);
-                }
-            }
-            // A member that advertises it does not serve (D110) is never asked.
-            sources.retain(|n| *n != me && members.contains(n) && plan.serves(n));
+            let mut sources = plan.sources(me, offer);
+            sources.retain(|n| members.contains(n));
             wants.push(Want {
                 class: targets.class(
                     &offer.origin.to_string(),

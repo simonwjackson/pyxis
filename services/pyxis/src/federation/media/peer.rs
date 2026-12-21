@@ -22,7 +22,7 @@ use crate::media::peers::{PeerFetch, PeerOffer, PeerSource, PEER_PREFIX};
 use crate::media::{MediaFileStatus, PeerFile, Provenance};
 
 use super::fetch::{fetch, Fetched};
-use super::plan::{Offer, Plan};
+use super::plan::Offer;
 
 /// The engine as a peer source, dialing through `D`; registered on the media handle when
 /// the engine opens. Production dials over iroh (`Federation::start`); the federation fault
@@ -50,19 +50,6 @@ impl Engine {
         self.read(|s| s.binding_for_local(local).map(|b| b.account))
     }
 
-    /// Members that serve this version to this core, origin first.
-    fn peer_sources(&self, plan: &Plan, offer: &Offer) -> Vec<NodeId> {
-        let me = self.id();
-        let id = (offer.origin, offer.manifest.version.clone());
-        let mut sources = vec![offer.origin];
-        for (holder, _) in plan.holders.get(&id).into_iter().flatten() {
-            if !sources.contains(holder) {
-                sources.push(*holder);
-            }
-        }
-        sources.retain(|n| *n != me && plan.serves(n));
-        sources
-    }
 
     /// The best current version per track that a serving member can stream here.
     pub(crate) fn peer_offers(&self, local: &str, tracks: &[String]) -> BTreeMap<String, Offer> {
@@ -82,7 +69,7 @@ impl Engine {
             if !tracks.contains(&offer.manifest.track) {
                 continue;
             }
-            let sources = self.peer_sources(&plan, offer);
+            let sources = plan.sources(me, offer);
             if !sources.iter().any(|s| members.contains(s)) {
                 continue;
             }
@@ -124,8 +111,8 @@ impl Engine {
             return Ok(served(&offer, verified, wanted));
         }
         let mut last = String::from("no member serves it");
-        for peer in self
-            .peer_sources(&plan, &offer)
+        for peer in plan
+            .sources(self.id(), &offer)
             .into_iter()
             .filter(|p| members.contains(p))
         {
