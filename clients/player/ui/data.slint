@@ -55,6 +55,9 @@ export global Data {
     public function search(q: string) { if (!self.fx) { Core.search(q); } }
     public function set-volume(v: float) { if (!self.fx) { Core.set-volume(v); } }
 
+    // A remote command is in flight: repeat commands (play, pause, volume) wait.
+    out property <bool> busy: !self.fx && Core.session-busy;
+
     // Other sessions (never this device).
     out property <[Session]> sessions: self.fx ? More.sessions : Core.sessions;
 }

@@ -34,7 +34,7 @@ component SessionCard inherits Rectangle {
     border-color: root.tint.with-alpha(0.5);
     height: lay.preferred-height;
     ta := TouchArea {
-        enabled: root.usable && !root.current && !root.busy;
+        enabled: root.usable && !root.current;
         clicked => { root.control(); }
     }
     lay := VerticalLayout {
@@ -105,17 +105,21 @@ component SessionCard inherits Rectangle {
         // A core: bring that music here, or send this phone's music there. The two
         // buttons share a row when the card holds them, else they stack. (No `if`
         // inside a layout here: slint-viewer 1.18 panics on it in the two-column list.)
-        if root.usable && root.real && !root.narrow && root.s.title != "": HorizontalLayout {
+        if root.usable && root.real && !root.s.output && !root.narrow && root.s.title != "": HorizontalLayout {
             spacing: 8px;
             alignment: start;
-            PillButton { text: "Bring to this phone"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff(root.s.id, ""); } }
-            PillButton { text: "Send phone's music here"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff("", root.s.id); } }
+            PillButton { text: "Bring to this phone"; icon: "move"; h: 38px; clicked => { Core.handoff(root.s.id, ""); } }
+            PillButton { text: "Send phone's music here"; icon: "move"; h: 38px; clicked => { Core.handoff("", root.s.id); } }
         }
-        if root.usable && root.real && root.narrow && root.s.title != "": PillButton {
-            text: "Bring to this phone"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff(root.s.id, ""); }
+        if root.usable && root.real && !root.s.output && root.narrow && root.s.title != "": PillButton {
+            text: "Bring to this phone"; icon: "move"; h: 38px; clicked => { Core.handoff(root.s.id, ""); }
         }
-        if root.usable && root.real && (root.narrow || root.s.title == ""): PillButton {
-            text: "Send phone's music here"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff("", root.s.id); }
+        if root.usable && root.real && !root.s.output && (root.narrow || root.s.title == ""): PillButton {
+            text: "Send phone's music here"; icon: "move"; h: 38px; clicked => { Core.handoff("", root.s.id); }
+        }
+        // A speaker, idle or not: the core plays this phone's music on it (no handoff).
+        if root.usable && root.real && root.s.output: PillButton {
+            text: "Play phone's music here"; icon: "speaker"; h: 38px; enabled: !root.busy; clicked => { Core.play-on-speaker(root.s.id); }
         }
         if root.usable && !root.real: HorizontalLayout {
             spacing: 8px;
@@ -190,7 +194,7 @@ export component DevicesScreen inherits Rectangle {
                 background: root.here ? Player.album.tint.with-alpha(0.14) : (me.pressed || (Plan.pointer && me.has-hover)) ? Theme.raised-hi : Theme.raised;
                 border-width: root.here ? 1px : 0;
                 me := TouchArea {
-                    enabled: !Data.fx && !root.here && !Core.session-busy;
+                    enabled: !Data.fx && !root.here;
                     clicked => { Core.control-session(""); }
                 }
                 border-color: Player.album.tint.with-alpha(0.5);

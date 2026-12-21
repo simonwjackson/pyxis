@@ -120,7 +120,9 @@ export global Core {
     in-out property <string> controlled-session-id;
     // A pending handoff or a refusal, in plain words; empty when there is nothing to say.
     in-out property <string> session-message;
-    // True while a control or handoff request is in flight; the UI disables its buttons.
+    // True while a remote command is in flight (session-message says which, e.g.
+    // "Sending to Living Room…"). The UI then blocks repeat commands only: play, pause,
+    // volume and play-on-speaker. Device selection and navigation stay open.
     in-out property <bool> session-busy;
     // This device's own name, for its card on Devices; empty shows "This phone".
     in-out property <string> this-device-name;
@@ -128,6 +130,9 @@ export global Core {
     callback control-session(string);
     // Move the queue from source to target (empty id = this device).
     callback handoff(string /* source */, string /* target */);
+    // Play this phone's music on an output session (a Sonos speaker), by its id. The core
+    // refuses handoff to and from speakers, so output cards use this instead.
+    callback play-on-speaker(string);
     // Volume of the controlled session, 0..1.
     callback set-volume(float);
 }

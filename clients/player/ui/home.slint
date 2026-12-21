@@ -32,8 +32,8 @@ component AlbumRow inherits Flickable {
     }
 }
 
-// Recent listens on a day strip: the journal's own shape. A day starts with a dot and
-// its name on the line; the line runs on under that day's covers.
+// Recent listens on a day strip: the journal's own shape. A day starts with
+// its name in quiet text, 12 px over the covers; space alone separates the days.
 component RecentStrip inherits Flickable {
     in property <length> size;
     in property <bool> compact;
@@ -48,31 +48,20 @@ component RecentStrip inherits Flickable {
             property <bool> starts-day: i == 0 || Data.listens[i - 1].day != l.day;
             property <bool> ends-day: i == Data.listens.length - 1 || Data.listens[i + 1].day != l.day;
             spacing: 12px;
+            // The day's name over its first cover; the wider gap after a day's last
+            // cover groups the days by space alone.
             Rectangle {
-                height: 22px;
+                height: 18px;
                 width: root.size + (ends-day ? 36px : 20px);
-                Rectangle {
-                    x: 0;
-                    y: parent.height - 4px;
-                    height: 1px;
-                    width: ends-day ? root.size : parent.width;
-                    background: Theme.line;
-                }
-                if starts-day: Rectangle {
-                    x: 0;
-                    y: parent.height - 7px;
-                    width: 7px;
-                    height: 7px;
-                    border-radius: 3.5px;
-                    background: Theme.ash;
-                }
                 if starts-day: Text {
                     x: 0;
-                    y: 0;
+                    width: root.size;
                     text: l.day;
                     font-size: Theme.t-sm;
-                    font-weight: 600;
+                    font-weight: 500;
                     color: Theme.ash;
+                    vertical-alignment: center;
+                    overflow: elide;
                 }
             }
             AlbumCard {
