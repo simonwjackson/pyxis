@@ -4,6 +4,7 @@ use std::{env, fs, io::ErrorKind, os::unix::fs::PermissionsExt, path::PathBuf};
 
 #[derive(Serialize, Deserialize)]
 struct Saved {
+    name: Option<String>,
     address: String,
     token: Option<String>,
     device_id: Option<String>,
@@ -56,12 +57,16 @@ impl Device {
         let address = address.trim().to_owned();
         let saved = self.read()?.filter(|s| s.address == address);
         let mut client = Client::new(&address, saved.as_ref().and_then(|s| s.token.clone()))?;
+        if let Some(name) = saved.as_ref().and_then(|s| s.name.clone()) {
+            client.device_name = name;
+        }
         client.device_id = saved.and_then(|s| s.device_id);
         if client.token.is_none() {
             self.save(&Saved {
                 address: address.clone(),
                 token: None,
                 device_id: None,
+                name: None,
             })?;
         }
         client.sign_in(code).await?;
@@ -69,6 +74,7 @@ impl Device {
             address,
             token: client.token.clone(),
             device_id: client.device_id.clone(),
+            name: Some(client.device_name.clone()),
         })?;
         Ok(client)
     }

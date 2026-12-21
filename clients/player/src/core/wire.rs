@@ -196,5 +196,6 @@ pub struct Station {
 
 #[derive(Deserialize)]
 pub(super) struct Identity {
+    pub name: Option<String>,
     pub id: String,
 }

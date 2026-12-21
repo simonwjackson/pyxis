@@ -188,7 +188,7 @@ impl<F: Fn(Update)> Host<F> {
         }
         Ok(())
     }
-    async fn remote(&self, action: Control) -> Result<(), Error> {
+    async fn remote(&mut self, action: Control) -> Result<(), Error> {
         let s = self
             .others
             .get(&self.selected)

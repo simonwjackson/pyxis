@@ -25,6 +25,7 @@ pub(super) fn install(app: &AppWindow, view: Bridge, client: Client, albums: Arc
         let _ = tx.send(action);
     };
     let core = app.global::<Core>();
+    core.set_this_device_name(client.device_name.as_str().into());
     let select = send.clone();
     core.on_control_session(move |id| select(Control::Select(id.to_string())));
     let handoff = send.clone();

@@ -104,6 +104,7 @@ impl<T> Response<T> {
 
 #[derive(Clone)]
 pub struct Client {
+    pub device_name: String,
     pub(super) http: reqwest::Client,
     pub(super) url: Url,
     pub(super) token: Option<String>,
@@ -138,6 +139,7 @@ impl Client {
             url,
             token,
             device_id: None,
+            device_name: NAME.into(),
         })
     }
 
@@ -216,6 +218,9 @@ impl Client {
             let grant: Grant = self.call(tag, Claim { name: NAME, code }).await?;
             self.token = Some(grant.bearer_token);
             self.device_id = Some(grant.device.id);
+            if let Some(name) = grant.device.name {
+                self.device_name = name;
+            }
         }
         Ok(())
     }

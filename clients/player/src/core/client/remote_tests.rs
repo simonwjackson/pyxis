@@ -52,6 +52,7 @@ impl Player {
                 match event {
                     Update::Problem(s) => panic!("{step}: {s}"),
                     Update::Message(false, s) if !s.is_empty() => panic!("{step}: {s}"),
+                    Update::Position(0) => continue,
                     Update::Position(_) => panic!("{step}: unexpected local audio clock"),
                     _ => {}
                 }
