@@ -216,7 +216,10 @@ async fn dispatch(
         } => {
             let key = account_key(engine, &account)?;
             let evidence = super::sync::confirmation::gather(engine, dialer, key).await;
-            engine.clone().media_pull(account, evidence, to, file, dry_run).await
+            engine
+                .clone()
+                .media_pull(account, evidence, to, file, dry_run)
+                .await
         }
         Request::MediaPermit {
             account,

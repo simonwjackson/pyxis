@@ -117,6 +117,14 @@ impl Plan {
         })
     }
 
+    /// Only a current version of the same origin and track can replace an older one.
+    pub fn replacement(&self, id: &VersionId) -> Option<&VersionId> {
+        let old = self.stale.get(id)?;
+        self.current.iter().find_map(|(key, offer)| {
+            (key.0 == id.0 && offer.manifest.track == old.manifest.track).then_some(key)
+        })
+    }
+
     /// Members other than `me` that hold the version (an origin holds its own original only
     /// through its own held record).
     pub fn held_elsewhere(&self, version: &VersionId, me: &NodeId) -> bool {

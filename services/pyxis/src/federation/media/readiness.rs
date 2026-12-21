@@ -134,7 +134,11 @@ pub fn assess_with(
         match offered {
             // Superseded by a better version of the same (origin, track): nobody copies
             // it, and the current version is what keeps the track playable (D94).
-            Some(id) if plan.stale.contains_key(&id) => {
+            Some(id)
+                if plan
+                    .replacement(&id)
+                    .is_some_and(|current| plan.held_elsewhere(current, me)) =>
+            {
                 if counted.insert(id) {
                     assessment.superseded.0 += 1;
                     assessment.superseded.1 += file.bytes;

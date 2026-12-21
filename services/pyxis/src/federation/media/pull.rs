@@ -25,7 +25,11 @@ use super::readiness::OnlyHere;
 
 impl Engine {
     /// The permitted versions only this core holds, for one local account.
-    pub(crate) fn media_only_here(&self, local: &str, evidence: &Evidence) -> Result<Vec<OnlyHere>, Fault> {
+    pub(crate) fn media_only_here(
+        &self,
+        local: &str,
+        evidence: &Evidence,
+    ) -> Result<Vec<OnlyHere>, Fault> {
         let account = self
             .read(|s| s.binding_for_local(local).map(|b| b.account))
             .ok_or_else(|| format!("account '{local}' is not federated"))?;
@@ -42,7 +46,12 @@ impl Engine {
     }
 
     /// The selected only-here versions: one file, or all of them.
-    fn media_selection(&self, local: &str, file: Option<&str>, evidence: &Evidence) -> Result<Vec<OnlyHere>, Fault> {
+    fn media_selection(
+        &self,
+        local: &str,
+        file: Option<&str>,
+        evidence: &Evidence,
+    ) -> Result<Vec<OnlyHere>, Fault> {
         let all = self.media_only_here(local, evidence)?;
         match file {
             None => Ok(all),
@@ -150,10 +159,11 @@ impl Engine {
     ) -> Result<Value, Fault> {
         let worker = self.clone();
         let owned = local.clone();
-        let chosen =
-            crate::ambient::blocking(move || worker.media_selection(&owned, file.as_deref(), &evidence))
-                .await
-                .map_err(|e| e.to_string())??;
+        let chosen = crate::ambient::blocking(move || {
+            worker.media_selection(&owned, file.as_deref(), &evidence)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
         let account = self
             .read(|s| s.binding_for_local(&local).map(|b| b.account))
             .ok_or("not federated")?;

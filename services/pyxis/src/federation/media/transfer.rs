@@ -96,8 +96,12 @@ pub(crate) async fn pass<D: Dialer>(
 ) -> Result<(), Fault> {
     let mirror = engine.mirror().ok_or("no media mirror")?.clone();
     let owned = local.to_string();
-    let evidence =
-        Arc::new(crate::federation::sync::confirmation::placement(engine, dialer, account).await);
+    use crate::federation::sync::confirmation;
+    let evidence = Arc::new(if mirror.capabilities.holds_media {
+        confirmation::placement(engine, dialer, account).await
+    } else {
+        confirmation::gather(engine, dialer, account).await
+    });
     let snapshot = evidence.clone();
     let (wants, targets, mut partials) =
         blocking(engine, move |e| e.media_settle(&account, &owned, &snapshot)).await?;
@@ -126,7 +130,7 @@ pub(crate) async fn pass<D: Dialer>(
         // D112: a pinned or prefetched version may evict unprotected copies to fit.
         if short > 0 && want.class != Class::Fill {
             let (owned, wanted) = (local.to_string(), targets.clone());
-            let snapshot = evidence.clone();
+            let snapshot = confirmation::gather(engine, dialer, account).await;
             let made = blocking(engine, move |e| {
                 e.media_make_room(&account, &owned, &wanted, short, &snapshot)
             })
@@ -322,13 +326,9 @@ impl Engine {
             .collect();
         for file in files.iter().filter(|f| f.status == MediaFileStatus::Ready) {
             let Some(id) = copy_of(file) else { continue };
-            let replaced = plan.stale.get(&id).is_some_and(|old| {
-                plan.current.iter().any(|(current, offer)| {
-                    current.0 == id.0
-                        && offer.manifest.track == old.manifest.track
-                        && ready.contains(current)
-                })
-            });
+            let replaced = plan
+                .replacement(&id)
+                .is_some_and(|current| ready.contains(current));
             if plan.withdrawn.contains(&id)
                 || (replaced && evidence.can_release(&plan, &id, me))
                 || !mirror.intact(file)
