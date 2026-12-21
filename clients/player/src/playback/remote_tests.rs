@@ -76,8 +76,21 @@ async fn remote_probe_queue_copy() {
     assert!(host.session.transport == Transport::Playing);
     while let Some(result) = host.sends.join_next().await {
         let copy = result.unwrap().unwrap();
+        if copy.is_some() {
+            // An output's Play reply follows its commit. For this device host
+            // wait for the real commit before issuing a revision-bound Seek.
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while peer.own_session().await.unwrap().unwrap().transport != Transport::Playing {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .unwrap();
+        }
         host.finish_send(Ok(copy)).await;
     }
+    assert!(std::iter::from_fn(|| updates.try_recv().ok())
+        .any(|e| matches!(e, Update::Message(false, text) if text.is_empty())));
     assert!(host.session.transport == Transport::Paused);
     assert_eq!(host.selected, dest.id);
     let local = host.client.own_session().await.unwrap().unwrap();
