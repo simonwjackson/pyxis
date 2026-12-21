@@ -101,8 +101,13 @@ everything provider-shaped lives at the edge behind a plugin protocol.
   session-view, collision and listen-limit-B groups; these remain:
   - Restore: closed by lanes (D120–D122) and per-start tag dots (D123). A core restored
     from an older disk no longer writes at positions its peers hold, and no longer
-    reissues a tag dot. Seed 31367 (a session created after the restore, never viewed by
-    the others) is checked in the U81 campaign.
+    reissues a tag dot. Over seeds 0–9999 and 30000–31999 (U81) seeds 537, 1597, 2046,
+    6533, 7385, 30540 and 31330 pass; no `editSurvivesOrListed` failure is left. Seed 31367
+    now fails on readiness only (a listen acknowledged after the restore, said ready while
+    held nowhere else): open. Seed 31276 (crashes and a corrupted holder, no restore) fails
+    `permittedMediaReachesMembers`; it passed on 4cc0ffd, inferred to be the open media
+    group below, reached because each start draws its lane from the seeded randomness and
+    shifts that core's later draws.
   - A restored origin's manifest outlives its bytes (seed 7190; same family as seed 557
     below): peers list the track `atFetch` while the origin answers `notHeld`, so a track
     listed as playable answers 502. Reporting is wrong; the bytes were already lost with
@@ -2890,8 +2895,10 @@ reads as lane zero; a fork at one (author, lane, seq) is kept, listed and passed
 `restored_disk_hears_a_stale_member_first` passes without it (it fails on 1301830 once
 the allowance is removed).
 
-**Verification:** `cargo test -p pyxis --lib federation::` on aka; the campaign over
-seeds 0–9999 and 20000–21999 reports no G.
+**Verification:** `cargo test -p pyxis --lib federation::` on aka; every
+`tests/federation_*.rs` three times; the campaign over seeds 0–9999 and 30000–31999:
+101 failing seeds against 107 on 4cc0ffd, G 0 against 21, `editSurvivesOrListed` 0
+failing seeds against 5, `converged` 1 against 3.
 
 ### Later federation stages (not scheduled)
 
