@@ -96,13 +96,17 @@ pub enum Expression {
 }
 
 #[derive(Serialize)]
-pub(super) struct JournalRequest {
+pub(super) struct JournalRequest<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<&'a str>,
     pub kinds: [&'static str; 1],
     pub limit: u32,
 }
 
 #[derive(Deserialize)]
 pub(super) struct Journal {
+    #[serde(rename = "nextCursor")]
+    pub next_cursor: Option<String>,
     pub events: Vec<Event>,
 }
 

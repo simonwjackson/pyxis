@@ -186,14 +186,29 @@ impl Client {
     }
 
     pub async fn listens(&self) -> Result<Vec<Event>> {
-        let request = JournalRequest {
-            kinds: ["trackPlayed"],
-            limit: 100,
-        };
-        Ok(self
-            .call::<Journal>("listen.journal.list", request)
-            .await?
-            .events)
+        let mut events = Vec::new();
+        let mut cursor = None;
+        // Recent history only. A continuation can contain the rest of the same day.
+        while events.len() < 100 {
+            let request = JournalRequest {
+                kinds: ["trackPlayed"],
+                cursor: cursor.as_deref(),
+                limit: 50,
+            };
+            let page: Journal = self.call("listen.journal.list", request).await?;
+            if page.events.is_empty() {
+                break;
+            }
+            events.extend(page.events);
+            if page.next_cursor.is_none() {
+                break;
+            }
+            if cursor == page.next_cursor {
+                return Err(Error::Defect);
+            }
+            cursor = page.next_cursor;
+        }
+        Ok(events)
     }
 
     pub async fn search(&self, query: &str) -> Result<Search> {

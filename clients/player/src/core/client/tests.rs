@@ -88,4 +88,28 @@ async fn connect_claim_seed_and_list() {
     }
     device.forget().unwrap();
     assert!(!path.exists());
+    if let Ok(copy) = std::env::var("PYXIS_LIBRARY_COPY_CORE") {
+        assert_eq!(copy, "http://127.0.0.1:4590");
+        let library = device.connect(&copy, None).await.unwrap();
+        let albums = library.albums().await.unwrap();
+        let all: Vec<Album> = library.call("library.albums.list", Empty {}).await.unwrap();
+        assert_eq!(albums.len(), all.len());
+        assert!(albums.len() > 100);
+        let detail = albums.iter().find(|a| !a.tracks.is_empty()).unwrap();
+        assert!(!detail.tracks[0].title.is_empty());
+        let shelves = library.shelves().await.unwrap();
+        let listens = library.listens().await.unwrap();
+        assert!(matches!(library.stations().await, Err(Error::NoSources)));
+        assert!(matches!(
+            library.search("Rain").await,
+            Err(Error::NoSources)
+        ));
+        eprintln!(
+            "dev copy: {} albums, {} tracks on selected album, {} shelves, {} recent listens",
+            albums.len(),
+            detail.tracks.len(),
+            shelves.len(),
+            listens.len()
+        );
+    }
 }
