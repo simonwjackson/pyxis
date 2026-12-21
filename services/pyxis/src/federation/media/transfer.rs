@@ -283,59 +283,56 @@ impl Engine {
                 }
             }
         }
-        if !mirror.capabilities.holds_media {
-            // D110: copy nothing; keep only what this core originates. A copy goes only when
-            // another member holds that version, so turning this off never loses the last one.
-            for file in files.iter().filter(|f| f.status == MediaFileStatus::Ready) {
-                let Provenance::Mirror { origin } = &file.provenance else {
-                    continue;
-                };
-                let held_elsewhere = origin
-                    .parse()
-                    .ok()
-                    .zip(file.mirror_version.clone())
-                    .is_some_and(|id| evidence.can_release(&plan, &id, me));
-                if held_elsewhere {
-                    self.release_copy(account, local, &file.id)?;
-                }
-            }
-            return Ok((Vec::new(), Targets::default(), 0));
-        }
-        // Bytes of copies whose release was signed but not finished (a crash between the
-        // steps) go now.
+        // Withdrawal and interrupted release apply even on a non-holder.
         mirror
             .media
             .finish_releases(&local_id)
             .map_err(|e| e.to_string())?;
-        let targets = self.media_targets(local);
-        let copy_of = |file: &crate::media::HeldFile| -> Option<VersionId> {
-            let Provenance::Mirror { origin } = &file.provenance else {
-                return None;
-            };
-            Some((origin.parse().ok()?, file.mirror_version.clone()?))
-        };
-        let ready: BTreeSet<VersionId> = files
-            .iter()
-            .filter(|f| {
-                f.status == MediaFileStatus::Ready
-                    && f.playable
-                    && matches!(f.provenance, Provenance::Mirror { .. })
-                    && mirror.intact(f)
-            })
-            .filter_map(copy_of)
-            .collect();
+        let mut ready = BTreeSet::new();
+        let mut retry = BTreeSet::new();
+        let mut copies = Vec::new();
         for file in files.iter().filter(|f| f.status == MediaFileStatus::Ready) {
-            let Some(id) = copy_of(file) else { continue };
+            let Provenance::Mirror { origin } = &file.provenance else {
+                continue;
+            };
+            let Some(id): Option<VersionId> = origin.parse().ok().zip(file.mirror_version.clone())
+            else {
+                continue;
+            };
+            if plan.withdrawn.contains(&id) {
+                self.release_copy(account, local, &file.id)?;
+                continue;
+            }
+            match mirror.intact(file) {
+                Ok(false) => self.release_copy(account, local, &file.id)?,
+                Ok(true) => {
+                    if file.playable {
+                        ready.insert(id.clone());
+                    }
+                    copies.push((id, &file.id));
+                }
+                // Missing paths can be refilled. Never overwrite unreadable bytes.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(_) => {
+                    retry.insert(id);
+                }
+            }
+        }
+        for (id, file) in copies {
             let replaced = plan
                 .replacement(&id)
                 .is_some_and(|current| ready.contains(current));
-            if plan.withdrawn.contains(&id)
-                || (replaced && evidence.can_release(&plan, &id, me))
-                || !mirror.intact(file)
+            if (!mirror.capabilities.holds_media || replaced)
+                && evidence.can_release(&plan, &id, me)
             {
-                self.release_copy(account, local, &file.id)?;
+                self.release_copy(account, local, file)?;
             }
         }
+        if !mirror.capabilities.holds_media {
+            return Ok((Vec::new(), Targets::default(), 0));
+        }
+        let targets = self.media_targets(local);
+        ready.extend(retry);
         let partials = mirror.media.mirror_partials(&local_id);
         std::fs::create_dir_all(&partials).map_err(|e| e.to_string())?;
         let wanted: Vec<&Offer> = plan
@@ -394,9 +391,10 @@ impl Engine {
         let mirror = self.mirror().ok_or("no media mirror")?;
         let local_id = AccountId::new(local);
         let manifest = &offer.manifest;
-        if partial.exists() {
-            let intact = partial.metadata().is_ok_and(|m| m.len() == manifest.bytes)
-                && crate::media::store::checksum(partial).is_ok_and(|d| d == manifest.digest);
+        if partial.try_exists().map_err(|e| e.to_string())? {
+            let intact =
+                crate::media::store::matches_digest(partial, &manifest.digest, manifest.bytes)
+                    .map_err(|e| e.to_string())?;
             if !intact {
                 let _ = std::fs::remove_file(partial);
                 if let Some(peer) = from {
@@ -461,6 +459,7 @@ impl Engine {
                         origin: origin.clone(),
                     });
             if older
+                && mirror.intact(&file).is_ok()
                 && file.mirror_version.as_ref().is_some_and(|version| {
                     evidence.is_some_and(|e| {
                         e.can_release(&now, &(offer.origin, version.clone()), self.id())
@@ -474,4 +473,3 @@ impl Engine {
         Ok(())
     }
 }
-

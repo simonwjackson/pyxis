@@ -113,7 +113,9 @@ impl Engine {
         let verified = partials.join(format!("{digest}.verified"));
         let lock = mirror.partial_lock(digest);
         let _held = lock.lock().await;
-        if verified_async(verified.clone(), digest.clone(), offer.manifest.bytes).await {
+        if verified.try_exists().map_err(|e| e.to_string())?
+            && verified_async(verified.clone(), digest.clone(), offer.manifest.bytes).await?
+        {
             return Ok(served(&offer, verified, wanted));
         }
         let mut last = String::from("no member serves it");
@@ -148,7 +150,7 @@ impl Engine {
                     continue;
                 }
             };
-            if !verified_async(partial.clone(), digest.clone(), offer.manifest.bytes).await {
+            if !verified_async(partial.clone(), digest.clone(), offer.manifest.bytes).await? {
                 let _ = std::fs::remove_file(&partial);
                 if let Some(source) = source {
                     mirror.reject(source, &offer.manifest.version, "digest");
@@ -243,22 +245,11 @@ fn served(offer: &Offer, path: PathBuf, wanted: String) -> PeerFile {
     }
 }
 
-/// [`verified_file`] on the blocking pool.
-async fn verified_async(path: PathBuf, digest: String, bytes: u64) -> bool {
-    crate::ambient::blocking(move || verified_file(&path, &digest, bytes))
+async fn verified_async(path: PathBuf, digest: String, bytes: u64) -> Result<bool, String> {
+    crate::ambient::blocking(move || crate::media::store::matches_digest(&path, &digest, bytes))
         .await
-        .unwrap_or(false)
-}
-
-/// A file of exactly the manifest's length whose blake3 is the signed digest.
-fn verified_file(path: &std::path::Path, digest: &str, bytes: u64) -> bool {
-    let Ok(metadata) = std::fs::metadata(path) else {
-        return false;
-    };
-    if metadata.len() != bytes {
-        return false;
-    }
-    crate::media::store::checksum(path).is_ok_and(|value| value == digest)
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 impl<D: Dialer> PeerSource for EnginePeers<D> {

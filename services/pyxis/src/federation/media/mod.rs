@@ -70,31 +70,28 @@ pub struct MediaMirror {
 impl MediaMirror {
     /// A playable candidate can outlive a damaged mirror file. Hash on first use
     /// and whenever its inode or change time changes, not on every pass.
-    pub(crate) fn intact(&self, file: &HeldFile) -> bool {
+    pub(crate) fn intact(&self, file: &HeldFile) -> std::io::Result<bool> {
         use std::os::unix::fs::MetadataExt;
-        let Ok(meta) = file.absolute_path.metadata() else {
-            return false;
-        };
-        if meta.len() != file.bytes {
-            return false;
-        }
+        let meta = file.absolute_path.metadata()?;
         let stamp = (
             meta.ino(),
             meta.ctime(),
             meta.ctime_nsec(),
             file.checksum.clone(),
         );
-        if self.verified.lock().unwrap().get(&file.absolute_path) == Some(&stamp) {
-            return true;
+        if meta.len() == file.bytes
+            && self.verified.lock().unwrap().get(&file.absolute_path) == Some(&stamp)
+        {
+            return Ok(true);
         }
-        if !crate::media::store::checksum(&file.absolute_path).is_ok_and(|d| d == file.checksum) {
-            return false;
+        if !crate::media::store::matches_digest(&file.absolute_path, &file.checksum, file.bytes)? {
+            return Ok(false);
         }
         self.verified
             .lock()
             .unwrap()
             .insert(file.absolute_path.clone(), stamp);
-        true
+        Ok(true)
     }
     /// `dir` is the federation directory, where the advertised generation is kept.
     pub fn new(media: Media, capabilities: config::Capabilities, dir: &std::path::Path) -> Self {

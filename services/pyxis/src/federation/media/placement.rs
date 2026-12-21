@@ -206,7 +206,9 @@ impl Engine {
                 .parse::<NodeId>()
                 .ok()
                 .zip(file.mirror_version.clone())
-                .is_some_and(|id| evidence.can_release(&plan, &id, me))
+                .is_some_and(|id| {
+                    evidence.can_release(&plan, &id, me) && mirror.intact(file).is_ok()
+                })
         };
         let Some(chosen) = evictions(&files, targets, held_elsewhere, need) else {
             return Ok(false);

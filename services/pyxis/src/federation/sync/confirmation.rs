@@ -181,7 +181,7 @@ impl Evidence {
                     && f.playable
                     && (crate::federation::media::own_offer(f)
                         || matches!(f.provenance, crate::media::Provenance::Mirror { .. }))
-                    && mirror.intact(f)
+                    && mirror.intact(f).unwrap_or(false)
             })
             .map(|f| f.checksum.clone())
             .collect();

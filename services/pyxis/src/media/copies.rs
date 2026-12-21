@@ -21,8 +21,8 @@ use super::candidates::{CandidateLocation, CandidateRepository, LocalFileCandida
 use super::fidelity::Fidelity;
 use super::provenance::{Provenance, Replication};
 use super::store::{
-    checksum, now, safe_extension, safe_segment, LocalMediaStore, MediaFileRecord, MediaFileStatus,
-    MediaStoreError,
+    matches_digest, now, safe_extension, safe_segment, LocalMediaStore, MediaFileRecord,
+    MediaFileStatus, MediaStoreError,
 };
 use super::MediaError;
 
@@ -206,8 +206,8 @@ pub(super) fn publish(
                 .map_err(MediaStoreError::from)?;
         }
     }
-    let intact = target.metadata().is_ok_and(|m| m.len() == input.bytes)
-        && checksum(&target).is_ok_and(|value| value == input.digest);
+    let intact =
+        matches_digest(&target, &input.digest, input.bytes).map_err(MediaStoreError::from)?;
     if !intact {
         let _ = fs::remove_file(&target);
         return Err(MediaStoreError::Io(std::io::Error::new(

@@ -476,3 +476,37 @@ fn checksum_mismatch_quarantines_the_file_instead_of_serving_it() {
     assert!(!imported.absolute_path.exists());
     assert!(media.quarantine_path(&imported.media_file_id).exists());
 }
+
+#[test]
+fn review_unreadable_original_is_not_quarantined() {
+    let (dir, media, account) = setup();
+    let source = dir.path().join("track.flac");
+    fs::write(&source, b"original audio").unwrap();
+    let imported = media
+        .import_local_candidate(
+            &account,
+            "track-1",
+            &source,
+            LocalCandidateInput::lossless("flac", false),
+            "device-a",
+        )
+        .unwrap();
+    let path = &imported.absolute_path;
+    let saved = path.with_extension("saved");
+    fs::rename(path, &saved).unwrap();
+    std::os::unix::fs::symlink(path, path).unwrap();
+    let resolve = || {
+        media
+            .resolve(&account, "track-1", &BTreeSet::new())
+            .unwrap()
+    };
+    assert_eq!(resolve(), ResolveOutcome::Unavailable);
+    assert_eq!(
+        media
+            .local_status(&account, &imported.media_file_id)
+            .unwrap(),
+        Some(MediaFileStatus::Ready)
+    );
+    fs::rename(saved, path).unwrap();
+    assert_ne!(resolve(), ResolveOutcome::Unavailable);
+}

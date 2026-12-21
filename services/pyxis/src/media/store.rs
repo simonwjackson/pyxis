@@ -265,10 +265,13 @@ impl LocalMediaStore {
             return Ok(None);
         }
         let path = self.root.join(&record.path);
-        let matches = path.is_file() && checksum(&path).is_ok_and(|value| value == record.checksum);
-        if !matches {
-            self.quarantine(account, &mut record)?;
-            return Ok(None);
+        match matches_digest(&path, &record.checksum, record.bytes) {
+            Ok(true) => (),
+            Ok(false) => {
+                self.quarantine(account, &mut record)?;
+                return Ok(None);
+            }
+            Err(_) => return Ok(None),
         }
 
         record.last_accessed_at = now();
@@ -473,6 +476,22 @@ impl LocalMediaStore {
             .put(schema::MEDIA_FILES, account, &record.id, record)?;
         Ok(())
     }
+}
+
+/// Only a completed hash can establish corruption. A matching digest with a
+/// conflicting length indicates inconsistent metadata, not disposable bytes.
+pub(crate) fn matches_digest(path: &Path, digest: &str, bytes: u64) -> std::io::Result<bool> {
+    let metadata = path.metadata()?;
+    if !metadata.is_file() {
+        return Err(std::io::Error::other("expected a regular media file"));
+    }
+    if checksum(path)? != digest {
+        return Ok(false);
+    }
+    if metadata.len() != bytes {
+        return Err(std::io::Error::other("media length disagrees with digest"));
+    }
+    Ok(true)
 }
 
 pub(crate) fn checksum(path: &Path) -> Result<String, std::io::Error> {
