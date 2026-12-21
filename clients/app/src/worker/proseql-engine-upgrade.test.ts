@@ -268,7 +268,7 @@ test("a schema 8 reopen upgrades without losing pending writes and stores no mar
   expect(pending).toHaveLength(2)
   await seeded.close()
   const upgraded = await open(cells)
-  expect(upgraded.report).toMatchObject({ reason: "migrated", fromVersion: 8, version: 10 })
+  expect(upgraded.report).toMatchObject({ reason: "migrated", fromVersion: 8, version: 9 })
   expect(await upgraded.outbox()).toEqual(pending)
   expect(await upgraded.session(playing.id)).toMatchObject({
     transport: RpcTransport.Playing,

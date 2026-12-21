@@ -51,7 +51,7 @@ describe.skipIf(!HAVE_PYXIS)("a client whose core is retired", () => {
 
     // The worker, bound to A.
     const cells = new Map<string, string>()
-    let worker = await open(cells, undefined, {}, 9)
+    let worker = await open(cells)
     await worker.writeSettings({
       accountId: phone.account.id,
       accountName: phone.account.name,
@@ -146,7 +146,7 @@ describe.skipIf(!HAVE_PYXIS)("a client whose core is retired", () => {
       federatedAccount: expect.stringMatching(/^[0-9a-f]{64}$/),
       albumBaseline: true,
     })
-    expect(worker.report).toMatchObject({ reason: "migrated", fromVersion: 9, version: 10 })
+    expect(worker.report).toMatchObject({ reason: "opened", version: 9 })
     const onSurvivor = () =>
       createWorkerRpc({ origin: settings.coreOrigin ?? "", token: settings.bearerToken ?? "" })
     const drained = await sync(worker, onSurvivor())

@@ -223,7 +223,7 @@ describe("schema versions", () => {
 
     const upgraded = await openWorkerDatabase({ engine })
 
-    expect(upgraded.report).toMatchObject({ reason: "migrated", fromVersion: 2, version: 10 })
+    expect(upgraded.report).toMatchObject({ reason: "migrated", fromVersion: 2, version: 9 })
     expect(await upgraded.albums()).toHaveLength(1)
     expect((await upgraded.settings()).bearerToken).toBe("token")
   })
