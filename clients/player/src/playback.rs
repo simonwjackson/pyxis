@@ -49,6 +49,7 @@ struct Host<F> {
     albums: Arc<Vec<Album>>,
     session: Session,
     audio: Option<Audio>,
+    stream: Option<(String, crate::core::Stream)>,
     device: Option<Device>,
     played: u32,
     notify: F,
@@ -84,9 +85,12 @@ impl<F: Fn(Update)> Host<F> {
                 let Some(device) = self.device.as_mut() else {
                     return;
                 };
+                if !self.stream.as_ref().is_some_and(|(key, _)| key == id) {
+                    self.stream = Some((id.to_owned(), self.client.stream(id)));
+                }
                 self.audio = Audio::start(
                     device,
-                    self.client.stream(id),
+                    self.stream.as_ref().unwrap().1.clone(),
                     self.session.position_ms,
                     1.,
                     false,
@@ -100,6 +104,7 @@ impl<F: Fn(Update)> Host<F> {
         (self.notify)(Update::Session(self.session.clone()));
     }
     fn close(&mut self, completed: bool) {
+        self.stream = None;
         let elapsed = self.audio.take().map_or(0, |a| a.elapsed());
         let played_ms = std::mem::take(&mut self.played).saturating_add(elapsed);
         let Some(id) = self.session.current() else {
@@ -373,6 +378,7 @@ pub async fn run(
         albums,
         session,
         audio: None,
+        stream: None,
         device: None,
         played: 0,
         notify,

@@ -121,7 +121,7 @@ async fn output_probe() {
         return;
     }
     let _ = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
+        .with_env_filter("info,pyxis_player=debug")
         .try_init();
     use crate::{
         audio::{Audio, Status},

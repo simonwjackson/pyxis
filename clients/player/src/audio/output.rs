@@ -12,6 +12,7 @@ use std::{
     thread::sleep,
     time::Duration,
 };
+const PREBUFFER_SECONDS: u32 = 2;
 type Frame = [f32; 2];
 struct Source {
     rx: Consumer<Frame>,
@@ -52,7 +53,7 @@ impl Device {
     }
     pub(super) fn attach(&mut self, state: Arc<State>) -> Result<Output, ()> {
         let rate = self.rate;
-        let (tx, rx) = RingBuffer::new(rate as usize);
+        let (tx, rx) = RingBuffer::new((rate * (PREBUFFER_SECONDS + 1)) as usize);
         state.rate.store(rate, Relaxed);
         self.input
             .push(Source {
@@ -177,7 +178,8 @@ impl Output {
             sleep(Duration::from_millis(4));
         }
         self.queued += 1;
-        if self.queued == u64::from(self.rate) / 8 {
+        if self.queued == u64::from(self.rate) * u64::from(PREBUFFER_SECONDS) {
+            tracing::debug!(frames = self.queued, "prebuffer ready");
             self.state.ready.store(true, Relaxed);
         }
         Ok(())
