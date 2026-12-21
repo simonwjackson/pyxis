@@ -14,6 +14,8 @@ rsync -a --delete "$here/Cargo.toml" "$here/build.rs" "$here/src" "$host:pyxis-u
 ssh "$host" bash -s <<'EOF'
 set -euo pipefail
 cd ~/pyxis-ui/crate
+# An rsynced edit may predate the previous Cargo fingerprint on the viewer.
+touch src/main.rs
 pkgs="nixpkgs#cargo nixpkgs#rustc nixpkgs#gcc nixpkgs#pkg-config nixpkgs#cmake nixpkgs#rustfmt nixpkgs#alsa-lib.dev nixpkgs#libopus.dev nixpkgs#fontconfig.dev nixpkgs#freetype.dev nixpkgs#libxkbcommon.dev nixpkgs#wayland.dev"
 export PKG_CONFIG_PATH=$(nix build --no-link --print-out-paths nixpkgs#fontconfig.dev nixpkgs#freetype.dev nixpkgs#libxkbcommon.dev nixpkgs#wayland.dev nixpkgs#expat.dev nixpkgs#libpng.dev nixpkgs#zlib.dev nixpkgs#bzip2.dev nixpkgs#brotli.dev nixpkgs#alsa-lib.dev nixpkgs#libopus.dev | sed 's|$|/lib/pkgconfig|' | paste -sd:)
 PYXIS_UI_MAIN=$HOME/pyxis-ui/ui/main.slint SLINT_LIVE_PREVIEW=1 \
