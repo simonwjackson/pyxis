@@ -475,7 +475,7 @@ impl LocalMediaStore {
     }
 }
 
-pub(super) fn checksum(path: &Path) -> Result<String, std::io::Error> {
+pub(crate) fn checksum(path: &Path) -> Result<String, std::io::Error> {
     let mut file = File::open(path)?;
     let mut hasher = blake3::Hasher::new();
     let mut buffer = [0_u8; 64 * 1024];

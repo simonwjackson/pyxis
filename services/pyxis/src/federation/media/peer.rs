@@ -258,11 +258,7 @@ fn verified_file(path: &std::path::Path, digest: &str, bytes: u64) -> bool {
     if metadata.len() != bytes {
         return false;
     }
-    let mut hasher = blake3::Hasher::new();
-    std::fs::File::open(path)
-        .and_then(|mut file| std::io::copy(&mut file, &mut hasher))
-        .is_ok()
-        && hasher.finalize().to_hex().as_str() == digest
+    crate::media::store::checksum(path).is_ok_and(|value| value == digest)
 }
 
 impl<D: Dialer> PeerSource for EnginePeers<D> {

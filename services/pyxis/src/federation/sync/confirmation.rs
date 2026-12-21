@@ -50,7 +50,7 @@ pub(super) async fn answer(
                     && file.playable
                     && (crate::federation::media::own_offer(&file)
                         || matches!(file.provenance, crate::media::Provenance::Mirror { .. }))
-                    && crate::federation::media::transfer::blake3_file(&file.absolute_path)
+                    && crate::media::store::checksum(&file.absolute_path)
                         .is_ok_and(|d| d == file.checksum)
                 {
                     digests.insert(file.checksum);

@@ -87,7 +87,7 @@ impl MediaMirror {
         if self.verified.lock().unwrap().get(&file.absolute_path) == Some(&stamp) {
             return true;
         }
-        if !transfer::blake3_file(&file.absolute_path).is_ok_and(|d| d == file.checksum) {
+        if !crate::media::store::checksum(&file.absolute_path).is_ok_and(|d| d == file.checksum) {
             return false;
         }
         self.verified

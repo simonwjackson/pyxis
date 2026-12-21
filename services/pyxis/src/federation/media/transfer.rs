@@ -396,7 +396,7 @@ impl Engine {
         let manifest = &offer.manifest;
         if partial.exists() {
             let intact = partial.metadata().is_ok_and(|m| m.len() == manifest.bytes)
-                && blake3_file(partial).is_ok_and(|d| d == manifest.digest);
+                && crate::media::store::checksum(partial).is_ok_and(|d| d == manifest.digest);
             if !intact {
                 let _ = std::fs::remove_file(partial);
                 if let Some(peer) = from {
@@ -475,9 +475,3 @@ impl Engine {
     }
 }
 
-pub(crate) fn blake3_file(path: &std::path::Path) -> std::io::Result<String> {
-    let mut hasher = blake3::Hasher::new();
-    let mut file = std::fs::File::open(path)?;
-    std::io::copy(&mut file, &mut hasher)?;
-    Ok(hasher.finalize().to_hex().to_string())
-}
