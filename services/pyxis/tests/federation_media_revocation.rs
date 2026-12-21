@@ -210,3 +210,34 @@ async fn review_metadata_error_preserves_copy_until_retry() {
     std::fs::rename(saved, path).unwrap();
     assert_eq!(play(&b, ACCOUNT, "own", None).await.body, audio(16384, 7));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn review_unreadable_preferred_original_still_blocks_retirement() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (mut a, b, old) = copied().await;
+    eventually("a counts the peer's older copy", || async {
+        check(&readiness(&a, ACCOUNT).await, "unreplicatedPermittedBytes")["ok"] == true
+    })
+    .await;
+    a.kill();
+    let new = seed(&a, ACCOUNT, &[], &[Seed::own("own", &audio(32768, 8))]).remove(0);
+    assert!(new > old, "equal fidelity ranks by version id");
+    let path = a.state_dir().join(format!("media/{ACCOUNT}/{new}.flac"));
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(std::fs::File::open(&path).is_err());
+    a.start().await;
+    eventually("b sees both versions", || async {
+        media(&b, ACCOUNT).await["stale"] == 1
+    })
+    .await;
+    let report = readiness(&a, ACCOUNT).await;
+    let risk = check(&report, "unreplicatedPermittedBytes");
+    assert_eq!(risk["ok"], false, "{report}");
+    assert_eq!(risk["versions"], 1, "{report}");
+    assert_eq!(risk["files"][0]["version"], new);
+    assert_eq!(risk["fallback"], json!([]));
+    let peer = media(&b, ACCOUNT).await;
+    assert_eq!(peer["fallback"], json!([]), "{peer}");
+    assert_eq!(peer["wanted"][0]["version"], new);
+}

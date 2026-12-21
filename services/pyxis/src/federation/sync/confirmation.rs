@@ -18,6 +18,8 @@ pub(crate) struct Confirmation {
     pub epoch: Lane,
     pub held: BTreeMap<LogId, u64>,
     pub digests: BTreeSet<String>,
+    // Required: an older reply cannot distinguish read failures from absent files.
+    unreadable: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -29,18 +31,22 @@ pub(crate) struct Evidence {
 fn census(
     files: Vec<HeldFile>,
     verify: impl Fn(&HeldFile) -> std::io::Result<bool>,
-) -> BTreeSet<String> {
-    files
-        .into_iter()
-        .filter(|f| {
-            f.status == MediaFileStatus::Ready
-                && f.playable
-                && (crate::federation::media::own_offer(f)
-                    || matches!(f.provenance, crate::media::Provenance::Mirror { .. }))
-                && verify(f).unwrap_or(false)
-        })
-        .map(|f| f.checksum)
-        .collect()
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut verified = BTreeSet::new();
+    let mut unreadable = BTreeSet::new();
+    for file in files.into_iter().filter(|f| {
+        f.status == MediaFileStatus::Ready
+            && f.playable
+            && (crate::federation::media::own_offer(f)
+                || matches!(f.provenance, crate::media::Provenance::Mirror { .. }))
+    }) {
+        match verify(&file) {
+            Ok(true) => verified.insert(file.checksum),
+            Ok(false) => continue,
+            Err(_) => unreadable.insert(file.checksum),
+        };
+    }
+    (verified, unreadable)
 }
 
 pub(super) async fn answer(
@@ -60,13 +66,13 @@ pub(super) async fn answer(
                     .map(|b| (AccountId::new(&b.local), b.log.held()))
             })
             .ok_or("unknown account")?;
-        let digests = if let Some(mirror) = worker.mirror() {
+        let (digests, unreadable) = if let Some(mirror) = worker.mirror() {
             let files = mirror.media.held_files(&local).map_err(|e| e.to_string())?;
             census(files, |file| {
                 crate::media::store::matches_digest(&file.absolute_path, &file.checksum, file.bytes)
             })
         } else {
-            BTreeSet::new()
+            Default::default()
         };
         Ok::<_, String>(Confirmation {
             account,
@@ -74,6 +80,7 @@ pub(super) async fn answer(
             epoch: worker.writer.lane(),
             held,
             digests,
+            unreadable,
         })
     })
     .await
@@ -185,10 +192,13 @@ impl Evidence {
         let Ok(files) = mirror.media.held_files(&local) else {
             return;
         };
-        let local = census(files, |file| mirror.intact(file));
+        let (local, mut unreadable) = census(files, |file| mirror.intact(file));
         live.insert(engine.id(), local);
         if members.iter().all(|m| live.contains_key(&m.id)) {
-            plan.select_live(&live);
+            for reply in self.current.values() {
+                unreadable.extend(reply.unreadable.iter().cloned());
+            }
+            plan.select_live(&live, &unreadable);
         }
     }
 }

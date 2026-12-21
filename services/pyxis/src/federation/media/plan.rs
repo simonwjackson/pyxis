@@ -59,7 +59,12 @@ pub struct Plan {
 impl Plan {
     /// Only a complete live census may displace the signed preferred version.
     /// This changes one pass, never the signed ordering of the next one.
-    pub fn select_live(&mut self, live: &BTreeMap<NodeId, BTreeSet<String>>) {
+    /// An unreadable preferred file prevents fallback but proves no custody.
+    pub fn select_live(
+        &mut self,
+        live: &BTreeMap<NodeId, BTreeSet<String>>,
+        unreadable: &BTreeSet<String>,
+    ) {
         let held = |id: &VersionId| {
             self.holders.get(id).is_some_and(|claims| {
                 claims.iter().any(|(node, h)| {
@@ -70,7 +75,7 @@ impl Plan {
         };
         let mut replace = Vec::new();
         for (id, preferred) in &self.current {
-            if held(id) {
+            if held(id) || unreadable.contains(&preferred.manifest.digest) {
                 continue;
             }
             let fallback = self

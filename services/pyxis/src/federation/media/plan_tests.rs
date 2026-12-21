@@ -300,12 +300,15 @@ fn a_live_preferred_copy_ends_fallback_and_withdrawal_always_wins() {
     }
     let mut p = plan(&book.heads(), &members(&[&a]));
     let mut live = BTreeMap::from([(a.id(), BTreeSet::from([old.digest.clone()]))]);
-    p.select_live(&live);
+    p.select_live(&live, &BTreeSet::from([new.digest.clone()]));
+    assert!(p.fallback.is_empty());
+    assert!(p.current.contains_key(&(a.id(), "v2".into())));
+    p.select_live(&live, &BTreeSet::new());
     assert!(p.current.contains_key(&(a.id(), "v1".into())));
     assert_eq!(p.fallback.len(), 1);
     live.get_mut(&a.id()).unwrap().insert(new.digest.clone());
     let mut p = plan(&book.heads(), &members(&[&a]));
-    p.select_live(&live);
+    p.select_live(&live, &BTreeSet::new());
     assert!(p.current.contains_key(&(a.id(), "v2".into())));
     assert!(p.fallback.is_empty());
     book.write(
@@ -317,7 +320,7 @@ fn a_live_preferred_copy_ends_fallback_and_withdrawal_always_wins() {
     );
     live.get_mut(&a.id()).unwrap().remove(&new.digest);
     let mut p = plan(&book.heads(), &members(&[&a]));
-    p.select_live(&live);
+    p.select_live(&live, &BTreeSet::new());
     assert!(p.fallback.is_empty());
     assert!(!p.current.contains_key(&(a.id(), "v1".into())));
 }

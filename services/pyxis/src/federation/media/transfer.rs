@@ -97,12 +97,11 @@ pub(crate) async fn pass<D: Dialer>(
     let mirror = engine.mirror().ok_or("no media mirror")?.clone();
     let owned = local.to_string();
     use crate::federation::sync::confirmation;
-    let evidence = Arc::new(if mirror.capabilities.holds_media {
+    let snapshot = if mirror.capabilities.holds_media {
         confirmation::placement(engine, dialer, account).await
     } else {
         confirmation::gather(engine, dialer, account).await
-    });
-    let snapshot = evidence.clone();
+    };
     let (wants, targets, mut partials) =
         blocking(engine, move |e| e.media_settle(&account, &owned, &snapshot)).await?;
     let targets = Arc::new(targets);
@@ -164,7 +163,7 @@ pub(crate) async fn pass<D: Dialer>(
         // A crash after the rename left the verified file in place: publish it.
         if !want.partial.exists() && target.is_file() {
             finish(
-                evidence.clone(),
+                dialer,
                 engine,
                 account,
                 local,
@@ -193,7 +192,7 @@ pub(crate) async fn pass<D: Dialer>(
                 Ok(Fetched::Complete { got, source }) => {
                     budget = budget.saturating_sub(got);
                     finish(
-                        evidence.clone(),
+                        dialer,
                         engine,
                         account,
                         local,
@@ -232,7 +231,7 @@ pub(crate) async fn pass<D: Dialer>(
 
 /// Verify, check again and publish one completed transfer.
 async fn finish(
-    evidence: Arc<crate::federation::sync::confirmation::Evidence>,
+    dialer: &impl Dialer,
     engine: &Arc<Engine>,
     account: AccountKey,
     local: &str,
@@ -240,6 +239,8 @@ async fn finish(
     partial: PathBuf,
     from: Option<NodeId>,
 ) {
+    // Transfers can outlast the census that selected the version.
+    let evidence = crate::federation::sync::confirmation::placement(engine, dialer, account).await;
     let local = local.to_string();
     let result = blocking(engine, move |e| {
         e.media_publish(&account, &local, &offer, &partial, from, Some(&evidence))
