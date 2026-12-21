@@ -201,6 +201,7 @@ pub(crate) async fn pass<D: Dialer>(
                     }
                 }
                 Ok(Fetched::Refused(reason)) => {
+                    mirror.note_unavailable(*peer, &version);
                     tracing::debug!(%peer, %reason, "media holder refused");
                 }
                 Ok(Fetched::Rejected(reason)) => mirror.reject(*peer, &version, reason),

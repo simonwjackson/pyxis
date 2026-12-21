@@ -20,6 +20,7 @@ const REJECTIONS_SHOWN: usize = 32;
 pub(crate) struct MirrorState {
     connections: BTreeMap<NodeId, Connection>,
     backoff: BTreeMap<NodeId, Instant>,
+    unavailable: BTreeMap<(NodeId, String), Instant>,
     rejected: BTreeMap<(NodeId, String), (Instant, &'static str)>,
     served_bytes: u64,
     resumed_bytes: u64,
@@ -93,6 +94,13 @@ impl MediaMirror {
         });
     }
 
+    pub(crate) fn note_unavailable(&self, peer: NodeId, version: &str) {
+        self.with(|s| {
+            s.unavailable
+                .insert((peer, version.to_string()), crate::ambient::instant())
+        });
+    }
+
     /// Whether to skip this holder for this version now.
     pub(crate) fn skipped(
         &self,
@@ -110,7 +118,13 @@ impl MediaMirror {
                 .is_some_and(|(at, _)| {
                     crate::ambient::instant().saturating_duration_since(*at) < REJECT_FOR
                 });
-            backing || rejected
+            let refused = s
+                .unavailable
+                .get(&(*peer, version.to_string()))
+                .is_some_and(|at| {
+                    crate::ambient::instant().saturating_duration_since(*at) < back_off
+                });
+            backing || rejected || refused
         })
     }
 

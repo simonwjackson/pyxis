@@ -69,7 +69,14 @@ impl Engine {
                 continue;
             }
             let sources = plan.sources(me, offer);
-            if !sources.iter().any(|s| members.contains(s)) {
+            if !sources.iter().any(|s| {
+                members.contains(s)
+                    && !mirror.skipped(
+                        s,
+                        &offer.manifest.version,
+                        self.config.interval * super::transfer::BACK_OFF_INTERVALS,
+                    )
+            }) {
                 continue;
             }
             let better = best
