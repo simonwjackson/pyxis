@@ -194,7 +194,14 @@ impl Engine {
             let (worker, owned, published) = (self.clone(), local.clone(), offer.clone());
             let partial_path = partial.clone();
             crate::ambient::blocking(move || {
-                worker.media_publish(&account, &owned, &published, &partial_path, Some(peer))
+                worker.media_publish(
+                    &account,
+                    &owned,
+                    &published,
+                    &partial_path,
+                    Some(peer),
+                    None,
+                )
             })
             .await
             .map_err(|e| e.to_string())??;

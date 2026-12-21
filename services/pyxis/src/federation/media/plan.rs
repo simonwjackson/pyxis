@@ -38,6 +38,7 @@ pub type VersionId = (NodeId, String);
 
 #[derive(Debug, Default)]
 pub struct Plan {
+    pub fallback: Vec<serde_json::Value>,
     /// Current offers by origin and track, including this core's own.
     pub current: BTreeMap<VersionId, Offer>,
     /// Permitted offers that a better version of the same (origin, track) supersedes.
@@ -55,6 +56,41 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// Only a complete live census may displace the signed preferred version.
+    /// This changes one pass, never the signed ordering of the next one.
+    pub fn select_live(&mut self, live: &BTreeMap<NodeId, BTreeSet<String>>) {
+        let held = |id: &VersionId| {
+            self.holders.get(id).is_some_and(|claims| {
+                claims.iter().any(|(node, h)| {
+                    live.get(node)
+                        .is_some_and(|digests| digests.contains(&h.digest))
+                })
+            })
+        };
+        let mut replace = Vec::new();
+        for (id, preferred) in &self.current {
+            if held(id) {
+                continue;
+            }
+            let fallback = self
+                .stale
+                .iter()
+                .filter(|(key, offer)| {
+                    key.0 == id.0 && offer.manifest.track == preferred.manifest.track && held(key)
+                })
+                .max_by_key(|(_, o)| rank(&o.manifest));
+            if let Some((key, _)) = fallback {
+                replace.push((id.clone(), key.clone()));
+            }
+        }
+        for (id, key) in replace {
+            let preferred = self.current.remove(&id).expect("preferred offer");
+            let fallback = self.stale.remove(&key).expect("fallback offer");
+            self.fallback.push(serde_json::json!({"track":preferred.manifest.track,"origin":id.0.to_string(),"preferred":id.1,"version":key.1,"status":"older version in use"}));
+            self.stale.insert(id, preferred);
+            self.current.insert(key, fallback);
+        }
+    }
     /// Members that serve this version to this core, origin first.
     pub fn sources(&self, me: NodeId, offer: &Offer) -> Vec<NodeId> {
         let id = (offer.origin, offer.manifest.version.clone());

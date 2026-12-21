@@ -287,3 +287,37 @@ fn a_core_s_latest_advertisement_is_its_capability_and_nobody_speaks_for_it() {
     assert!(!plan.serves(&a.id()));
     assert!(plan.serves(&b.id()));
 }
+
+#[test]
+fn a_live_preferred_copy_ends_fallback_and_withdrawal_always_wins() {
+    let a = Node::new();
+    let mut book = Book::default();
+    let old = manifest("t1", "v1", b"old", false);
+    let new = manifest("t1", "v2", b"new", true);
+    for m in [&old, &new] {
+        book.write(&a, Value::Manifest(m.clone()));
+        book.write(&a, held(&m.version, m, None));
+    }
+    let mut p = plan(&book.heads(), &members(&[&a]));
+    let mut live = BTreeMap::from([(a.id(), BTreeSet::from([old.digest.clone()]))]);
+    p.select_live(&live);
+    assert!(p.current.contains_key(&(a.id(), "v1".into())));
+    assert_eq!(p.fallback.len(), 1);
+    live.get_mut(&a.id()).unwrap().insert(new.digest.clone());
+    let mut p = plan(&book.heads(), &members(&[&a]));
+    p.select_live(&live);
+    assert!(p.current.contains_key(&(a.id(), "v2".into())));
+    assert!(p.fallback.is_empty());
+    book.write(
+        &a,
+        Value::Withdrawal(Withdrawal {
+            version: "v1".into(),
+            track: "t1".into(),
+        }),
+    );
+    live.get_mut(&a.id()).unwrap().remove(&new.digest);
+    let mut p = plan(&book.heads(), &members(&[&a]));
+    p.select_live(&live);
+    assert!(p.fallback.is_empty());
+    assert!(!p.current.contains_key(&(a.id(), "v1".into())));
+}

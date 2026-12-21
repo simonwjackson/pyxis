@@ -180,7 +180,11 @@ async fn dispatch(
             let evidence = super::sync::confirmation::gather(engine, dialer, key).await;
             blocking(engine, move |e| e.readiness(&account, &evidence)).await
         }
-        Request::Media { account } => blocking(engine, move |e| e.media_status(&account)).await,
+        Request::Media { account } => {
+            let key = account_key(engine, &account)?;
+            let evidence = super::sync::confirmation::placement(engine, dialer, key).await;
+            blocking(engine, move |e| e.media_status(&account, &evidence)).await
+        }
         Request::MediaPin {
             account,
             kind,

@@ -314,6 +314,7 @@ impl Engine {
             .into_iter()
             .collect();
         let (mut plan, _) = self.media_plan(account);
+        evidence.select(self, account, &mut plan);
         for holders in plan.holders.values_mut() {
             holders.retain(|(node, held)| {
                 evidence
@@ -339,6 +340,7 @@ impl Engine {
             checks: [
                 json!({
                     "check": "unreplicatedPermittedBytes",
+                    "fallback": plan.fallback,
                     "bytes": assessment.uncopied_bytes,
                     "versions": assessment.uncopied_versions,
                     // D114: every file only this core holds, by name; pull them to named cores

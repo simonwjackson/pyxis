@@ -128,3 +128,64 @@ pub(crate) async fn gather(
     }
     evidence
 }
+
+impl Evidence {
+    pub(crate) fn select(
+        &self,
+        engine: &Engine,
+        account: &AccountKey,
+        plan: &mut crate::federation::media::plan::Plan,
+    ) {
+        if plan.stale.is_empty() || !self.missing.is_empty() {
+            return;
+        }
+        let mut live: BTreeMap<_, _> = self
+            .current
+            .iter()
+            .map(|(peer, reply)| (*peer, reply.digests.clone()))
+            .collect();
+        let Some((local, members)) = engine.read(|s| {
+            s.binding(account)
+                .map(|b| (AccountId::new(&b.local), b.roster.members()))
+        }) else {
+            return;
+        };
+        let Some(mirror) = engine.mirror() else {
+            return;
+        };
+        let Ok(files) = mirror.media.held_files(&local) else {
+            return;
+        };
+        let local = files
+            .iter()
+            .filter(|f| {
+                f.status == MediaFileStatus::Ready
+                    && f.playable
+                    && (crate::federation::media::own_offer(f)
+                        || matches!(f.provenance, crate::media::Provenance::Mirror { .. }))
+                    && mirror.intact(f)
+            })
+            .map(|f| f.checksum.clone())
+            .collect();
+        live.insert(engine.id(), local);
+        if members.iter().all(|m| live.contains_key(&m.id)) {
+            plan.select_live(&live);
+        }
+    }
+}
+
+pub(crate) async fn placement(
+    engine: &Arc<Engine>,
+    dialer: &impl Dialer,
+    account: AccountKey,
+) -> Evidence {
+    let worker = engine.clone();
+    if crate::ambient::blocking(move || !worker.media_plan(&account).0.stale.is_empty())
+        .await
+        .unwrap_or(false)
+    {
+        gather(engine, dialer, account).await
+    } else {
+        Evidence::default()
+    }
+}

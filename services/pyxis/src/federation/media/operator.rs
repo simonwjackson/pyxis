@@ -15,14 +15,19 @@ impl Engine {
             .ok_or_else(|| format!("account '{local}' is not federated"))
     }
 
-    pub(crate) fn media_status(&self, local: &str) -> Result<Value, Fault> {
+    pub(crate) fn media_status(
+        &self,
+        local: &str,
+        evidence: &crate::federation::sync::confirmation::Evidence,
+    ) -> Result<Value, Fault> {
         let account = self.media_binding(local)?;
         let mirror = self.mirror().ok_or("the media mirror is not running")?;
         let files = mirror
             .media
             .held_files(&AccountId::new(local))
             .map_err(|e| e.to_string())?;
-        let (plan, _) = self.media_plan(&account);
+        let (mut plan, _) = self.media_plan(&account);
+        evidence.select(self, &account, &mut plan);
         let me = self.id();
         let rows: Vec<Value> = files
             .iter()
@@ -58,6 +63,7 @@ impl Engine {
             .collect();
         let mut status = json!({
             "files": rows,
+            "fallback": plan.fallback,
             "wanted": wanted,
             "stale": plan.stale.len(),
             "forbidden": plan.forbidden.iter().collect::<Vec<_>>(),

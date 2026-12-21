@@ -251,8 +251,14 @@ impl Dialer for SimDialer {
 impl Link for SimLink {
     type Send = SimSend;
     type Recv = SimRecv;
+    fn open(&self) -> impl std::future::Future<Output = Result<(SimSend, SimRecv), String>> + Send {
+        std::future::ready(self.open_sync())
+    }
+    fn silent(&self, _engine: &Engine) {}
+}
 
-    async fn open(&self) -> Result<(SimSend, SimRecv), String> {
+impl SimLink {
+    fn open_sync(&self) -> Result<(SimSend, SimRecv), String> {
         let (server, server_ambient) = self
             .net
             .reachable(self.from, self.to)
@@ -284,6 +290,10 @@ impl Link for SimLink {
             media.then_some(1),
         );
         let (peer, alpn) = (self.from, self.alpn);
+        let server_dialer = SimDialer {
+            net: self.net.clone(),
+            me: self.to,
+        };
         let serving = crate::ambient::scope(server_ambient, async move {
             let recv = SimRecv::new(up_rx);
             if alpn == SYNC_ALPN {
@@ -291,17 +301,20 @@ impl Link for SimLink {
             } else if alpn == PAIR_ALPN {
                 crate::federation::pairing::answer_on(&server, peer, server_send, recv).await;
             } else {
-                let _ =
-                    crate::federation::media::channel::respond(&server, peer, server_send, recv)
-                        .await;
+                let _ = crate::federation::media::channel::respond(
+                    &server,
+                    &server_dialer,
+                    peer,
+                    server_send,
+                    recv,
+                )
+                .await;
             }
         });
         let task = tokio::spawn(serving);
         self.net.with(|s| s.tasks.push(task));
         Ok((client_send, SimRecv::new(down_rx)))
     }
-
-    fn silent(&self, _engine: &Engine) {}
 }
 
 enum Chunk {

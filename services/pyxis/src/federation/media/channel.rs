@@ -81,7 +81,16 @@ pub async fn serve(engine: std::sync::Arc<Engine>, connection: Connection) {
         let engine = engine.clone();
         tasks.spawn(async move {
             let _permit = permit;
-            let served = tokio::time::timeout(SERVE_TIMEOUT, respond(&engine, peer, send, recv));
+            let served = tokio::time::timeout(
+                SERVE_TIMEOUT,
+                respond(
+                    &engine,
+                    &crate::federation::transport::Iroh,
+                    peer,
+                    send,
+                    recv,
+                ),
+            );
             if let Ok(Err(error)) = served.await {
                 tracing::debug!(%peer, %error, "media request ended");
             }
@@ -118,6 +127,7 @@ fn held_for(engine: &Engine, local: &AccountId, offer: &Offer) -> Option<(HeldFi
 
 /// Why this core will not serve a request, or what it serves.
 fn decide(
+    evidence: &crate::federation::sync::confirmation::Evidence,
     engine: &Engine,
     peer: &NodeId,
     account: &AccountKey,
@@ -137,7 +147,8 @@ fn decide(
     let local = engine
         .read(|s| s.binding(account).map(|b| b.local.clone()))
         .ok_or("unknownAccount")?;
-    let (plan, _) = engine.media_plan(account);
+    let (mut plan, _) = engine.media_plan(account);
+    evidence.select(engine, account, &mut plan);
     let offer = plan
         .current
         .values()
@@ -153,6 +164,7 @@ fn decide(
 /// Answer one byte request on one stream from an authenticated peer.
 pub(crate) async fn respond<S, R>(
     engine: &std::sync::Arc<Engine>,
+    dialer: &impl crate::federation::transport::Dialer,
     peer: NodeId,
     mut send: S,
     mut recv: R,
@@ -194,9 +206,13 @@ where
     };
     let mirror = engine.mirror().ok_or("no media mirror")?.clone();
     let worker = engine.clone();
+    if !authorized(engine, &account, &peer) {
+        return Err("not a member".into());
+    }
+    let evidence = crate::federation::sync::confirmation::placement(engine, dialer, account).await;
     let decided = {
         let key = key.clone();
-        crate::ambient::blocking(move || decide(&worker, &peer, &account, &key, offset))
+        crate::ambient::blocking(move || decide(&evidence, &worker, &peer, &account, &key, offset))
             .await
             .map_err(|e| e.to_string())?
     };

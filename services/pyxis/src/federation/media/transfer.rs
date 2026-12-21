@@ -96,8 +96,11 @@ pub(crate) async fn pass<D: Dialer>(
 ) -> Result<(), Fault> {
     let mirror = engine.mirror().ok_or("no media mirror")?.clone();
     let owned = local.to_string();
+    let evidence =
+        Arc::new(crate::federation::sync::confirmation::placement(engine, dialer, account).await);
+    let snapshot = evidence.clone();
     let (wants, targets, mut partials) =
-        blocking(engine, move |e| e.media_settle(&account, &owned)).await?;
+        blocking(engine, move |e| e.media_settle(&account, &owned, &snapshot)).await?;
     let targets = Arc::new(targets);
     let mut budget = engine.config.media.turn_bytes;
     let back_off = engine.config.interval * BACK_OFF_INTERVALS;
@@ -156,6 +159,7 @@ pub(crate) async fn pass<D: Dialer>(
         // A crash after the rename left the verified file in place: publish it.
         if !want.partial.exists() && target.is_file() {
             finish(
+                evidence.clone(),
                 engine,
                 account,
                 local,
@@ -184,6 +188,7 @@ pub(crate) async fn pass<D: Dialer>(
                 Ok(Fetched::Complete { got, source }) => {
                     budget = budget.saturating_sub(got);
                     finish(
+                        evidence.clone(),
                         engine,
                         account,
                         local,
@@ -222,6 +227,7 @@ pub(crate) async fn pass<D: Dialer>(
 
 /// Verify, check again and publish one completed transfer.
 async fn finish(
+    evidence: Arc<crate::federation::sync::confirmation::Evidence>,
     engine: &Arc<Engine>,
     account: AccountKey,
     local: &str,
@@ -231,7 +237,7 @@ async fn finish(
 ) {
     let local = local.to_string();
     let result = blocking(engine, move |e| {
-        e.media_publish(&account, &local, &offer, &partial, from)
+        e.media_publish(&account, &local, &offer, &partial, from, Some(&evidence))
     })
     .await;
     if let Err(error) = result {
@@ -245,11 +251,13 @@ impl Engine {
         &self,
         account: &AccountKey,
         local: &str,
+        evidence: &crate::federation::sync::confirmation::Evidence,
     ) -> Result<(Vec<Want>, Targets, u64), Fault> {
         let mirror = self.mirror().ok_or("no media mirror")?;
         let local_id = AccountId::new(local);
         self.release_missing(account, &local_id)?;
-        let (plan, members) = self.media_plan(account);
+        let (mut plan, members) = self.media_plan(account);
+        evidence.select(self, account, &mut plan);
         let me = self.id();
         let files = mirror
             .media
@@ -305,7 +313,10 @@ impl Engine {
                         && ready.contains(current)
                 })
             });
-            if plan.withdrawn.contains(&id) || replaced || !mirror.intact(file) {
+            if plan.withdrawn.contains(&id)
+                || (replaced && plan.held_elsewhere(&id, &me))
+                || !mirror.intact(file)
+            {
                 self.release_copy(account, local, &file.id)?;
             }
         }
@@ -362,6 +373,7 @@ impl Engine {
         offer: &Offer,
         partial: &std::path::Path,
         from: Option<NodeId>,
+        evidence: Option<&crate::federation::sync::confirmation::Evidence>,
     ) -> Result<(), Fault> {
         let mirror = self.mirror().ok_or("no media mirror")?;
         let local_id = AccountId::new(local);
@@ -382,7 +394,10 @@ impl Engine {
         }
         // Check again: still a member, and the offer is still current with the same proof.
         let member = self.active().iter().any(|(a, _)| a == account);
-        let (now, _) = self.media_plan(account);
+        let (mut now, _) = self.media_plan(account);
+        if let Some(e) = evidence {
+            e.select(self, account, &mut now);
+        }
         let current = now
             .current
             .get(&(offer.origin, manifest.version.clone()))
@@ -429,7 +444,11 @@ impl Engine {
                     == (Provenance::Mirror {
                         origin: origin.clone(),
                     });
-            if older {
+            if older
+                && file.mirror_version.as_ref().is_some_and(|version| {
+                    now.held_elsewhere(&(offer.origin, version.clone()), &self.id())
+                })
+            {
                 self.release_copy(account, local, &file.id)?;
             }
         }
