@@ -350,6 +350,17 @@ Settled. Do not re-open without the user asking.
 
 ---
 
+### Rust player decisions (2026-12-20 grilling)
+
+The Slint player in `clients/player` reverses D33 for one native client. Numbered `PD` so they never collide with core `D` numbers on federation branches.
+
+| ID | Decision | Rationale |
+|---|---|---|
+| PD1 | The first real release of the Rust player targets asama (aarch64 Linux phone, Denial shell) only | User decision. Desktop and Android come later. Cost: desktop layouts stay mock-up quality until then |
+| PD2 | The player is both a session host that renders audio and a remote that controls other hosts, including Sonos | User decision. Cost: it needs a real audio engine before it can replace the phone's previous player |
+| PD3 | Audio decodes with symphonia and plays through cpal | User decision over GStreamer and libmpv: pure Rust, small. Cost: no Opus decoder without libopus, and buffering, seeking and gapless playback are our code |
+| PD4 | Online first: browsing and playback need a reachable core; offline pins and downloads come in the next release | User decision. Cost: no music on asama when unzen is unreachable until the second release |
+
 ## Context & Research
 
 ### Verified findings from the v1 system
