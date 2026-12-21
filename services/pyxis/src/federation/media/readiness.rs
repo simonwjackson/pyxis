@@ -94,7 +94,7 @@ fn version_here(file: &HeldFile, me: &NodeId, plan: &Plan) -> Option<VersionId> 
         return None;
     };
     let id = (origin.parse().ok()?, file.mirror_version.clone()?);
-    plan.offer(&id).map(|_| id)
+    (!plan.withdrawn.contains(&id)).then_some(id)
 }
 
 pub fn assess(

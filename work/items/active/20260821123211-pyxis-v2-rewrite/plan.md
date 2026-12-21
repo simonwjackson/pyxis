@@ -103,14 +103,8 @@ everything provider-shaped lives at the edge behind a plugin protocol.
     from an older disk no longer writes at positions its peers hold, and no longer
     reissues a tag dot. Over seeds 0–9999 and 30000–31999 (U81) seeds 537, 1597, 2046,
     6533, 7385, 30540 and 31330 pass; no `editSurvivesOrListed` failure is left. Seed 31367
-    now counts the listen lost before readiness as limit C (D133). Seed 31276 (crashes and a corrupted holder, no restore) fails
-    `permittedMediaReachesMembers`; it passed on 4cc0ffd, inferred to be the open media
-    group below, reached because each start draws its lane from the seeded randomness and
-    shifts that core's later draws.
-  - A restored origin's manifest outlives its bytes (seed 7190; same family as seed 557
-    below): peers list the track `atFetch` while the origin answers `notHeld`, so a track
-    listed as playable answers 502. Reporting is wrong; the bytes were already lost with
-    the rolled-back disk (limit C).
+    now counts the listen lost before readiness as limit C (D133). D137 covers
+    missing and damaged copies (557, 7190, 31276).
   - Alias merges that settle on two album ids, or play bytes under a track the merge
     retired (seeds 2061, 6262): unclassified.
   - Media placement (D110–D114) is not in the generator yet: capability, reserve and
@@ -119,16 +113,9 @@ everything provider-shaped lives at the edge behind a plugin protocol.
     classified under placement.
   - A permitted copy never reaches one member after crashes and corrupted transfers
     (seeds 168, 531, 736, 891 under generator 2), with the origin and other holders alive.
-  - A retired core's readiness said ready while permitted bytes were held only by it
-    (seed 170 under generator 2; `readyMeansNothingOnlyHere`).
   - A listen conflict whose only authorized head differs from the local payload is
     listed with no alternatives, so `account.conflict.resolve` cannot settle it.
   - Output sessions (limit E) are not simulated: they need an output plugin process.
-  - Waiting for the placement rework (media planning): an origin never fetches its own
-    version back. `Plan::wanted` returns only offers whose origin is another core, so a
-    core restored from an older disk, or one that lost its own file, never takes its own
-    permitted file back from a peer that holds a verified copy (seed 557 under generator
-    3: snapshot c0, alias merge, restore c0).
 
 - **Lane compaction (D120).** Every start that writes adds one lane: one more entry in
   every summary (about 150 bytes of JSON per lane with its digest, so a 1 MiB hello frame
@@ -535,6 +522,7 @@ Settled. Do not re-open without the user asking.
 | D134 | A bookmark add confirms the fact under this replica’s origin, even when the same bookmark already exists. It keeps the original creation time. | Seed 41397: a stale member projected an add that another member cut, then acknowledged a local add without capturing it. The confirming origin distinguishes the local fact from its projected basis. Cost: one extra field and a pending write on first confirmation. |
 | D135 | Readiness asks current peers for their durable heads, start lane and verified permitted file digests on fresh authenticated streams. It counts no cached summary or unconfirmed holder. Reports name missing peers and confirmed epochs. | Seed 4324: a peer rolled back after its summary. Seed 3573: a holder lost its bytes after announcing them. Cost: retirement needs live peers and disk verification. Evidence cannot prevent a later disk loss. |
 | D136 | Classify only old media rows without replication policy. Commit the file policy and candidate policies together, for individual and bulk grants and withdrawals. | Seeds 1, 1233, 40221: a restart mistook an explicitly granted unknown original for an old file and reset its grant. Seed 891: a crash between file and candidate writes withdrew a version despite an error response. Cost: one batch per changed file. |
+| D137 | A manifest is not a holder. Playback and the mirror use unreleased current holders. A restored origin releases claims for missing rows and can fetch its own version as a mirror copy. A mirror verifies a copy on first use and after inode or change-time changes. Unwithdrawn copies with cut manifests still count at retirement. | Seeds 557, 7190, 31276, 9232: a restore or corruption left a false holder, or removal hid a local copy. Cost: one hash per changed mirror file and one more holder lookup. A removed origin cannot serve its last bytes. |
 
 ---
 

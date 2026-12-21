@@ -48,7 +48,10 @@ use values::{Held, Manifest, Released, Value, Withdrawal, PERMISSION_REPLICATE};
 
 pub const DOMAIN: &str = "media";
 
+type FileStamp = (u64, i64, i64, String);
+
 pub struct MediaMirror {
+    verified: std::sync::Mutex<std::collections::BTreeMap<std::path::PathBuf, FileStamp>>,
     pub(crate) media: Media,
     state: std::sync::Mutex<state::MirrorState>,
     /// This core's own capabilities (D110) and their advertised generation.
@@ -65,9 +68,38 @@ pub struct MediaMirror {
 }
 
 impl MediaMirror {
+    /// A playable candidate can outlive a damaged mirror file. Hash on first use
+    /// and whenever its inode or change time changes, not on every pass.
+    pub(crate) fn intact(&self, file: &HeldFile) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(meta) = file.absolute_path.metadata() else {
+            return false;
+        };
+        if meta.len() != file.bytes {
+            return false;
+        }
+        let stamp = (
+            meta.ino(),
+            meta.ctime(),
+            meta.ctime_nsec(),
+            file.checksum.clone(),
+        );
+        if self.verified.lock().unwrap().get(&file.absolute_path) == Some(&stamp) {
+            return true;
+        }
+        if !transfer::blake3_file(&file.absolute_path).is_ok_and(|d| d == file.checksum) {
+            return false;
+        }
+        self.verified
+            .lock()
+            .unwrap()
+            .insert(file.absolute_path.clone(), stamp);
+        true
+    }
     /// `dir` is the federation directory, where the advertised generation is kept.
     pub fn new(media: Media, capabilities: config::Capabilities, dir: &std::path::Path) -> Self {
         MediaMirror {
+            verified: Default::default(),
             media,
             state: Default::default(),
             generation: capability::generation(dir, capabilities),
@@ -230,6 +262,57 @@ impl Domain for MediaMirror {
 }
 
 impl Engine {
+    /// A restore can return our own signed holder claims through gossip without
+    /// returning their files. Retire those claims, not the origin's permission.
+    pub(crate) fn release_missing(
+        &self,
+        account: &AccountKey,
+        local: &AccountId,
+    ) -> Result<(), super::engine::Fault> {
+        let Some(mirror) = self.mirror() else {
+            return Ok(());
+        };
+        let me = self.id();
+        let (plan, _) = self.media_plan(account);
+        let claimed: BTreeSet<_> = plan
+            .holders
+            .values()
+            .flatten()
+            .filter(|(node, _)| *node == me)
+            .map(|(_, h)| h.file.clone())
+            .collect();
+        if claimed.is_empty() {
+            return Ok(());
+        }
+        let present: BTreeSet<_> = mirror
+            .media
+            .held_files(local)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|file| file.id)
+            .collect();
+        if claimed.is_subset(&present) {
+            return Ok(());
+        }
+        self.commit(|state| {
+            let b = state.binding_mut(account).ok_or("binding vanished")?;
+            if !b.roster.is_member(&me) {
+                return Ok(());
+            }
+            for file in claimed.difference(&present) {
+                let value = Value::Released(Released { file: file.clone() });
+                b.log.write(
+                    &self.writer,
+                    *account,
+                    DOMAIN,
+                    &value.key(),
+                    value.encode(),
+                    &Basis::Independent,
+                );
+            }
+            Ok(())
+        })
+    }
     pub(crate) fn mirror(&self) -> Option<&std::sync::Arc<MediaMirror>> {
         self.media.as_ref()
     }

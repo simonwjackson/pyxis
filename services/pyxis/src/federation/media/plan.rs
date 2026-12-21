@@ -58,18 +58,26 @@ impl Plan {
     /// Members that serve this version to this core, origin first.
     pub fn sources(&self, me: NodeId, offer: &Offer) -> Vec<NodeId> {
         let id = (offer.origin, offer.manifest.version.clone());
-        let mut sources = vec![offer.origin];
+        let mut sources = Vec::new();
         for (holder, _) in self.holders.get(&id).into_iter().flatten() {
             if !sources.contains(holder) {
                 sources.push(*holder);
             }
         }
+        sources.sort_by_key(|n| *n != offer.origin);
         sources.retain(|n| *n != me && self.serves(n));
         sources
     }
-    /// Offers this core should hold a copy of: current, from another origin.
+    /// Offers this core should hold a copy of: current, including a missing original.
     pub fn wanted<'a>(&'a self, me: &'a NodeId) -> impl Iterator<Item = &'a Offer> + 'a {
-        self.current.values().filter(move |o| o.origin != *me)
+        self.current.values().filter(move |o| {
+            o.origin != *me
+                || !self.sources(*me, o).is_empty()
+                    && !self
+                        .holders
+                        .get(&(o.origin, o.manifest.version.clone()))
+                        .is_some_and(|h| h.iter().any(|(holder, _)| holder == me))
+        })
     }
 
     /// Members other than `me` that hold the version (an origin holds its own original only

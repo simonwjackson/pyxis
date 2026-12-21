@@ -98,7 +98,7 @@ fn held_for(engine: &Engine, local: &AccountId, offer: &Offer) -> Option<(HeldFi
         if file.status != MediaFileStatus::Ready || file.checksum != *digest {
             return None;
         }
-        if offer.origin == me {
+        if offer.origin == me && file.provenance.is_original() {
             return (own_offer(&file) && file.id == offer.manifest.version)
                 .then(|| (file, offer.proof.clone()));
         }

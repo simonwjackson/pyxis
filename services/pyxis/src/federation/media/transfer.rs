@@ -247,6 +247,7 @@ impl Engine {
     ) -> Result<(Vec<Want>, Targets, u64), Fault> {
         let mirror = self.mirror().ok_or("no media mirror")?;
         let local_id = AccountId::new(local);
+        self.release_missing(account, &local_id)?;
         let (plan, members) = self.media_plan(account);
         let me = self.id();
         let files = mirror
@@ -286,7 +287,12 @@ impl Engine {
         };
         let ready: BTreeSet<VersionId> = files
             .iter()
-            .filter(|f| f.status == MediaFileStatus::Ready && f.playable)
+            .filter(|f| {
+                f.status == MediaFileStatus::Ready
+                    && f.playable
+                    && matches!(f.provenance, Provenance::Mirror { .. })
+                    && mirror.intact(f)
+            })
             .filter_map(copy_of)
             .collect();
         for file in files.iter().filter(|f| f.status == MediaFileStatus::Ready) {
@@ -298,7 +304,7 @@ impl Engine {
                         && ready.contains(current)
                 })
             });
-            if plan.withdrawn.contains(&id) || replaced {
+            if plan.withdrawn.contains(&id) || replaced || !mirror.intact(file) {
                 self.release_copy(account, local, &file.id)?;
             }
         }

@@ -50,7 +50,6 @@ impl Engine {
         self.read(|s| s.binding_for_local(local).map(|b| b.account))
     }
 
-
     /// The best current version per track that a serving member can stream here.
     pub(crate) fn peer_offers(&self, local: &str, tracks: &[String]) -> BTreeMap<String, Offer> {
         let Some(mirror) = self.mirror() else {
@@ -65,7 +64,7 @@ impl Engine {
         let (plan, members) = self.media_plan(&account);
         let me = self.id();
         let mut best: BTreeMap<String, Offer> = BTreeMap::new();
-        for offer in plan.current.values().filter(|o| o.origin != me) {
+        for offer in plan.wanted(&me) {
             if !tracks.contains(&offer.manifest.track) {
                 continue;
             }
