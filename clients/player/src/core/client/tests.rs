@@ -141,10 +141,17 @@ async fn output_probe() {
         let _ = updates.send(e);
     }));
     if std::env::var_os("PYXIS_EXPECT_OUTPUT_FAILURE").is_some() {
-        let update = timeout(Duration::from_secs(12), events.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let update = timeout(Duration::from_secs(12), async {
+            loop {
+                let e = events.recv().await?;
+                if !matches!(e, Update::Sessions(..) | Update::Message(..)) {
+                    return Some(e);
+                }
+            }
+        })
+        .await
+        .unwrap()
+        .unwrap();
         assert!(matches!(update,Update::Problem(ref text) if text.contains("audio output")));
         let state = client.own_session().await.unwrap().unwrap();
         assert!(state.queue.is_empty() && state.cursor.is_none());
@@ -158,6 +165,7 @@ async fn output_probe() {
     timeout(Duration::from_secs(35), async {
         while let Some(event) = events.recv().await {
             match event {
+                Update::Sessions(..) | Update::Message(..) => continue,
                 Update::Problem(s) => panic!("{s}"),
                 Update::Session(s) => {
                     cursor = s.cursor.unwrap();

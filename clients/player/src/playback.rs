@@ -1,3 +1,4 @@
+mod console;
 use crate::{
     audio::{Audio, Device, Status},
     core::{
@@ -13,6 +14,9 @@ use ulid::Ulid;
 const HEARTBEAT_MS: u32 = 20_000;
 
 pub enum Control {
+    Select(String),
+    Handoff(String, String),
+    Volume(u8),
     Album(String, usize),
     Toggle,
     Seek(f32),
@@ -22,6 +26,8 @@ pub enum Control {
     Move(usize, usize),
 }
 pub enum Update {
+    Sessions(Vec<Session>, String),
+    Message(bool, String),
     Session(Session),
     Position(u32),
     Problem(String),
@@ -50,6 +56,8 @@ struct Host<F> {
     client: Client,
     albums: Arc<Vec<Album>>,
     session: Session,
+    others: std::collections::BTreeMap<String, Session>,
+    selected: String,
     audio: Option<Audio>,
     stream: Option<(String, crate::core::Stream)>,
     device: Option<Device>,
@@ -84,6 +92,9 @@ impl<F: Fn(Update)> Host<F> {
     fn start(&mut self) {
         self.last_report = self.session.position_ms;
         self.audio = None;
+        if !self.selected.is_empty() {
+            return;
+        }
         if self.session.transport == Transport::Playing {
             if let Some(id) = self.session.current() {
                 let Some(device) = self.device.as_mut() else {
@@ -96,7 +107,7 @@ impl<F: Fn(Update)> Host<F> {
                     device,
                     self.stream.as_ref().unwrap().1.clone(),
                     self.session.position_ms,
-                    1.,
+                    f32::from(self.session.volume) / 100.,
                     false,
                 )
                 .ok();
@@ -182,6 +193,14 @@ impl<F: Fn(Update)> Host<F> {
         let len = self.session.queue.len();
         self.failed = 0;
         match action {
+            Control::Volume(volume) => {
+                self.session.run(&self.client, Volume { volume }).await?;
+                if let Some(a) = &self.audio {
+                    a.volume(f32::from(volume) / 100.);
+                }
+                (self.notify)(Update::Session(self.session.clone()));
+            }
+            Control::Select(_) | Control::Handoff(..) => unreachable!(),
             Control::Album(id, index) => {
                 let album = self
                     .albums
@@ -273,11 +292,13 @@ impl<F: Fn(Update)> Host<F> {
         {
             return Ok(());
         }
-        if !self.ensure_output().await {
+        if matches!(d.command, Play {})
+            && (!self.selected.is_empty() || !self.ensure_output().await)
+        {
             return Ok(());
         }
         let previous = self.session.clone();
-        if matches!(d.command, Pause {}) {
+        if matches!(d.command, Pause {} | Stop { .. }) {
             if let Some(a) = &self.audio {
                 a.pause(true);
             }
@@ -285,12 +306,16 @@ impl<F: Fn(Update)> Host<F> {
         self.session
             .apply(&self.client, d.command, d.directive_id)
             .await?;
+        if !self.selected.is_empty() {
+            return Ok(());
+        }
         if previous.cursor != self.session.cursor
             || previous.current() != self.session.current()
             || previous.position_ms != self.session.position_ms
         {
             self.start();
         } else if let Some(a) = &self.audio {
+            a.volume(f32::from(self.session.volume) / 100.);
             a.pause(self.session.transport != Transport::Playing);
             (self.notify)(Update::Session(self.session.clone()));
         } else {
@@ -359,7 +384,7 @@ impl<F: Fn(Update)> Host<F> {
 }
 
 pub async fn run(
-    mut client: Client,
+    client: Client,
     albums: Arc<Vec<Album>>,
     mut input: UnboundedReceiver<Control>,
     notify: impl Fn(Update),
@@ -371,19 +396,12 @@ pub async fn run(
         rpc.realtime(commands).await;
     });
     let mut seen = std::collections::VecDeque::new();
-    let (session, first) = match client.own_session().await? {
-        Some(session) => (session, None),
-        None => {
-            let Some(action) = input.recv().await else {
-                return Ok(());
-            };
-            (client.host().await?, Some(action))
-        }
-    };
     let mut host = Host {
         client,
         albums,
-        session,
+        session: Session::default(),
+        others: Default::default(),
+        selected: String::new(),
         audio: None,
         stream: None,
         device: None,
@@ -392,17 +410,17 @@ pub async fn run(
         notify,
         failed: 0,
     };
-    if let Some(action) = first {
-        host.control(action).await?;
-    } else if host.session.transport != Transport::Playing || host.ensure_output().await {
-        host.start();
-    }
+    host.refresh().await?;
     let mut tick = tokio::time::interval(Duration::from_millis(125));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         let result = tokio::select! {
-            action=input.recv()=>match action{Some(a)=>host.control(a).await,None=>break},
-            Some(d)=directives.recv()=>{
+            action=input.recv()=>match action{Some(a)=>host.route(a).await,None=>break},
+            Some(event)=directives.recv()=>{
+                let d=match event {
+                    crate::core::realtime::Notice::Command(d)=>d,
+                    other=>{if host.notice(other).await.is_err(){host.message(false,"Could not refresh sessions.");} continue;}
+                };
                 if seen.contains(&d.directive_id){continue;}
                 let id=d.directive_id.clone();
                 let result=host.directed(d).await;

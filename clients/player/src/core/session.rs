@@ -1,10 +1,19 @@
 use super::{Client, Device, Error};
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
-
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
+pub struct Output {
+    pub plugin_id: String,
+}
+
+#[derive(Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct Session {
+    pub name: String,
+    pub volume: u8,
+    pub output: Option<Output>,
+    pub updated_at: String,
     pub id: String,
     pub host_device_id: String,
     pub revision: u64,
@@ -15,10 +24,11 @@ pub struct Session {
     pub position_ms: u32,
     pub duration_ms: Option<u32>,
 }
-#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum Transport {
     Playing,
+    #[default]
     Stopped,
     Paused,
     Ended,
@@ -42,6 +52,13 @@ pub enum Command {
     Play {},
     #[serde(rename = "transport.pause")]
     Pause {},
+    #[serde(rename = "volume.set")]
+    Volume { volume: u8 },
+    #[serde(rename = "transport.stop")]
+    Stop {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sleep_timer_id: Option<String>,
+    },
     #[serde(rename = "transport.trackEnded")]
     End {},
     #[serde(rename = "position.report")]
@@ -103,6 +120,16 @@ impl Client {
         let Some(device) = self.device_id.as_ref() else {
             return Ok(None);
         };
+        Ok(self
+            .sessions()
+            .await?
+            .into_iter()
+            .find(|s| s.host_device_id == *device))
+    }
+    pub fn local(&self, s: &Session) -> bool {
+        self.device_id.as_ref() == Some(&s.host_device_id)
+    }
+    pub async fn sessions(&self) -> Result<Vec<Session>, Error> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct List {
@@ -116,7 +143,35 @@ impl Client {
                 },
             )
             .await?;
-        Ok(list.into_iter().find(|s| s.host_device_id == *device))
+        Ok(list)
+    }
+    pub async fn send(&self, id: &str, command: Command) -> Result<(), Error> {
+        self.dispatch(Run {
+            session_id: id,
+            command_id: Ulid::new().to_string(),
+            command,
+        })
+        .await
+    }
+    pub async fn handoff(
+        &self,
+        session_id: &str,
+        target_session_id: &str,
+    ) -> Result<Session, Error> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Move<'a> {
+            session_id: &'a str,
+            target_session_id: &'a str,
+        }
+        self.call(
+            "session.handoff",
+            Move {
+                session_id,
+                target_session_id,
+            },
+        )
+        .await
     }
     pub async fn host(&mut self) -> Result<Session, Error> {
         #[derive(Serialize)]

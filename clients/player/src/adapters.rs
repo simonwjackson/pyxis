@@ -13,6 +13,7 @@ pub fn model<T: Clone + 'static>(rows: impl IntoIterator<Item = T>) -> ModelRc<T
 
 pub fn message(error: Error) -> &'static str {
     match error {
+        Error::Session(text) => text,
         Error::Address => "Enter a host name or an HTTP or HTTPS address.",
         Error::Unreachable => "Check the address and your network connection.",
         Error::Timeout => "The core took too long to reply.",

@@ -24,6 +24,15 @@ pub(super) fn install(app: &AppWindow, view: Bridge, client: Client, albums: Arc
     let send = move |action| {
         let _ = tx.send(action);
     };
+    let core = app.global::<Core>();
+    let select = send.clone();
+    core.on_control_session(move |id| select(Control::Select(id.to_string())));
+    let handoff = send.clone();
+    core.on_handoff(move |from, to| handoff(Control::Handoff(from.to_string(), to.to_string())));
+    let volume = send.clone();
+    core.on_set_volume(move |value| {
+        volume(Control::Volume((value.clamp(0., 1.) * 100.).round() as u8))
+    });
     let play = send.clone();
     let window = app.as_weak();
     let library = albums.clone();
@@ -68,6 +77,16 @@ pub(super) fn install(app: &AppWindow, view: Bridge, client: Client, albums: Arc
             ui.post(move |app| {
                 let player = app.global::<Player>();
                 match event {
+                    Update::Sessions(rows, selected) => {
+                        let core = app.global::<Core>();
+                        core.set_controlled_session_id(selected.into());
+                        core.set_sessions(model(rows.iter().map(|s| row(s, &data))));
+                    }
+                    Update::Message(busy, message) => {
+                        let core = app.global::<Core>();
+                        core.set_session_busy(busy);
+                        core.set_session_message(message.into());
+                    }
                     Update::Position(ms) => player.set_position_ms(ms as i32),
                     Update::Problem(message) => player.set_playback_error(message.into()),
                     Update::Session(session) => show(app, &data, &session),
@@ -89,8 +108,35 @@ pub(super) fn install(app: &AppWindow, view: Bridge, client: Client, albums: Arc
 }
 fn show(app: &AppWindow, albums: &[Album], session: &Session) {
     let p = app.global::<Player>();
+    let local = app.global::<Core>().get_controlled_session_id().is_empty();
+    p.set_host(if local { "This device" } else { &session.name }.into());
+    p.set_host_is_this(local);
+    p.set_host_icon(
+        if local {
+            "phone"
+        } else if session.output.is_some() {
+            "speaker"
+        } else {
+            "desktop"
+        }
+        .into(),
+    );
+    p.set_volume(f32::from(session.volume) / 100.);
+    p.set_playing(session.transport == Transport::Playing);
     let Some((a, t)) = session.current().and_then(|id| find(albums, id)) else {
-        p.set_active(false);
+        p.set_up_next(Default::default());
+        p.set_title(
+            if session.current().is_some() {
+                "Unknown track"
+            } else {
+                ""
+            }
+            .into(),
+        );
+        p.set_album(Default::default());
+        p.set_duration_ms(session.duration_ms.unwrap_or(0) as i32);
+        p.set_position_ms(session.position_ms as i32);
+        p.set_active(session.current().is_some());
         return;
     };
     let ui = app.global::<Core>();
@@ -129,9 +175,7 @@ fn show(app: &AppWindow, albums: &[Album], session: &Session) {
             })
         });
     p.set_up_next(model(next));
-    p.set_host("This device".into());
-    p.set_host_is_this(true);
-    p.set_host_icon("phone".into());
+
     p.set_bookmarked(false);
     p.set_context(current.title.clone());
     p.set_album(current);
@@ -148,4 +192,45 @@ fn show(app: &AppWindow, albums: &[Album], session: &Session) {
     p.set_playing(session.transport == Transport::Playing);
     p.set_position_ms(session.position_ms as i32);
     p.set_active(true);
+}
+fn row(s: &Session, albums: &[Album]) -> crate::Session {
+    let track = s.current().and_then(|id| find(albums, id)).map(|(_, t)| t);
+    let (kind, icon) = match &s.output {
+        Some(o) if o.plugin_id == "sonos" => ("Sonos speaker", "speaker"),
+        Some(_) => ("Speaker", "speaker"),
+        None => ("Device", "desktop"),
+    };
+    let transport = match s.transport {
+        Transport::Playing => "playing",
+        Transport::Paused => "paused",
+        _ => "idle",
+    };
+    crate::Session {
+        id: s.id.as_str().into(),
+        name: s.name.as_str().into(),
+        kind: kind.into(),
+        icon: icon.into(),
+        output: s.output.is_some(),
+        reachable: s.reachable,
+        transport: transport.into(),
+        title: track
+            .map_or(
+                if s.current().is_some() {
+                    "Unknown track"
+                } else {
+                    ""
+                },
+                |t| t.title.as_str(),
+            )
+            .into(),
+        artist: track.map_or("", |t| t.artist.as_str()).into(),
+        queue_count: s.queue.len() as i32,
+        position: clock(Some(s.position_ms)),
+        last_seen: format!(
+            "Updated {}",
+            s.updated_at.split('T').next().unwrap_or_default()
+        )
+        .into(),
+        ..Default::default()
+    }
 }

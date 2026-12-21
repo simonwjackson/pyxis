@@ -7,6 +7,13 @@ use std::{collections::HashMap, sync::Arc};
 type Rows<T> = Result<Vec<T>, Error>;
 
 pub fn clear(ui: &Core<'_>) {
+    ui.set_sessions(Default::default());
+    ui.set_controlled_session_id(Default::default());
+    ui.set_session_message(Default::default());
+    ui.set_session_busy(false);
+    ui.on_control_session(|_| {});
+    ui.on_handoff(|_, _| {});
+    ui.on_set_volume(|_| {});
     ui.on_open_album(|_| {});
     ui.on_open_artist(|_| {});
     ui.on_filter_albums(|_, _| {});

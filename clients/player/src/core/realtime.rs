@@ -1,4 +1,8 @@
-use super::{client::CONTRACT, session::Command, Client};
+use super::{
+    client::CONTRACT,
+    session::{Command, Session},
+    Client,
+};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use tokio::{
@@ -17,7 +21,23 @@ pub struct Directive {
 }
 #[derive(Deserialize)]
 #[serde(tag = "_tag", content = "payload")]
+pub enum Change {
+    #[serde(rename = "session.state")]
+    State(Session),
+    #[serde(rename = "session.retired")]
+    Retired { id: String },
+}
+pub enum Notice {
+    Connected,
+    Disconnected,
+    Change(Change),
+    Command(Directive),
+}
+#[derive(Deserialize)]
+#[serde(tag = "_tag", content = "payload")]
 enum Frame {
+    #[serde(rename = "realtime.event")]
+    Event { state: Change },
     #[serde(rename = "realtime.welcome")]
     Welcome {
         #[serde(rename = "contractId")]
@@ -30,7 +50,7 @@ enum Frame {
 }
 
 impl Client {
-    pub async fn realtime(&self, commands: mpsc::Sender<Directive>) {
+    pub async fn realtime(&self, commands: mpsc::Sender<Notice>) {
         let mut url = self.url.clone();
         let protocol = if url.scheme() == "https" { "wss" } else { "ws" };
         if url.set_scheme(protocol).is_err() {
@@ -42,8 +62,7 @@ impl Client {
             if let Ok(Ok((mut socket, _))) =
                 timeout(Duration::from_secs(12), connect_async(url.as_str())).await
             {
-                // Directed commands do not require a topic. RPC owns state and revisions.
-                let hello = serde_json::json!({"_tag":"realtime.hello","payload":{"contractId":CONTRACT,"bearerToken":self.token,"topics":[]}});
+                let hello = serde_json::json!({"_tag":"realtime.hello","payload":{"contractId":CONTRACT,"bearerToken":self.token,"topics":["sessions"],"sessionRetirements":true}});
                 if socket
                     .send(Message::Text(hello.to_string().into()))
                     .await
@@ -56,12 +75,20 @@ impl Client {
                         let Message::Text(text) = frame else { continue };
                         match serde_json::from_str::<Frame>(&text) {
                             Ok(Frame::Welcome { contract_id }) if contract_id == CONTRACT => {
+                                if commands.send(Notice::Connected).await.is_err() {
+                                    return;
+                                }
                                 welcomed = true;
                                 delay = 1;
                                 tracing::info!("realtime device registered");
                             }
+                            Ok(Frame::Event { state }) if welcomed => {
+                                if commands.send(Notice::Change(state)).await.is_err() {
+                                    return;
+                                }
+                            }
                             Ok(Frame::Command(command)) if welcomed => {
-                                if commands.send(command).await.is_err() {
+                                if commands.send(Notice::Command(command)).await.is_err() {
                                     return;
                                 }
                             }
@@ -76,6 +103,9 @@ impl Client {
                         }
                     }
                 }
+            }
+            if commands.send(Notice::Disconnected).await.is_err() {
+                return;
             }
             tracing::warn!(delay, "realtime disconnected; reconnecting");
             sleep(Duration::from_secs(delay)).await;

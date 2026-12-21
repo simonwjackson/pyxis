@@ -19,6 +19,7 @@ pub enum Error {
     Storage,
     Address,
     NoSources,
+    Session(&'static str),
 }
 
 type Result<T> = std::result::Result<T, Error>;
@@ -39,6 +40,16 @@ struct Response<T> {
 #[serde(tag = "status", content = "value", rename_all = "camelCase")]
 enum Outcome<T> {
     Ready(T),
+    Dispatched,
+    UnknownTarget,
+    SourceUnreachable,
+    TargetUnreachable,
+    TargetBusy,
+    SameSession,
+    OutputUnsupported,
+    Unreachable,
+    Busy,
+    HostOnly,
     Applied(T),
     NotHost,
     NotDevice,
@@ -61,7 +72,17 @@ impl<T> Response<T> {
             return Err(Error::Defect);
         }
         match self.outcome {
-            Outcome::NotHost | Outcome::NotDevice | Outcome::UnknownSession => Err(Error::Rejected),
+            Outcome::Dispatched => Err(Error::Defect),
+            Outcome::UnknownSession => Err(Error::Session("This session no longer exists.")),
+            Outcome::UnknownTarget => Err(Error::Session("The destination session no longer exists.")),
+            Outcome::SourceUnreachable => Err(Error::Session("The source device is offline.")),
+            Outcome::TargetUnreachable | Outcome::Unreachable => Err(Error::Session("The destination is offline.")),
+            Outcome::TargetBusy => Err(Error::Session("The destination already has a queue. Clear it before moving music.")),
+            Outcome::SameSession => Err(Error::Session("Choose a different destination.")),
+            Outcome::OutputUnsupported => Err(Error::Session("The core cannot move a queue to or from a speaker. Control the speaker and choose Play instead.")),
+            Outcome::Busy => Err(Error::Session("The player is busy. Try again.")),
+            Outcome::HostOnly => Err(Error::Session("Only the player can send that command.")),
+            Outcome::NotHost | Outcome::NotDevice => Err(Error::Rejected),
             Outcome::Ready(value) | Outcome::Applied(value) => Ok(value),
             Outcome::PairingRequired => Err(Error::PairingRequired),
             Outcome::InvalidCode => Err(Error::InvalidCode),
@@ -72,6 +93,7 @@ impl<T> Response<T> {
             | Outcome::Invalid(f)
             | Outcome::Unavailable(f) => Err(match f.code.as_str() {
                 "auth.required" | "auth.invalidToken" => Error::AuthRequired,
+                "output.rendererOwnershipLost" => Error::Session("Another app controls this speaker. Choose Play to take over."),
                 "contract.mismatch" => Error::Defect,
                 _ if f.retryable => Error::Unreachable,
                 _ => Error::Rejected,
@@ -124,6 +146,24 @@ impl Client {
         tag: &'static str,
         payload: impl Serialize,
     ) -> Result<T> {
+        self.request(tag, payload)
+            .await?
+            .resolve(tag)
+            .inspect_err(|error| tracing::warn!(tag, ?error, "RPC refused"))
+    }
+    pub(super) async fn dispatch(&self, payload: impl Serialize) -> Result<()> {
+        let tag = "session.command.send";
+        let response: Response<serde::de::IgnoredAny> = self.request(tag, payload).await?;
+        if response._tag == tag && matches!(response.outcome, Outcome::Dispatched) {
+            return Ok(());
+        }
+        response.resolve(tag).and(Err(Error::Defect))
+    }
+    async fn request<T: DeserializeOwned>(
+        &self,
+        tag: &'static str,
+        payload: impl Serialize,
+    ) -> Result<Response<T>> {
         let mut req = self
             .http
             .post(self.url.clone())
@@ -146,12 +186,7 @@ impl Client {
             "RPC response"
         );
         match response.status().as_u16() {
-            200 => response
-                .json::<Response<T>>()
-                .await
-                .map_err(network_error)?
-                .resolve(tag)
-                .inspect_err(|error| tracing::warn!(tag, ?error, "RPC refused")),
+            200 => response.json::<Response<T>>().await.map_err(network_error),
             401 => Err(Error::AuthRequired),
             403 => Err(Error::Rejected),
             500..=599 => Err(Error::Unreachable),
