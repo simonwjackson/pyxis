@@ -16,5 +16,11 @@
     "allowImportingTsExtensions": true,
     "types": ["bun"]
   },
-  "include": ["contracts/**/*.ts", "packages/**/*.ts", "plugins/**/*.ts", "clients/**/*.ts", "tools/**/*.ts"]
+  "include": [
+    "contracts/**/*.ts",
+    "packages/**/*.ts",
+    "plugins/**/*.ts",
+    "clients/**/*.ts",
+    "tools/**/*.ts"
+  ]
 }

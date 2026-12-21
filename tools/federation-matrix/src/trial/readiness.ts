@@ -33,7 +33,10 @@ export async function readinessAfterSync({ source, work, bins, log }: Args) {
   const copy = trialCore("readiness-copy", bins.next, data, bins, FED(18_701))
   // TRIAL_PEER_ENV (JSON) sets the peer's own media placement, e.g. a small disk (D110–D114).
   const peerEnv = JSON.parse(process.env.TRIAL_PEER_ENV ?? "{}") as Record<string, string>
-  const peer = trialCore("readiness-peer", bins.next, peerData, bins, { ...FED(18_702), ...peerEnv })
+  const peer = trialCore("readiness-peer", bins.next, peerData, bins, {
+    ...FED(18_702),
+    ...peerEnv,
+  })
   copy.start()
   peer.start()
   try {

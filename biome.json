@@ -9,6 +9,7 @@
       "!!**/.cache",
       "!!.direnv",
       "!!contracts/generated",
+      "!!services/pyxis/tests/fixtures/federation-store-1301830",
       "!!**/dist"
     ]
   },
