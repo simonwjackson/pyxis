@@ -202,7 +202,7 @@ fn an_operator_grant_and_withdrawal_are_explicit() {
 }
 
 #[test]
-fn eviction_keeps_a_released_row_for_a_file_that_may_have_been_announced() {
+fn eviction_keeps_a_released_row_for_a_download_that_may_have_been_announced() {
     let (dir, _store, media, account) = setup();
     let shared = import(
         &dir,
@@ -210,26 +210,37 @@ fn eviction_keeps_a_released_row_for_a_file_that_may_have_been_announced() {
         &account,
         "t1",
         b"shared!!",
+        Provenance::ProviderDownload {
+            plugin_id: "soulseek".into(),
+        },
+    );
+    // The user's own originals are never evicted (D145).
+    let own = import(
+        &dir,
+        &media,
+        &account,
+        "t2",
+        b"own!!!!!",
         Provenance::OperatorImport,
     );
     let private = import(
         &dir,
         &media,
         &account,
-        "t2",
+        "t3",
         b"private!",
         Provenance::Unknown,
     );
     let eviction = media
         .evict(&account, 0, &Default::default(), "test")
         .unwrap();
-    assert_eq!(eviction.removed_media_file_ids.len(), 2);
+    assert_eq!(eviction.removed_media_file_ids, vec![shared.clone()]);
     let rows = media.held_files(&account).unwrap();
-    assert_eq!(rows.len(), 1, "only the announced file leaves a row");
-    assert_eq!(rows[0].id, shared);
-    assert_eq!(rows[0].status, MediaFileStatus::Released);
-    assert!(!rows[0].playable);
-    assert!(!rows.iter().any(|r| r.id == private));
+    let row = |id: &str| rows.iter().find(|r| r.id == id).unwrap();
+    assert_eq!(row(&shared).status, MediaFileStatus::Released);
+    assert!(!row(&shared).playable);
+    assert_eq!(row(&own).status, MediaFileStatus::Ready);
+    assert_eq!(row(&private).status, MediaFileStatus::Ready);
 }
 
 fn copy_input(bytes: &[u8], version: &str) -> CopyInput {

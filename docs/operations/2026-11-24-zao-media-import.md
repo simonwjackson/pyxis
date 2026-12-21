@@ -40,7 +40,9 @@ the existing media store. Writes use `operator:zao-import-20261124`.
 **Budget decision:** the 50 GiB limit is the automatic Soulseek acquisition policy in
 `fidelity_upgrades.rs`, not a `Media` import limit. This command does not apply it or
 evict existing audio. Cost: recovery needs free disk space for the imported bytes and
-one temporary source copy. Later automatic acquisition can still evict unpinned files.
+one temporary source copy. Until D145 (2026-12-21), later automatic acquisition could evict
+these imports as unpinned files; an audit of unzen found 86 of the 298 gone. Since D145
+acquisition eviction removes provider downloads only, and imports never count toward the budget.
 Lossless imports satisfy the job with the normal seven-day recheck; lossy imports keep
 the normal retry schedule. Re-runs also repair unsatisfied jobs for existing lossless
 copies. Storage failures exit nonzero; prior per-track commits remain. Fix the error

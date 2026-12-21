@@ -302,6 +302,10 @@ pub(super) fn release(
     let Some(record) = local.record(account, id)? else {
         return Ok(false);
     };
+    // Refuse before the candidate goes, so an original stays playable (D145).
+    if !record.removable() {
+        return Err(MediaStoreError::Irreplaceable(record.id).into());
+    }
     candidates.remove_for_media_files(account, &[id.to_string()].into_iter().collect())?;
     if record.status == MediaFileStatus::Released {
         return Ok(false);
@@ -440,6 +444,9 @@ pub(super) fn begin_release(
     let Some(mut record) = local.record(account, id)? else {
         return Ok(false);
     };
+    if !record.removable() {
+        return Err(MediaStoreError::Irreplaceable(record.id).into());
+    }
     candidates.remove_for_media_files(account, &[id.to_string()].into_iter().collect())?;
     if record.status == MediaFileStatus::Released {
         return Ok(false);

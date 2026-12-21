@@ -4,8 +4,8 @@ use std::fs;
 use pyxis::db::schema;
 use pyxis::db::store::{AccountId, Store};
 use pyxis::media::{
-    Fidelity, LocalCandidateInput, Media, MediaFileStatus, PluginCandidateInput, ResolveOutcome,
-    ResolvedLocation,
+    Fidelity, LocalCandidateInput, Media, MediaFileStatus, PluginCandidateInput, Provenance,
+    ResolveOutcome, ResolvedLocation,
 };
 
 fn setup() -> (tempfile::TempDir, Media, AccountId) {
@@ -274,7 +274,10 @@ fn no_available_candidates_is_an_explicit_unavailable_outcome() {
 }
 
 #[test]
-fn eviction_removes_the_lru_file_but_never_a_pinned_file() {
+fn eviction_removes_the_lru_download_but_never_a_pinned_one() {
+    let soulseek = || Provenance::ProviderDownload {
+        plugin_id: "soulseek".into(),
+    };
     let (dir, media, account) = setup();
     let pinned_source = dir.path().join("pinned.flac");
     let old_source = dir.path().join("old.flac");
@@ -284,29 +287,32 @@ fn eviction_removes_the_lru_file_but_never_a_pinned_file() {
     fs::write(&recent_source, b"recent!!").expect("recent source");
 
     let pinned = media
-        .import_local_candidate(
+        .import_local_candidate_from(
             &account,
             "pinned-track",
             &pinned_source,
             LocalCandidateInput::lossless("flac", true),
+            soulseek(),
             "device-a",
         )
         .expect("pinned");
     let old = media
-        .import_local_candidate(
+        .import_local_candidate_from(
             &account,
             "old-track",
             &old_source,
             LocalCandidateInput::lossless("flac", false),
+            soulseek(),
             "device-a",
         )
         .expect("old");
     let recent = media
-        .import_local_candidate(
+        .import_local_candidate_from(
             &account,
             "recent-track",
             &recent_source,
             LocalCandidateInput::lossless("flac", false),
+            soulseek(),
             "device-a",
         )
         .expect("recent");

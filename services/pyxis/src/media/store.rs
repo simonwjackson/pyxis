@@ -8,6 +8,10 @@
 //! been announced to peers (permission `replicate`) is never forgotten silently: eviction
 //! keeps its row as `released`, so the media mirror can sign that this core no longer holds
 //! it. Mirror copies (`copies.rs`) are pinned and outside the acquisition budget.
+//!
+//! Only bytes this core can get back ever go automatically (D145): the acquisition budget
+//! counts and evicts provider downloads only, and [`MediaFileRecord::removable`] refuses to
+//! remove an operator import or a file of unknown origin on any path.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -28,6 +32,10 @@ pub enum MediaStoreError {
     Store(#[from] StoreError),
     #[error("media file I/O failed: {0}")]
     Io(#[from] std::io::Error),
+    /// The bytes are the user's own original (an operator import or unknown origin): no
+    /// path removes them (D145).
+    #[error("media file '{0}' is an original this core cannot get back; it is never removed")]
+    Irreplaceable(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,10 +105,21 @@ impl MediaFileRecord {
         self.replication.unwrap_or(Replication::LocalOnly)
     }
 
-    /// A mirror copy never counts against the acquisition budget and is never evicted;
-    /// readiness relies on a copy staying until it is released explicitly.
+    /// The provider-acquisition budget counts provider downloads only, and only they are
+    /// evicted to keep it (D145). An operator import or a file of unknown origin is the
+    /// user's own original; a mirror copy follows placement eviction (D112).
     fn budgeted(&self) -> bool {
-        !matches!(self.provenance(), Provenance::Mirror { .. })
+        matches!(self.provenance(), Provenance::ProviderDownload { .. })
+    }
+
+    /// Whether any path may remove this file's bytes: only bytes this core can get back, a
+    /// provider download (from its provider) or a mirror copy (from its origin). Never an
+    /// operator import and never a file of unknown origin (D145).
+    pub(super) fn removable(&self) -> bool {
+        matches!(
+            self.provenance(),
+            Provenance::ProviderDownload { .. } | Provenance::Mirror { .. }
+        )
     }
 }
 
@@ -364,6 +383,9 @@ impl LocalMediaStore {
         else {
             return Ok(false);
         };
+        if !record.removable() {
+            return Err(MediaStoreError::Irreplaceable(record.id));
+        }
         match fs::remove_file(self.root.join(record.path)) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -396,6 +418,7 @@ impl LocalMediaStore {
             .filter(|record| {
                 record.status == MediaFileStatus::Ready
                     && record.budgeted()
+                    && record.removable()
                     && !record.pinned
                     && !retain.contains(&record.id)
             })
@@ -413,6 +436,14 @@ impl LocalMediaStore {
             }
             let bytes = record.bytes;
             let id = record.id.clone();
+            // One line per eviction, so an audit never depends on a row that is gone.
+            tracing::info!(
+                media_file_id = %id,
+                track_id = record.track_id.as_deref().unwrap_or(""),
+                provenance = record.provenance.as_deref().unwrap_or("unknown"),
+                bytes,
+                "evicted a media file to keep the provider-acquisition budget"
+            );
             self.forget(account, record, "system")?;
             total = total.saturating_sub(bytes);
             removed.push(id);
@@ -425,13 +456,17 @@ impl LocalMediaStore {
     }
 
     /// Remove a file's bytes. A file that may have been announced to peers keeps its row
-    /// as `released`; any other row is deleted.
+    /// as `released`; any other row is deleted. Refuses a file that is not
+    /// [`MediaFileRecord::removable`].
     pub(super) fn forget(
         &self,
         account: &AccountId,
         mut record: MediaFileRecord,
         updated_by: &str,
     ) -> Result<(), MediaStoreError> {
+        if !record.removable() {
+            return Err(MediaStoreError::Irreplaceable(record.id));
+        }
         match fs::remove_file(self.root.join(&record.path)) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
