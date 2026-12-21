@@ -2,7 +2,10 @@ use crate::adapters::{failed, feed, message, model, results};
 use crate::core::{wire, Client, Device, Error};
 use crate::{AppWindow, Connection, Core, Feed, Load, Player};
 use slint::{ComponentHandle, Weak};
-use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 use tokio::runtime::{Handle, Runtime};
 use tokio::sync::Mutex;
 
@@ -19,7 +22,10 @@ struct Bridge {
 
 impl Bridge {
     fn next(&self) -> Self {
-        Self { epoch: self.generation.fetch_add(1, Ordering::SeqCst) + 1, ..self.clone() }
+        Self {
+            epoch: self.generation.fetch_add(1, Ordering::SeqCst) + 1,
+            ..self.clone()
+        }
     }
 
     fn current(&self) -> bool {
@@ -38,7 +44,9 @@ impl Bridge {
     }
 
     fn connect(&self, address: String, code: Option<String>) {
-        let Some(app) = self.window.upgrade() else { return };
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
         let ui = app.global::<Core>();
         ui.set_core_address(address.trim().into());
         ui.set_connection_message("".into());
@@ -47,7 +55,9 @@ impl Bridge {
         let session = self.next();
         self.runtime.spawn(async move {
             let _guard = session.device_lock.lock().await;
-            if !session.current() { return; }
+            if !session.current() {
+                return;
+            }
             let result = match Device::local() {
                 Ok(device) => device.connect(&address, code.as_deref()).await,
                 Err(e) => Err(e),
@@ -67,7 +77,9 @@ impl Bridge {
             let result = Device::local().and_then(|d| d.forget());
             session.post(move |app| {
                 let ui = app.global::<Core>();
-                if let Err(e) = result { return problem(app, e, false) }
+                if let Err(e) = result {
+                    return problem(app, e, false);
+                }
                 ui.set_core_address("".into());
                 ui.set_connection_message("".into());
                 ui.set_connection(Connection::NoCore);
@@ -75,6 +87,9 @@ impl Bridge {
                 ui.on_refresh(|| {});
                 clear_search(&ui);
                 library::clear(&ui);
+                let filter = app.global::<crate::LibraryView>();
+                filter.set_shelf("".into());
+                filter.set_tag("".into());
             });
         });
     }
@@ -92,6 +107,7 @@ impl Bridge {
         ui.set_listens_feed(loading());
         ui.set_shelves_feed(loading());
         ui.set_stations_feed(loading());
+        self.search(app, client.clone(), Arc::default());
         ui.set_connection(Connection::Ready);
         let session = self.clone();
         let rpc = client.clone();
@@ -101,10 +117,14 @@ impl Bridge {
                 let ui = app.global::<Core>();
                 ui.set_stations(Default::default());
                 match stations {
-                    Ok(data) if data.stations.is_empty() && !data.failures.is_empty() => ui.set_stations_feed(failed(Error::Rejected)),
+                    Ok(data) if data.stations.is_empty() && !data.failures.is_empty() => {
+                        ui.set_stations_feed(failed(Error::Rejected))
+                    }
                     Ok(data) => {
                         ui.set_stations_feed(feed(data.stations.len()));
-                        ui.set_stations(model(data.stations.into_iter().map(crate::adapters::station)));
+                        ui.set_stations(model(
+                            data.stations.into_iter().map(crate::adapters::station),
+                        ));
                     }
                     Err(Error::NoSources) => ui.set_stations_feed(feed(0)),
                     Err(e) => ui.set_stations_feed(failed(e)),
@@ -113,7 +133,8 @@ impl Bridge {
         });
         let session = self.clone();
         self.runtime.spawn(async move {
-            let (albums, shelves, events) = tokio::join!(client.albums(), client.shelves(), client.listens());
+            let (albums, shelves, events) =
+                tokio::join!(client.albums(), client.shelves(), client.listens());
             let active = session.clone();
             session.post(move |app| {
                 if matches!(albums, Err(Error::AuthRequired)) {
@@ -130,19 +151,30 @@ impl Bridge {
         let ui = app.global::<Core>();
         let sequence = Arc::new(AtomicUsize::new(0));
         ui.on_search(move |query| {
-            let Some(app) = session.window.upgrade() else { return };
+            let Some(app) = session.window.upgrade() else {
+                return;
+            };
             let ui = app.global::<Core>();
             let generation = sequence.fetch_add(1, Ordering::SeqCst) + 1;
             clear_search(&ui);
             ui.set_search_query(query.clone());
             let query = query.trim().to_owned();
-            if query.is_empty() { return; }
+            if query.is_empty() {
+                return;
+            }
             ui.set_search_feed(loading());
-            let (rpc, seq, view, albums) = (client.clone(), sequence.clone(), session.clone(), library.clone());
+            let (rpc, seq, view, albums) = (
+                client.clone(),
+                sequence.clone(),
+                session.clone(),
+                library.clone(),
+            );
             session.runtime.spawn(async move {
                 let result = rpc.search(&query).await;
                 view.post(move |app| {
-                    if seq.load(Ordering::SeqCst) != generation { return; }
+                    if seq.load(Ordering::SeqCst) != generation {
+                        return;
+                    }
                     let ui = app.global::<Core>();
                     match result {
                         Ok(data) => {
@@ -159,7 +191,9 @@ impl Bridge {
                 });
             });
         });
-        if !ui.get_search_query().is_empty() { ui.invoke_search(ui.get_search_query()); }
+        if !ui.get_search_query().is_empty() {
+            ui.invoke_search(ui.get_search_query());
+        }
     }
 }
 
@@ -173,14 +207,19 @@ fn clear_search(ui: &Core<'_>) {
 }
 
 fn loading() -> Feed {
-    Feed { state: Load::Loading, message: "".into() }
+    Feed {
+        state: Load::Loading,
+        message: "".into(),
+    }
 }
 
 fn problem(app: &AppWindow, error: Error, pairing: bool) {
     let ui = app.global::<Core>();
     let (state, text) = match error {
         Error::PairingRequired => (Connection::NeedsPairingCode, ""),
-        Error::Rejected if pairing => (Connection::NeedsPairingCode, "That code is invalid or has expired."),
+        Error::InvalidCode | Error::ExpiredCode if pairing => {
+            (Connection::NeedsPairingCode, message(error))
+        }
         Error::Timeout | Error::Unreachable => (Connection::Unreachable, message(error)),
         _ => (Connection::Error, message(error)),
     };
@@ -191,17 +230,26 @@ fn problem(app: &AppWindow, error: Error, pairing: bool) {
 pub fn install(app: &AppWindow, runtime: &Runtime, preview: bool) {
     let ui = app.global::<Core>();
     ui.set_use_fixtures(preview);
-    if preview { return; }
+    if preview {
+        return;
+    }
+    app.global::<Player>().set_active(false);
     let bridge = Bridge {
-        window: app.as_weak(), runtime: runtime.handle().clone(), generation: Default::default(),
-        device_lock: Default::default(), epoch: 0,
+        window: app.as_weak(),
+        runtime: runtime.handle().clone(),
+        generation: Default::default(),
+        device_lock: Default::default(),
+        epoch: 0,
     };
     let connect = bridge.clone();
     ui.on_connect(move |address| connect.connect(address.to_string(), None));
     let pair = bridge.clone();
     ui.on_submit_pairing_code(move |code| {
         if let Some(app) = pair.window.upgrade() {
-            pair.connect(app.global::<Core>().get_core_address().to_string(), Some(code.trim().to_owned()));
+            pair.connect(
+                app.global::<Core>().get_core_address().to_string(),
+                Some(code.trim().to_owned()),
+            );
         }
     });
     let forget = bridge.clone();

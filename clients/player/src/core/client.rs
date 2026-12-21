@@ -13,6 +13,8 @@ pub enum Error {
     AuthRequired,
     PairingRequired,
     Rejected,
+    ExpiredCode,
+    InvalidCode,
     Defect,
     Storage,
     Address,
@@ -56,7 +58,8 @@ impl<T> Response<T> {
         match self.outcome {
             Outcome::Ready(value) => Ok(value),
             Outcome::PairingRequired => Err(Error::PairingRequired),
-            Outcome::InvalidCode | Outcome::Expired => Err(Error::Rejected),
+            Outcome::InvalidCode => Err(Error::InvalidCode),
+            Outcome::Expired => Err(Error::ExpiredCode),
             Outcome::NoSources => Err(Error::NoSources),
             Outcome::Rejected(f) | Outcome::Invalid(f) | Outcome::Unavailable(f) => {
                 Err(match f.code.as_str() {
@@ -103,8 +106,14 @@ impl Client {
         Ok(Self { http, url, token })
     }
 
-    async fn call<T: DeserializeOwned>(&self, tag: &'static str, payload: impl Serialize) -> Result<T> {
-        let mut req = self.http.post(self.url.clone())
+    async fn call<T: DeserializeOwned>(
+        &self,
+        tag: &'static str,
+        payload: impl Serialize,
+    ) -> Result<T> {
+        let mut req = self
+            .http
+            .post(self.url.clone())
             .header("x-pyxis-contract", CONTRACT)
             .json(&Request { _tag: tag, payload });
         if let Some(token) = &self.token {
@@ -114,7 +123,11 @@ impl Client {
         }
         let response = req.send().await.map_err(network_error)?;
         match response.status().as_u16() {
-            200 => response.json::<Response<T>>().await.map_err(network_error)?.resolve(tag),
+            200 => response
+                .json::<Response<T>>()
+                .await
+                .map_err(network_error)?
+                .resolve(tag),
             401 => Err(Error::AuthRequired),
             403 => Err(Error::Rejected),
             500..=599 => Err(Error::Unreachable),
@@ -133,9 +146,14 @@ impl Client {
     pub(super) async fn sign_in(&mut self, code: Option<&str>) -> Result<()> {
         self.status().await?;
         if self.token.is_some() {
-            self.call::<serde::de::IgnoredAny>("account.settings.get", Empty {}).await?;
+            self.call::<serde::de::IgnoredAny>("account.settings.get", Empty {})
+                .await?;
         } else {
-            let tag = if code.is_some() { "auth.device.pair" } else { "auth.device.claim" };
+            let tag = if code.is_some() {
+                "auth.device.pair"
+            } else {
+                "auth.device.claim"
+            };
             let grant: Grant = self.call(tag, Claim { name: NAME, code }).await?;
             self.token = Some(grant.bearer_token);
         }
@@ -147,7 +165,10 @@ impl Client {
         let mut albums = Vec::new();
         let mut cursor: Option<String> = None;
         loop {
-            let query = Query { limit: 100, cursor: cursor.as_deref() };
+            let query = Query {
+                limit: 100,
+                cursor: cursor.as_deref(),
+            };
             let page: Page = self.call("library.albums.query", query).await?;
             albums.extend(page.albums);
             if page.cursor.is_none() {
@@ -165,12 +186,19 @@ impl Client {
     }
 
     pub async fn listens(&self) -> Result<Vec<Event>> {
-        let request = JournalRequest { kinds: ["trackPlayed"], limit: 100 };
-        Ok(self.call::<Journal>("listen.journal.list", request).await?.events)
+        let request = JournalRequest {
+            kinds: ["trackPlayed"],
+            limit: 100,
+        };
+        Ok(self
+            .call::<Journal>("listen.journal.list", request)
+            .await?
+            .events)
     }
 
     pub async fn search(&self, query: &str) -> Result<Search> {
-        self.call("source.search.run", SearchRequest { query }).await
+        self.call("source.search.run", SearchRequest { query })
+            .await
     }
 
     pub async fn stations(&self) -> Result<Stations> {

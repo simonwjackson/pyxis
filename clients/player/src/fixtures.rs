@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use slint::{Model, ModelRc, SharedString, VecModel};
 
-
 /// One queued track: the album it comes from (a library id) and how it plays.
 #[derive(Clone)]
 struct Queued {
@@ -23,7 +22,14 @@ struct Queued {
 /// A fixture queue entry, resolved against the library when the app starts.
 struct Seed(&'static str, i32, &'static str, i32, Avail, &'static str);
 
-fn q(album: &'static str, n: i32, title: &'static str, ms: i32, avail: Avail, place: &'static str) -> Seed {
+fn q(
+    album: &'static str,
+    n: i32,
+    title: &'static str,
+    ms: i32,
+    avail: Avail,
+    place: &'static str,
+) -> Seed {
     Seed(album, n, title, ms, avail, place)
 }
 
@@ -33,15 +39,57 @@ fn fixture_queue() -> Vec<Seed> {
         q("sunbather", 1, "Dream House", 554_000, Local, "FLAC 24/96"),
         q("sunbather", 2, "Irresistible", 194_000, Local, "FLAC 24/96"),
         q("sunbather", 3, "Sunbather", 616_000, Local, "FLAC 24/96"),
-        q("sunbather", 4, "Please Remember", 375_000, Unavailable, "Unavailable"),
+        q(
+            "sunbather",
+            4,
+            "Please Remember",
+            375_000,
+            Unavailable,
+            "Unavailable",
+        ),
         q("sunbather", 5, "Vertigo", 867_000, Device, "unzen"),
         q("sunbather", 6, "Windows", 229_000, Fetch, "YouTube Music"),
-        q("sunbather", 7, "The Pecan Tree", 693_000, Local, "FLAC 24/96"),
-        q("give-up", 2, "Such Great Heights", 266_000, Local, "MP3 320"),
-        q("american-football", 1, "Never Meant", 268_000, Local, "FLAC 24/48"),
-        q("transatlanticism", 3, "Title and Registration", 219_000, Local, "FLAC 16/44.1"),
+        q(
+            "sunbather",
+            7,
+            "The Pecan Tree",
+            693_000,
+            Local,
+            "FLAC 24/96",
+        ),
+        q(
+            "give-up",
+            2,
+            "Such Great Heights",
+            266_000,
+            Local,
+            "MP3 320",
+        ),
+        q(
+            "american-football",
+            1,
+            "Never Meant",
+            268_000,
+            Local,
+            "FLAC 24/48",
+        ),
+        q(
+            "transatlanticism",
+            3,
+            "Title and Registration",
+            219_000,
+            Local,
+            "FLAC 16/44.1",
+        ),
         q("dive", 2, "Coastal Brake", 354_000, Fetch, "YouTube Music"),
-        q("menos-el-oso", 1, "Memphis & 53rd", 231_000, Local, "FLAC 16/44.1"),
+        q(
+            "menos-el-oso",
+            1,
+            "Memphis & 53rd",
+            231_000,
+            Local,
+            "FLAC 16/44.1",
+        ),
     ]
 }
 
@@ -56,7 +104,10 @@ struct Playback {
 }
 
 fn find_album(app: &AppWindow, id: &str) -> Option<Album> {
-    app.global::<Library>().get_all().iter().find(|a| a.id == id)
+    app.global::<Library>()
+        .get_all()
+        .iter()
+        .find(|a| a.id == id)
 }
 
 fn resolve(app: &AppWindow, seeds: Vec<Seed>) -> Vec<Queued> {
@@ -64,14 +115,25 @@ fn resolve(app: &AppWindow, seeds: Vec<Seed>) -> Vec<Queued> {
         .into_iter()
         .filter_map(|Seed(id, n, title, ms, avail, place)| {
             let album = find_album(app, id)?;
-            Some(Queued { artist: album.artist.clone(), album, title: title.into(), n, ms, avail, place: place.into() })
+            Some(Queued {
+                artist: album.artist.clone(),
+                album,
+                title: title.into(),
+                n,
+                ms,
+                avail,
+                place: place.into(),
+            })
         })
         .collect()
 }
 
 /// "4:28" or "1:02:03" to milliseconds.
 fn parse_clock(s: &str) -> i32 {
-    s.split(':').filter_map(|p| p.trim().parse::<i32>().ok()).fold(0, |acc, p| acc * 60 + p) * 1000
+    s.split(':')
+        .filter_map(|p| p.trim().parse::<i32>().ok())
+        .fold(0, |acc, p| acc * 60 + p)
+        * 1000
 }
 
 fn from_tracks(album: &Album, tracks: &ModelRc<Track>) -> Vec<Queued> {
@@ -79,10 +141,18 @@ fn from_tracks(album: &Album, tracks: &ModelRc<Track>) -> Vec<Queued> {
         .iter()
         .map(|t| Queued {
             album: album.clone(),
-            artist: if t.artist.is_empty() { album.artist.clone() } else { t.artist.clone() },
+            artist: if t.artist.is_empty() {
+                album.artist.clone()
+            } else {
+                t.artist.clone()
+            },
             title: t.title.clone(),
             n: t.n,
-            ms: if t.secs > 0 { t.secs * 1000 } else { parse_clock(&t.duration) },
+            ms: if t.secs > 0 {
+                t.secs * 1000
+            } else {
+                parse_clock(&t.duration)
+            },
             avail: t.avail,
             place: t.r#where.clone(),
         })
@@ -92,7 +162,9 @@ fn from_tracks(album: &Album, tracks: &ModelRc<Track>) -> Vec<Queued> {
 /// Push the current track and the rest of the queue into the UI.
 fn show(app: &AppWindow, pb: &Playback) {
     let player = app.global::<Player>();
-    let Some(cur) = pb.queue.get(pb.cursor) else { return };
+    let Some(cur) = pb.queue.get(pb.cursor) else {
+        return;
+    };
     player.set_active(true);
     player.set_album(cur.album.clone());
     player.set_title(cur.title.clone());
@@ -119,7 +191,11 @@ fn show(app: &AppWindow, pb: &Playback) {
 fn step(pb: &mut Playback, forward: bool) {
     let len = pb.queue.len();
     for _ in 0..len {
-        pb.cursor = if forward { (pb.cursor + 1) % len } else { (pb.cursor + len - 1) % len };
+        pb.cursor = if forward {
+            (pb.cursor + 1) % len
+        } else {
+            (pb.cursor + len - 1) % len
+        };
         if pb.queue[pb.cursor].avail != Avail::Unavailable {
             return;
         }
@@ -141,7 +217,10 @@ fn shelf_match(shelf: &str, tag: &str, a: &Album) -> bool {
 }
 
 pub fn install(app: &AppWindow) -> slint::Timer {
-    let pb = Rc::new(RefCell::new(Playback { queue: resolve(app, fixture_queue()), cursor: 2 }));
+    let pb = Rc::new(RefCell::new(Playback {
+        queue: resolve(app, fixture_queue()),
+        cursor: 2,
+    }));
     show(app, &pb.borrow());
     app.global::<Player>().set_position_ms(242_000);
 
@@ -244,7 +323,9 @@ pub fn install(app: &AppWindow) -> slint::Timer {
     let (w2, st) = (w.clone(), start.clone());
     player.on_play_album_id(move |id| {
         let app = w2.unwrap();
-        let Some(album) = find_album(&app, &id) else { return };
+        let Some(album) = find_album(&app, &id) else {
+            return;
+        };
         let tracks = app.global::<Tracks>().invoke_for_album(album.id.clone());
         st(&app, from_tracks(&album, &tracks), 0);
     });
@@ -255,28 +336,35 @@ pub fn install(app: &AppWindow) -> slint::Timer {
         let view = app.global::<LibraryView>();
         let (shelf, tag) = (view.get_shelf(), view.get_tag());
         let all = app.global::<Library>().get_albums();
-        let kept: Vec<Album> = all.iter().filter(|a| shelf_match(&shelf, &tag, a)).collect();
+        let kept: Vec<Album> = all
+            .iter()
+            .filter(|a| shelf_match(&shelf, &tag, a))
+            .collect();
         view.set_albums(ModelRc::new(VecModel::from(kept)));
     });
 
     // The playback clock. A track that ends moves the queue on.
     let (w, p) = (app.as_weak(), pb.clone());
     let tick = slint::Timer::default();
-    tick.start(slint::TimerMode::Repeated, Duration::from_millis(200), move || {
-        let Some(app) = w.upgrade() else { return };
-        let player = app.global::<Player>();
-        if !player.get_playing() || !player.get_active() {
-            return;
-        }
-        let pos = player.get_position_ms() + 200;
-        if pos < player.get_duration_ms() {
-            player.set_position_ms(pos);
-        } else {
-            step(&mut p.borrow_mut(), true);
-            show(&app, &p.borrow());
-            player.set_position_ms(0);
-        }
-    });
+    tick.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(200),
+        move || {
+            let Some(app) = w.upgrade() else { return };
+            let player = app.global::<Player>();
+            if !player.get_playing() || !player.get_active() {
+                return;
+            }
+            let pos = player.get_position_ms() + 200;
+            if pos < player.get_duration_ms() {
+                player.set_position_ms(pos);
+            } else {
+                step(&mut p.borrow_mut(), true);
+                show(&app, &p.borrow());
+                player.set_position_ms(0);
+            }
+        },
+    );
 
     tick
 }

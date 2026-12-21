@@ -26,7 +26,9 @@ impl Device {
 
     fn read(&self) -> Result<Option<Saved>, Error> {
         match fs::read(&self.0) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|_| Error::Storage),
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|_| Error::Storage),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
             Err(_) => Err(Error::Storage),
         }
@@ -36,7 +38,9 @@ impl Device {
         let parent = self.0.parent().ok_or(Error::Storage)?;
         fs::create_dir_all(parent).map_err(|_| Error::Storage)?;
         let temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| Error::Storage)?;
-        temp.as_file().set_permissions(fs::Permissions::from_mode(0o600)).map_err(|_| Error::Storage)?;
+        temp.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(|_| Error::Storage)?;
         serde_json::to_writer(temp.as_file(), saved).map_err(|_| Error::Storage)?;
         temp.as_file().sync_all().map_err(|_| Error::Storage)?;
         temp.persist(&self.0).map_err(|_| Error::Storage)?;
@@ -49,13 +53,22 @@ impl Device {
 
     pub async fn connect(&self, address: &str, code: Option<&str>) -> Result<Client, Error> {
         let address = address.trim().to_owned();
-        let token = self.read()?.filter(|s| s.address == address).and_then(|s| s.token);
+        let token = self
+            .read()?
+            .filter(|s| s.address == address)
+            .and_then(|s| s.token);
         let mut client = Client::new(&address, token)?;
         if client.token.is_none() {
-            self.save(&Saved { address: address.clone(), token: None })?;
+            self.save(&Saved {
+                address: address.clone(),
+                token: None,
+            })?;
         }
         client.sign_in(code).await?;
-        self.save(&Saved { address, token: client.token.clone() })?;
+        self.save(&Saved {
+            address,
+            token: client.token.clone(),
+        })?;
         Ok(client)
     }
 

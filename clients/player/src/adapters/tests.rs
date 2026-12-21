@@ -19,8 +19,16 @@ fn album_tracks_preserve_order_and_unknown_format_is_not_unavailable() {
     assert_eq!(second.start, 123);
     assert_eq!(second.avail, Avail::Local);
     assert_eq!(list.row_data(2).unwrap().avail, Avail::Unavailable);
-    let event = wire::Event::TrackPlayed(wire::Listen { track_id:"t".into(), album_id:None, listened_at:"2026-01-02T23:00:00Z".into() });
-    let rows = listens(vec![event], &[value], NaiveDate::from_ymd_opt(2026,1,3).unwrap());
+    let event = wire::Event::TrackPlayed(wire::Listen {
+        track_id: "t".into(),
+        album_id: None,
+        listened_at: "2026-01-02T23:00:00Z".into(),
+    });
+    let rows = listens(
+        vec![event],
+        &[value],
+        NaiveDate::from_ymd_opt(2026, 1, 3).unwrap(),
+    );
     assert_eq!(rows[0].day, "Yesterday");
     assert_eq!(rows[0].note, "Drops");
 }

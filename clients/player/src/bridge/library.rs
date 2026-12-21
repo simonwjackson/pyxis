@@ -23,9 +23,16 @@ pub fn clear(ui: &Core<'_>) {
     ui.set_home_shelves(Default::default());
     ui.set_listens(Default::default());
     ui.set_stations(Default::default());
+    ui.set_album_feed(feed(0));
+    ui.set_artist_feed(feed(0));
 }
 
-pub fn populate(app: &AppWindow, albums: Rows<wire::Album>, shelves: Rows<wire::Shelf>, events: Rows<wire::Event>) -> Arc<Vec<wire::Album>> {
+pub fn populate(
+    app: &AppWindow,
+    albums: Rows<wire::Album>,
+    shelves: Rows<wire::Shelf>,
+    events: Rows<wire::Event>,
+) -> Arc<Vec<wire::Album>> {
     let ui = app.global::<Core>();
     let albums = match albums {
         Ok(items) => Arc::new(items),
@@ -57,9 +64,17 @@ pub fn populate(app: &AppWindow, albums: Rows<wire::Album>, shelves: Rows<wire::
         Ok(items) => {
             ui.set_shelves_feed(feed(items.len()));
             ui.set_shelves(model(items.iter().map(|s| shelf(s, &albums))));
-            ui.set_home_shelves(model(items.iter().take(2).map(|s| ShelfRow {
-                shelf: shelf(s, &albums),
-                albums: model(albums.iter().filter(|a| matches(&s.tag_expression, &a.tags)).take(8).map(album)),
+            ui.set_home_shelves(model(items.iter().take(2).map(|s| {
+                ShelfRow {
+                    shelf: shelf(s, &albums),
+                    albums: model(
+                        albums
+                            .iter()
+                            .filter(|a| matches(&s.tag_expression, &a.tags))
+                            .take(8)
+                            .map(album),
+                    ),
+                }
             })));
             items
         }
@@ -74,20 +89,31 @@ pub fn populate(app: &AppWindow, albums: Rows<wire::Album>, shelves: Rows<wire::
         let Some(app) = window.upgrade() else { return };
         let ui = app.global::<Core>();
         let shelf = shelves.iter().find(|s| s.id == id.as_str());
-        let rows = model(items.iter().filter(|a| {
-            (id.is_empty() || shelf.is_some_and(|s| matches(&s.tag_expression, &a.tags))) &&
-                (tag.is_empty() || a.tags.iter().any(|t| t == tag.as_str()))
-        }).map(album));
+        let rows = model(
+            items
+                .iter()
+                .filter(|a| {
+                    (id.is_empty() || shelf.is_some_and(|s| matches(&s.tag_expression, &a.tags)))
+                        && (tag.is_empty() || a.tags.iter().any(|t| t == tag.as_str()))
+                })
+                .map(album),
+        );
         ui.set_albums_feed(feed(rows.row_count()));
         ui.set_albums(rows);
     });
-    ui.invoke_filter_albums("".into(), "".into());
+    let filter = app.global::<crate::LibraryView>();
+    ui.invoke_filter_albums(filter.get_shelf(), filter.get_tag());
     let window = app.as_weak();
     let items = albums.clone();
     ui.on_open_artist(move |name| {
         let Some(app) = window.upgrade() else { return };
         let ui = app.global::<Core>();
-        let rows = model(items.iter().filter(|a| a.artist == name.as_str()).map(album));
+        let rows = model(
+            items
+                .iter()
+                .filter(|a| a.artist == name.as_str())
+                .map(album),
+        );
         ui.set_artist_feed(feed(rows.row_count()));
         ui.set_artist_albums(rows);
     });
@@ -103,7 +129,11 @@ pub fn populate(app: &AppWindow, albums: Rows<wire::Album>, shelves: Rows<wire::
         let rows = tracks(item);
         ui.set_album(album(item));
         ui.set_album_seconds(rows.iter().map(|t| t.secs).sum());
-        ui.set_album_unavailable(rows.iter().filter(|t| t.avail == Avail::Unavailable).count() as i32);
+        ui.set_album_unavailable(
+            rows.iter()
+                .filter(|t| t.avail == Avail::Unavailable)
+                .count() as i32,
+        );
         ui.set_album_tracks(rows);
         ui.set_album_feed(feed(item.tracks.len()));
     });
