@@ -78,10 +78,16 @@ export global Player {
     callback play-album(Album);
     // Start a station: its first batch, for the mock, is this library album.
     callback play-album-id(string);
+    // Real data: Rust plays or pauses and sets `playing` back.
+    callback toggle-play();
+    // Plain words when a track was skipped or failed ("Couldn't play Vertigo: the file
+    // is missing. Skipped to the next track."). The window shows it for a few seconds,
+    // then clears it.
+    in-out property <string> playback-error;
     // Where the music is playing from, as Now playing names it.
     in-out property <string> context: "Sunbather";
 
-    public function toggle() { self.playing = !self.playing; }
+    public function toggle() { if (!Data.fx) { self.toggle-play(); } else { self.playing = !self.playing; } }
     public pure function is-current(a: Album) -> bool { return self.active && a.id == self.album.id; }
 
     public pure function clock(ms: int) -> string {
