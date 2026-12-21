@@ -6,18 +6,35 @@ import { Plan } from "plan.slint";
 import { Cover, IconButton, PillButton } from "components.slint";
 import { Session } from "types.slint";
 import { Nav, Player } from "state.slint";
-import { More } from "more-fixtures.slint";
+import { Core } from "core.slint";
+import { Data } from "data.slint";
+import { Problem } from "feed.slint";
 
 component SessionCard inherits Rectangle {
     in property <Session> s;
-    property <bool> current: Player.active && !Player.host-is-this && Player.host == root.s.name;
+    // Set by the screen from its width, so the card never reads its own.
+    in property <bool> narrow;
+    property <bool> real: !Data.fx;
+    // A core sends transport in lowercase; the card names it in sentence case.
+    property <string> transport: root.s.transport == "playing" ? "Playing" : root.s.transport == "paused" ? "Paused" : root.s.transport == "idle" ? "Idle" : root.s.transport;
+    property <bool> busy: root.real && Core.session-busy;
+    property <bool> current: root.real ? Core.controlled-session-id == root.s.id : Player.active && !Player.host-is-this && Player.host == root.s.name;
+    function control() {
+        if (root.real) { Core.control-session(root.s.id); return; }
+        Player.host = root.s.name;
+        Player.host-icon = root.s.icon;
+        Player.host-is-this = false;
+    }
     border-radius: 14px;
     property <color> tint: root.current ? Player.album.tint : root.s.tint;
     background: root.current ? root.tint.with-alpha(0.14) : (ta.pressed || (Plan.pointer && ta.has-hover)) && root.s.reachable ? Theme.raised : Theme.panel;
     border-width: root.current ? 1px : 0;
     border-color: root.tint.with-alpha(0.5);
     height: lay.preferred-height;
-    ta := TouchArea { }
+    ta := TouchArea {
+        enabled: root.s.reachable && !root.current && !root.busy;
+        clicked => { root.control(); }
+    }
     lay := VerticalLayout {
         padding: 16px;
         spacing: 12px;
@@ -71,7 +88,7 @@ component SessionCard inherits Rectangle {
                 Text { text: root.current ? Player.title : root.s.title; font-size: Theme.t-md; font-weight: 600; color: Theme.bone; overflow: elide; }
                 Text { text: root.current ? Player.album.artist : root.s.artist; font-size: Theme.t-sm; color: Theme.ash; overflow: elide; }
                 Text {
-                    text: (root.current ? (Player.playing ? "Playing" : "Paused") : root.s.transport) + ", " + (root.current ? Player.up-next.length + 1 : root.s.queue-count) + " in the queue";
+                    text: (root.current ? (Player.playing ? "Playing" : "Paused") : root.transport) + ", " + (root.current ? Player.up-next.length + 1 : root.s.queue-count) + " in the queue";
                     font-size: Theme.t-xs;
                     color: Theme.smoke;
                     overflow: elide;
@@ -83,7 +100,22 @@ component SessionCard inherits Rectangle {
             font-size: Theme.t-sm;
             color: Theme.smoke;
         }
-        if root.s.reachable: HorizontalLayout {
+        // A core: bring that music here, or send this phone's music there. The two
+        // buttons share a row when the card holds them, else they stack. (No `if`
+        // inside a layout here: slint-viewer 1.18 panics on it in the two-column list.)
+        if root.s.reachable && root.real && !root.narrow && root.s.title != "": HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            PillButton { text: "Move music here"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff(root.s.id, ""); } }
+            PillButton { text: "Move to this device"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff("", root.s.id); } }
+        }
+        if root.s.reachable && root.real && root.narrow && root.s.title != "": PillButton {
+            text: "Move music here"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff(root.s.id, ""); }
+        }
+        if root.s.reachable && root.real && (root.narrow || root.s.title == ""): PillButton {
+            text: "Move to this device"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff("", root.s.id); }
+        }
+        if root.s.reachable && !root.real: HorizontalLayout {
             spacing: 8px;
             alignment: start;
             // An idle host can take the music that is playing now: an explicit handoff.
@@ -133,6 +165,8 @@ export component DevicesScreen inherits Rectangle {
     in property <length> ch;
     property <length> pad: Plan.pad(root.cw);
     property <int> cols: root.cw >= 1000px ? 2 : 1;
+    // This phone is the one Player follows.
+    property <bool> here: Data.fx ? Player.host-is-this : Core.controlled-session-id == "";
     Flickable {
         content-height: col.preferred-height;
         col := VerticalLayout {
@@ -146,12 +180,17 @@ export component DevicesScreen inherits Rectangle {
                 Text { text: "Devices"; font-size: Theme.t-3xl; font-weight: 700; color: Theme.bone; letter-spacing: -0.5px; }
                 Text { text: "Music plays on one device at a time. This one can control any of them."; font-size: Theme.t-md; color: Theme.ash; wrap: word-wrap; }
             }
+            if !Data.fx && Core.session-message != "": Problem { text: Core.session-message; }
             // This device.
             Rectangle {
                 height: tl.preferred-height;
                 border-radius: 14px;
-                background: Player.host-is-this ? Player.album.tint.with-alpha(0.14) : Theme.raised;
-                border-width: Player.host-is-this ? 1px : 0;
+                background: root.here ? Player.album.tint.with-alpha(0.14) : (me.pressed || (Plan.pointer && me.has-hover)) ? Theme.raised-hi : Theme.raised;
+                border-width: root.here ? 1px : 0;
+                me := TouchArea {
+                    enabled: !Data.fx && !root.here && !Core.session-busy;
+                    clicked => { Core.control-session(""); }
+                }
                 border-color: Player.album.tint.with-alpha(0.5);
                 tl := HorizontalLayout {
                     padding: 16px;
@@ -161,7 +200,7 @@ export component DevicesScreen inherits Rectangle {
                         height: 44px;
                         border-radius: 22px;
                         background: Theme.raised-hi;
-                        Icon { name: "laptop"; size: 22px; color: Player.host-is-this ? Player.album.tint : Theme.bone; }
+                        Icon { name: Data.fx ? "laptop" : "phone"; size: 22px; color: root.here ? Player.album.tint : Theme.bone; }
                     }
                     VerticalLayout {
                         alignment: center;
@@ -169,7 +208,7 @@ export component DevicesScreen inherits Rectangle {
                         horizontal-stretch: 1;
                         Text { text: "asama"; font-size: Theme.t-lg; font-weight: 700; color: Theme.bone; }
                         Text {
-                            text: Player.host-is-this ? "This device. Playing here." : Player.active ? "This device. Controlling " + Player.host + "." : "This device. Nothing is playing.";
+                            text: root.here ? (Player.active ? "This device. Playing here." : "This device. Nothing is playing.") : Player.active ? "This device. Controlling " + Player.host + "." : "This device. Tap to control it again.";
                             font-size: Theme.t-sm;
                             color: Theme.ash;
                             overflow: elide;
@@ -178,19 +217,25 @@ export component DevicesScreen inherits Rectangle {
                 }
             }
             Text { text: "Other devices"; font-size: Theme.t-xl; font-weight: 700; color: Theme.bone; }
+            if Data.sessions.length == 0: Text {
+                text: "No other devices yet. Open Pyxis on another device, or add a Sonos speaker, and it shows up here.";
+                font-size: Theme.t-md;
+                color: Theme.ash;
+                wrap: word-wrap;
+            }
             if root.cols == 1: VerticalLayout {
                 spacing: 12px;
-                for s in More.sessions: SessionCard { s: s; }
+                for s in Data.sessions: SessionCard { s: s; narrow: root.cw - 2 * root.pad < 440px; }
             }
             if root.cols == 2: HorizontalLayout {
                 spacing: 16px;
                 VerticalLayout {
                     alignment: start;
-                    for s[i] in More.sessions: VerticalLayout { padding-bottom: Math.mod(i, 2) == 0 ? 16px : 0; if Math.mod(i, 2) == 0: SessionCard { s: s; } }
+                    for s[i] in Data.sessions: VerticalLayout { padding-bottom: Math.mod(i, 2) == 0 ? 16px : 0; if Math.mod(i, 2) == 0: SessionCard { s: s; } }
                 }
                 VerticalLayout {
                     alignment: start;
-                    for s[i] in More.sessions: VerticalLayout { padding-bottom: Math.mod(i, 2) == 1 ? 16px : 0; if Math.mod(i, 2) == 1: SessionCard { s: s; } }
+                    for s[i] in Data.sessions: VerticalLayout { padding-bottom: Math.mod(i, 2) == 1 ? 16px : 0; if Math.mod(i, 2) == 1: SessionCard { s: s; } }
                 }
             }
         }

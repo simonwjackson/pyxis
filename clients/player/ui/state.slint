@@ -87,6 +87,8 @@ export global Player {
     // Where the music is playing from, as Now playing names it.
     in-out property <string> context: "Sunbather";
 
+    // The slider moves at once; a core sets the controlled session's volume.
+    public function change-volume(v: float) { self.volume = v; Data.set-volume(v); }
     public function toggle() { if (!Data.fx) { self.toggle-play(); } else { self.playing = !self.playing; } }
     public pure function is-current(a: Album) -> bool { return self.active && a.id == self.album.id; }
 
