@@ -276,7 +276,11 @@ async fn a_track_with_no_copy_here_plays_from_a_member_and_never_when_one_is_her
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_corrupt_peer_stream_is_detected_and_never_served() {
-    let (mut a, mut b) = (Core::new("a"), Core::new("b"));
+    // Corrupt between mirror passes so the receiver must detect the damage (D137).
+    let (mut a, mut b) = (
+        Core::new("a"),
+        Core::with_env("b", &[("PYXIS_FEDERATION_INTERVAL_MS", "10000")]),
+    );
     let mut c = Core::with_env("c", &[("PYXIS_FEDERATION_MEDIA_HOLDS", "off")]);
     let file = audio(200_000, 51);
     seed(&a, ACCOUNT, &["own"], &[Seed::own("own", &file)]);

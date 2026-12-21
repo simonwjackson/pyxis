@@ -230,7 +230,12 @@ async fn a_copy_plays_at_once_while_a_better_version_never_arrives_then_is_repla
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_corrupt_relay_is_refused_and_the_copy_comes_from_the_origin() {
-    let (mut a, mut b, mut c) = (Core::new("a"), Core::new("b"), Core::new("c"));
+    // Corrupt between mirror passes so the receiver must detect the damage (D137).
+    let (mut a, mut b, mut c) = (
+        Core::new("a"),
+        Core::with_env("b", &[("PYXIS_FEDERATION_INTERVAL_MS", "10000")]),
+        Core::new("c"),
+    );
     let file = audio(200_000, 5);
     seed(&a, ACCOUNT, &["own"], &[Seed::own("own", &file)]);
     for core in [&mut a, &mut b, &mut c] {
