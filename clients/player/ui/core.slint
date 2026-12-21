@@ -105,4 +105,9 @@ export global Core {
 
     // Load every library model again (the retry on an error view).
     callback refresh();
+
+    // The Library grid's on-screen range of `albums` (first index, count), plus one row
+    // above and below. Called on scroll, resize and new data, only when the range moves.
+    // Rust loads those covers and may drop the rest.
+    callback visible-albums(int /* first */, int /* count */);
 }
