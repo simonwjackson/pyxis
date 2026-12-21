@@ -106,14 +106,14 @@ component SessionCard inherits Rectangle {
         if root.s.reachable && root.real && !root.narrow && root.s.title != "": HorizontalLayout {
             spacing: 8px;
             alignment: start;
-            PillButton { text: "Move music here"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff(root.s.id, ""); } }
-            PillButton { text: "Move to this device"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff("", root.s.id); } }
+            PillButton { text: "Bring to this phone"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff(root.s.id, ""); } }
+            PillButton { text: "Send phone's music here"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff("", root.s.id); } }
         }
         if root.s.reachable && root.real && root.narrow && root.s.title != "": PillButton {
-            text: "Move music here"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff(root.s.id, ""); }
+            text: "Bring to this phone"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff(root.s.id, ""); }
         }
         if root.s.reachable && root.real && (root.narrow || root.s.title == ""): PillButton {
-            text: "Move to this device"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff("", root.s.id); }
+            text: "Send phone's music here"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff("", root.s.id); }
         }
         if root.s.reachable && !root.real: HorizontalLayout {
             spacing: 8px;
@@ -206,7 +206,7 @@ export component DevicesScreen inherits Rectangle {
                         alignment: center;
                         spacing: 2px;
                         horizontal-stretch: 1;
-                        Text { text: "asama"; font-size: Theme.t-lg; font-weight: 700; color: Theme.bone; }
+                        Text { text: Data.fx ? "asama" : Core.this-device-name != "" ? Core.this-device-name : "This phone"; font-size: Theme.t-lg; font-weight: 700; color: Theme.bone; overflow: elide; }
                         Text {
                             text: root.here ? (Player.active ? "This device. Playing here." : "This device. Nothing is playing.") : Player.active ? "This device. Controlling " + Player.host + "." : "This device. Tap to control it again.";
                             font-size: Theme.t-sm;
