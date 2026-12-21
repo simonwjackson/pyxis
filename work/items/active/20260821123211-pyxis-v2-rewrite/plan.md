@@ -203,9 +203,11 @@ everything provider-shaped lives at the edge behind a plugin protocol.
 - **Search continuation per kind (M16 review note).** `plugins/ytmusic/src/search.test.ts` tests a
   real upstream continuation for songs only. Albums and artists share the helper, but a handler
   that drops its own cursor in `plugins/ytmusic/src/index.ts` would not fail a test.
-- **U64 on real hardware.** Play a track on the Kids Desk Sonos speaker through a sealed stream
-  token, with a person at the speaker. Automated tests cover restart, wrong track, tampering and
-  expiry (`docs/operations/2026-11-25-m16-youtube-music-reach.md`).
+- **Station tracks cannot play on a Sonos output (found in the M16 Kids Desk check).** `queue.add`
+  accepts a station track's core id, but `transport.play` on a Sonos session then fails with
+  `output.invalidResponse`, "track … is missing". Library tracks play. Decide in M10 (continuous
+  radio) whether queueing a station track captures it first or the output stream resolves source
+  tracks. See `docs/operations/2026-11-25-m16-youtube-music-reach.md`.
 - **Cross-origin test lint.** With aka's Nix-shell Clippy, `cross_origin.rs`'s `open_socket`
   triggers `result_large_err` (the `SocketError` is 136 bytes). Check the pinned toolchain
   before changing this test; it is unrelated to U64's output and paging paths.
