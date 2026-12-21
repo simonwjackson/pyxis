@@ -198,7 +198,7 @@ pub fn listens(events: Vec<wire::Event>, albums: &[wire::Album], today: NaiveDat
         })
         .collect::<Vec<_>>();
     rows.sort_by_key(|(date, _)| std::cmp::Reverse(*date));
-    rows.into_iter().map(|(_, row)| row).collect()
+    rows.into_iter().take(20).map(|(_, row)| row).collect()
 }
 
 pub struct Results {

@@ -105,7 +105,7 @@ fn show(app: &AppWindow, albums: &[Album], session: &Session) {
             .find(|row| row.id == a.id.as_str())
             .unwrap_or_else(|| album(a))
     };
-    tracing::debug!(reachable=session.reachable,"host session");
+    tracing::debug!(reachable = session.reachable, "host session");
     let current = cover(a);
     let next = session
         .queue

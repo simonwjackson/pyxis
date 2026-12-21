@@ -18,6 +18,7 @@ pub(super) struct Covers {
     bridge: Bridge,
     client: Client,
     viewport: Rc<std::cell::Cell<(usize, usize)>>,
+    index: Arc<std::sync::Mutex<HashMap<String, usize>>>,
     slots: Arc<tokio::sync::Semaphore>,
 }
 impl Covers {
@@ -28,13 +29,20 @@ impl Covers {
             jobs: Default::default(),
             bridge,
             client,
+            index: Default::default(),
             slots: Arc::new(tokio::sync::Semaphore::new(4)),
         }
     }
     pub fn refresh(&self, app: &AppWindow) {
+        let rows = app.global::<Core>().get_albums();
+        *self.index.lock().unwrap() = rows
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (a.id.to_string(), i))
+            .collect();
         for (id, task) in self.jobs.borrow_mut().drain() {
             task.abort();
-            paint(app, &id, None);
+            paint(app, &id, None, self.index.lock().unwrap().get(&id).copied());
         }
         let (first, count) = self.viewport.get();
         self.update(app, first, count);
@@ -58,7 +66,7 @@ impl Covers {
                 wanted.insert(a.id.to_string());
             }
         }
-        for l in ui.get_listens().iter().take(16) {
+        for l in ui.get_listens().iter().take(20) {
             wanted.insert(l.album.id.to_string());
         }
         wanted.insert(ui.get_album().id.to_string());
@@ -69,7 +77,7 @@ impl Covers {
                 true
             } else {
                 task.abort();
-                paint(app, id, None);
+                paint(app, id, None, self.index.lock().unwrap().get(id).copied());
                 false
             }
         });
@@ -86,6 +94,7 @@ impl Covers {
                 a.id.clone(),
                 self.slots.clone(),
             );
+            let index = self.index.clone();
             jobs.insert(
                 a.id.clone(),
                 self.bridge.runtime.spawn(async move {
@@ -102,7 +111,8 @@ impl Covers {
                                 img.width(),
                                 img.height(),
                             );
-                            paint(app, &id, Some(Image::from_rgba8(buffer)));
+                            let row = index.lock().unwrap().get(&id).copied();
+                            paint(app, &id, Some(Image::from_rgba8(buffer)), row);
                         });
                     }
                 }),
@@ -110,7 +120,7 @@ impl Covers {
         }
     }
 }
-fn paint(app: &AppWindow, id: &str, img: Option<Image>) {
+fn paint(app: &AppWindow, id: &str, img: Option<Image>, row: Option<usize>) {
     let ui = app.global::<Core>();
     let apply = |a: &mut Album| {
         if a.id != id {
@@ -128,7 +138,14 @@ fn paint(app: &AppWindow, id: &str, img: Option<Image>) {
         }
     };
     rows(ui.get_added());
-    rows(ui.get_albums());
+    if let Some(i) = row {
+        let list = ui.get_albums();
+        if let Some(mut a) = list.row_data(i) {
+            if apply(&mut a) {
+                list.set_row_data(i, a);
+            }
+        }
+    }
     rows(ui.get_artist_albums());
     for s in ui.get_home_shelves().iter() {
         rows(s.albums);

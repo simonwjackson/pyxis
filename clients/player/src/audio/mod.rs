@@ -1,7 +1,7 @@
 mod decode;
 mod output;
-pub use output::Device;
 use crate::core::Stream;
+pub use output::Device;
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
     Arc,
@@ -29,7 +29,13 @@ pub enum Status {
     Failed,
 }
 impl Audio {
-    pub fn start(device:&mut Device,source: Stream, start: u32, volume: f32, paused: bool) -> Result<Self,()> {
+    pub fn start(
+        device: &mut Device,
+        source: Stream,
+        start: u32,
+        volume: f32,
+        paused: bool,
+    ) -> Result<Self, ()> {
         let audio = Self {
             state: Arc::default(),
             start,
@@ -37,9 +43,9 @@ impl Audio {
         audio.pause(paused);
         audio.volume(volume);
         let state = audio.state.clone();
-        let output=device.attach(state.clone())?;
+        let output = device.attach(state.clone())?;
         std::thread::spawn(move || {
-            let result = decode::run(source, start, state.clone(),output);
+            let result = decode::run(source, start, state.clone(), output);
             if result.is_err() {
                 state.failed.store(true, Relaxed);
             } else {

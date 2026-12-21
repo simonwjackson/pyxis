@@ -75,9 +75,10 @@ impl Reader {
         if let Some(token) = &self.source.token {
             req = req.bearer_auth(token);
         }
-        let response = req
-            .send()
-            .map_err(|e|{tracing::error!(timeout=e.is_timeout(),"media request failed");io::Error::other("stream request failed")})?;
+        let response = req.send().map_err(|e| {
+            tracing::error!(timeout = e.is_timeout(), "media request failed");
+            io::Error::other("stream request failed")
+        })?;
         tracing::debug!(pos,status=response.status().as_u16(),content_type=?response.headers().get("content-type"),"stream response");
         match response.status().as_u16() {
             206 => {

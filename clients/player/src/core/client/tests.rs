@@ -138,7 +138,7 @@ async fn output_probe() {
         let _ = updates.send(e);
     }));
     let mut cursor = 0;
-    let mut reachable=false;
+    let mut reachable = false;
     let mut phase = 0;
     timeout(Duration::from_secs(35), async {
         while let Some(event) = events.recv().await {
@@ -146,7 +146,7 @@ async fn output_probe() {
                 Update::Problem(s) => panic!("{s}"),
                 Update::Session(s) => {
                     cursor = s.cursor.unwrap();
-                    reachable|=s.reachable;
+                    reachable |= s.reachable;
                     eprintln!("queue index {cursor}, position {}", s.position_ms);
                     if s.transport == Transport::Ended {
                         break;
@@ -177,7 +177,7 @@ async fn output_probe() {
     .await
     .unwrap();
     assert_eq!((cursor, phase), (1, 4));
-    assert!(reachable,"realtime did not register the session host");
+    assert!(reachable, "realtime did not register the session host");
     drop(send);
     task.await.unwrap().unwrap();
     sleep(Duration::from_millis(350)).await;
@@ -187,8 +187,15 @@ async fn output_probe() {
         .await
         .unwrap()
         .is_some_and(|s| s.transport == Transport::Ended));
-    let mut output=crate::audio::Device::open().await.unwrap();
-    let opus = Audio::start(&mut output,crate::core::Stream::opus_fixture(), 0, 1., false).unwrap();
+    let mut output = crate::audio::Device::open().await.unwrap();
+    let opus = Audio::start(
+        &mut output,
+        crate::core::Stream::opus_fixture(),
+        0,
+        1.,
+        false,
+    )
+    .unwrap();
     timeout(Duration::from_secs(18), async {
         while opus.status() == Status::Running {
             sleep(Duration::from_millis(100)).await;

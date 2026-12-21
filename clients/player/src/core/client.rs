@@ -134,15 +134,24 @@ impl Client {
                 req = req.bearer_auth(token);
             }
         }
-        let started=std::time::Instant::now();
-        let response=req.send().await.map_err(|e|{tracing::warn!(tag,timeout=e.is_timeout(),"RPC transport failed");network_error(e)})?;
-        tracing::debug!(tag,status=response.status().as_u16(),ms=started.elapsed().as_millis() as u64,"RPC response");
+        let started = std::time::Instant::now();
+        let response = req.send().await.map_err(|e| {
+            tracing::warn!(tag, timeout = e.is_timeout(), "RPC transport failed");
+            network_error(e)
+        })?;
+        tracing::debug!(
+            tag,
+            status = response.status().as_u16(),
+            ms = started.elapsed().as_millis() as u64,
+            "RPC response"
+        );
         match response.status().as_u16() {
             200 => response
                 .json::<Response<T>>()
                 .await
                 .map_err(network_error)?
-                .resolve(tag).inspect_err(|error|tracing::warn!(tag,?error,"RPC refused")),
+                .resolve(tag)
+                .inspect_err(|error| tracing::warn!(tag, ?error, "RPC refused")),
             401 => Err(Error::AuthRequired),
             403 => Err(Error::Rejected),
             500..=599 => Err(Error::Unreachable),

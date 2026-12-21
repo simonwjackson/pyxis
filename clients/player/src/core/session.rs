@@ -7,8 +7,8 @@ use ulid::Ulid;
 pub struct Session {
     pub id: String,
     pub host_device_id: String,
-    pub revision:u64,
-    pub reachable:bool,
+    pub revision: u64,
+    pub reachable: bool,
     pub queue: Vec<String>,
     pub cursor: Option<usize>,
     pub transport: Transport,
@@ -23,8 +23,7 @@ pub enum Transport {
     Paused,
     Ended,
 }
-#[derive(Serialize)]
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "_tag", content = "payload", rename_all_fields = "camelCase")]
 pub enum Command {
     #[serde(rename = "queue.clear")]
@@ -78,9 +77,14 @@ impl Session {
         self.queue.get(self.cursor?).map(String::as_str)
     }
     pub async fn run(&mut self, client: &Client, command: Command) -> Result<(), Error> {
-        self.apply(client,command,Ulid::new().to_string()).await
+        self.apply(client, command, Ulid::new().to_string()).await
     }
-    pub async fn apply(&mut self,client:&Client,command:Command,command_id:String)->Result<(),Error>{
+    pub async fn apply(
+        &mut self,
+        client: &Client,
+        command: Command,
+        command_id: String,
+    ) -> Result<(), Error> {
         let data = Run {
             session_id: &self.id,
             command_id,

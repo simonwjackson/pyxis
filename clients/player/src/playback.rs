@@ -1,5 +1,5 @@
 use crate::{
-    audio::{Audio, Device,Status},
+    audio::{Audio, Device, Status},
     core::{
         session::{Command::*, Event, Session, Transport},
         wire::{Album, Track},
@@ -49,36 +49,52 @@ struct Host<F> {
     albums: Arc<Vec<Album>>,
     session: Session,
     audio: Option<Audio>,
-    device:Option<Device>,
+    device: Option<Device>,
     played: u32,
     notify: F,
     failed: usize,
 }
 impl<F: Fn(Update)> Host<F> {
-    async fn ensure_output(&mut self)->bool {
-        if self.device.as_ref().is_some_and(|d|!d.failed()){return true;}
-        self.device=Device::open().await.ok();
-        if self.device.is_some(){return true;}
-        self.output_problem().await;false
+    async fn ensure_output(&mut self) -> bool {
+        if self.device.as_ref().is_some_and(|d| !d.failed()) {
+            return true;
+        }
+        self.device = Device::open().await.ok();
+        if self.device.is_some() {
+            return true;
+        }
+        self.output_problem().await;
+        false
     }
-    async fn output_problem(&mut self){
-        self.audio=None;self.device=None;
-        (self.notify)(Update::Problem("Cannot open audio output. Check the sound device and try again.".into()));
-        if self.session.transport==Transport::Playing{let _=self.session.run(&self.client,Pause{}).await;}
+    async fn output_problem(&mut self) {
+        self.audio = None;
+        self.device = None;
+        (self.notify)(Update::Problem(
+            "Cannot open audio output. Check the sound device and try again.".into(),
+        ));
+        if self.session.transport == Transport::Playing {
+            let _ = self.session.run(&self.client, Pause {}).await;
+        }
         (self.notify)(Update::Session(self.session.clone()));
     }
     fn start(&mut self) {
         self.audio = None;
         if self.session.transport == Transport::Playing {
             if let Some(id) = self.session.current() {
-                let Some(device)=self.device.as_mut() else{return;};
-                self.audio = Audio::start(device,
+                let Some(device) = self.device.as_mut() else {
+                    return;
+                };
+                self.audio = Audio::start(
+                    device,
                     self.client.stream(id),
                     self.session.position_ms,
                     1.,
                     false,
-                ).ok();
-                if self.audio.is_none(){device.mark_failed();}
+                )
+                .ok();
+                if self.audio.is_none() {
+                    device.mark_failed();
+                }
             }
         }
         (self.notify)(Update::Session(self.session.clone()));
@@ -148,7 +164,9 @@ impl<F: Fn(Update)> Host<F> {
         Ok(())
     }
     async fn control(&mut self, action: Control) -> Result<(), Error> {
-        if !self.ensure_output().await{return Ok(());}
+        if !self.ensure_output().await {
+            return Ok(());
+        }
         let cursor = self.session.cursor.unwrap_or_default();
         let len = self.session.queue.len();
         self.failed = 0;
@@ -238,15 +256,36 @@ impl<F: Fn(Update)> Host<F> {
         }
         Ok(())
     }
-    async fn directed(&mut self,d:crate::core::realtime::Directive)->Result<(),Error>{
-        if self.session.id!=d.session_id||d.expected_revision.is_some_and(|r|r!=self.session.revision){return Ok(());}
-        if !self.ensure_output().await{return Ok(());}
-        let previous=self.session.clone();
-        if matches!(d.command,Pause{}){if let Some(a)=&self.audio{a.pause(true);}}
-        self.session.apply(&self.client,d.command,d.directive_id).await?;
-        if previous.cursor!=self.session.cursor||previous.current()!=self.session.current()||previous.position_ms!=self.session.position_ms{self.start();}
-        else if let Some(a)=&self.audio{a.pause(self.session.transport!=Transport::Playing);(self.notify)(Update::Session(self.session.clone()));}
-        else{self.start();}
+    async fn directed(&mut self, d: crate::core::realtime::Directive) -> Result<(), Error> {
+        if self.session.id != d.session_id
+            || d.expected_revision
+                .is_some_and(|r| r != self.session.revision)
+        {
+            return Ok(());
+        }
+        if !self.ensure_output().await {
+            return Ok(());
+        }
+        let previous = self.session.clone();
+        if matches!(d.command, Pause {}) {
+            if let Some(a) = &self.audio {
+                a.pause(true);
+            }
+        }
+        self.session
+            .apply(&self.client, d.command, d.directive_id)
+            .await?;
+        if previous.cursor != self.session.cursor
+            || previous.current() != self.session.current()
+            || previous.position_ms != self.session.position_ms
+        {
+            self.start();
+        } else if let Some(a) = &self.audio {
+            a.pause(self.session.transport != Transport::Playing);
+            (self.notify)(Update::Session(self.session.clone()));
+        } else {
+            self.start();
+        }
         Ok(())
     }
     async fn advance(&mut self, complete: bool) -> Result<(), Error> {
@@ -256,7 +295,10 @@ impl<F: Fn(Update)> Host<F> {
         Ok(())
     }
     async fn tick(&mut self) -> Result<(), Error> {
-        if self.device.as_ref().is_some_and(Device::failed){self.output_problem().await;return Ok(());}
+        if self.device.as_ref().is_some_and(Device::failed) {
+            self.output_problem().await;
+            return Ok(());
+        }
         let Some(audio) = self.audio.as_ref() else {
             return Ok(());
         };
@@ -310,11 +352,13 @@ pub async fn run(
     mut input: UnboundedReceiver<Control>,
     notify: impl Fn(Update),
 ) -> Result<(), Error> {
-    let (commands,mut directives)=tokio::sync::mpsc::channel(32);
-    let rpc=client.clone();
-    let mut socket=tokio::task::JoinSet::new();
-    socket.spawn(async move{rpc.realtime(commands).await;});
-    let mut seen=std::collections::VecDeque::new();
+    let (commands, mut directives) = tokio::sync::mpsc::channel(32);
+    let rpc = client.clone();
+    let mut socket = tokio::task::JoinSet::new();
+    socket.spawn(async move {
+        rpc.realtime(commands).await;
+    });
+    let mut seen = std::collections::VecDeque::new();
     let (session, first) = match client.own_session().await? {
         Some(session) => (session, None),
         None => {
@@ -329,14 +373,14 @@ pub async fn run(
         albums,
         session,
         audio: None,
-        device:None,
+        device: None,
         played: 0,
         notify,
         failed: 0,
     };
     if let Some(action) = first {
         host.control(action).await?;
-    } else if host.session.transport!=Transport::Playing || host.ensure_output().await {
+    } else if host.session.transport != Transport::Playing || host.ensure_output().await {
         host.start();
     }
     let mut tick = tokio::time::interval(Duration::from_millis(125));
