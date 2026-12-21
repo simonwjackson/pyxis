@@ -10,6 +10,29 @@ use super::ready::disk_digests;
 use super::world::World;
 
 impl World {
+    /// On replay distinguish a wrong track or failed stream from missing bytes.
+    pub(super) fn debug_media(&self, a: usize, c: usize, local: &str) {
+        if std::env::var_os("PYXIS_FEDSIM_DEBUG").is_none() {
+            return;
+        }
+        let account = AccountId::new(local);
+        let disk = disk_digests(&self.cores[c].dir);
+        self.cores[c].observe(|state, engine| {
+            let aliases = crate::db::aliases::track_aliases(&engine.store, &account);
+            eprintln!(
+                "evidence step {} account {a} c{c} aliases {aliases:?}",
+                self.step
+            );
+            for file in state.media.held_files(&account).unwrap_or_default() {
+                let present = disk.contains(&file.checksum);
+                eprintln!(
+                    "row {:?} {:?} playable={} on_disk={present} digest={}",
+                    file.track_id, file.status, file.playable, file.checksum
+                );
+            }
+        });
+    }
+
     /// The canonical track of an imported track: follow the alias tombstones (track id to
     /// successor) that the live members hold. Whether the merge chose the right album is
     /// checked on its own (D55, `converge_albums`); here the question is only whether the
@@ -250,6 +273,7 @@ impl World {
                     Some(o) if o.ever_granted || o.core == m => {
                         let canonical = canonical(&successors, &o.track);
                         if canonical != id {
+                            self.debug_media(a, m, &local);
                             self.oracle.violate(
                                 step,
                                 "aliasedCopyPlaysOnCanonical",

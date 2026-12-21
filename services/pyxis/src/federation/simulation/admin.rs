@@ -465,6 +465,7 @@ impl World {
         if status != 200 || !verified {
             let corrupted = self.corrupted_on(c);
             if !corrupted {
+                self.debug_media(a, c, &local);
                 self.oracle.violate(step, "providerFailureServesLocalCopy", format!("c{c} answered {status} for {track} with {} bytes that are no verified local copy", body.len()));
             }
         }
