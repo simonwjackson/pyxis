@@ -10,6 +10,7 @@ pub fn clear(ui: &Core<'_>) {
     ui.on_open_album(|_| {});
     ui.on_open_artist(|_| {});
     ui.on_filter_albums(|_, _| {});
+    ui.on_visible_albums(|_,_|{});
     ui.set_album(Default::default());
     ui.set_album_tracks(Default::default());
     ui.set_album_seconds(0);
@@ -105,6 +106,9 @@ pub fn populate(
         ui.set_albums(rows);
         grid.refresh(&app);
     });
+    let viewport=covers.clone();
+    let window=app.as_weak();
+    ui.on_visible_albums(move|first,count|{if let Some(app)=window.upgrade(){viewport.update(&app,first.max(0) as usize,count.max(0) as usize);}});
     let filter = app.global::<crate::LibraryView>();
     ui.invoke_filter_albums(filter.get_shelf(), filter.get_tag());
     let window = app.as_weak();

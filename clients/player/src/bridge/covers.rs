@@ -9,17 +9,19 @@ pub(super) struct Covers {
     jobs:Rc<RefCell<HashMap<String,tokio::task::JoinHandle<()>>>>,
     bridge:Bridge,
     client:Client,
+    viewport:Rc<std::cell::Cell<(usize,usize)>>,
     slots:Arc<tokio::sync::Semaphore>,
 }
 impl Covers {
     pub fn new(albums:Arc<Vec<wire::Album>>,bridge:Bridge,client:Client)->Self{
-        Self{albums,jobs:Default::default(),bridge,client,slots:Arc::new(tokio::sync::Semaphore::new(4))}
+        Self{albums,viewport:Rc::new(std::cell::Cell::new((0,24))),jobs:Default::default(),bridge,client,slots:Arc::new(tokio::sync::Semaphore::new(4))}
     }
     pub fn refresh(&self,app:&AppWindow){
-        for (_,task) in self.jobs.borrow_mut().drain(){task.abort();}
-        self.update(app,0,24);
+        for (id,task) in self.jobs.borrow_mut().drain(){task.abort();paint(app,&id,None);}
+        let (first,count)=self.viewport.get();self.update(app,first,count);
     }
     pub fn update(&self,app:&AppWindow,first:usize,count:usize){
+        self.viewport.set((first,count));
         let ui=app.global::<Core>();
         let mut wanted=HashSet::new();
         for a in ui.get_albums().iter().skip(first).take(count.min(64)).chain(ui.get_added().iter()).chain(ui.get_artist_albums().iter().take(16)){
