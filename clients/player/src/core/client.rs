@@ -3,7 +3,7 @@ use reqwest::{redirect::Policy, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::time::Duration;
 
-const CONTRACT: &str = "pyxis-rpc-v4";
+pub(super) const CONTRACT: &str = "pyxis-rpc-v4";
 const NAME: &str = "Pyxis player (asama)";
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]

@@ -238,6 +238,17 @@ impl<F: Fn(Update)> Host<F> {
         }
         Ok(())
     }
+    async fn directed(&mut self,d:crate::core::realtime::Directive)->Result<(),Error>{
+        if self.session.id!=d.session_id||d.expected_revision.is_some_and(|r|r!=self.session.revision){return Ok(());}
+        if !self.ensure_output().await{return Ok(());}
+        let previous=self.session.clone();
+        if matches!(d.command,Pause{}){if let Some(a)=&self.audio{a.pause(true);}}
+        self.session.apply(&self.client,d.command,d.directive_id).await?;
+        if previous.cursor!=self.session.cursor||previous.current()!=self.session.current()||previous.position_ms!=self.session.position_ms{self.start();}
+        else if let Some(a)=&self.audio{a.pause(self.session.transport!=Transport::Playing);(self.notify)(Update::Session(self.session.clone()));}
+        else{self.start();}
+        Ok(())
+    }
     async fn advance(&mut self, complete: bool) -> Result<(), Error> {
         self.close(complete);
         self.session.run(&self.client, End {}).await?;
@@ -299,6 +310,11 @@ pub async fn run(
     mut input: UnboundedReceiver<Control>,
     notify: impl Fn(Update),
 ) -> Result<(), Error> {
+    let (commands,mut directives)=tokio::sync::mpsc::channel(32);
+    let rpc=client.clone();
+    let mut socket=tokio::task::JoinSet::new();
+    socket.spawn(async move{rpc.realtime(commands).await;});
+    let mut seen=std::collections::VecDeque::new();
     let (session, first) = match client.own_session().await? {
         Some(session) => (session, None),
         None => {
@@ -328,6 +344,13 @@ pub async fn run(
     loop {
         let result = tokio::select! {
             action=input.recv()=>match action{Some(a)=>host.control(a).await,None=>break},
+            Some(d)=directives.recv()=>{
+                if seen.contains(&d.directive_id){continue;}
+                let id=d.directive_id.clone();
+                let result=host.directed(d).await;
+                if result.is_ok(){if seen.len()==256{seen.pop_front();}seen.push_back(id);}
+                result
+            },
             _=tick.tick()=>host.tick().await,
         };
         if result.is_err() {

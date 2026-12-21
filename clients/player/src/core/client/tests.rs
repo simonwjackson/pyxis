@@ -138,6 +138,7 @@ async fn output_probe() {
         let _ = updates.send(e);
     }));
     let mut cursor = 0;
+    let mut reachable=false;
     let mut phase = 0;
     timeout(Duration::from_secs(35), async {
         while let Some(event) = events.recv().await {
@@ -145,6 +146,7 @@ async fn output_probe() {
                 Update::Problem(s) => panic!("{s}"),
                 Update::Session(s) => {
                     cursor = s.cursor.unwrap();
+                    reachable|=s.reachable;
                     eprintln!("queue index {cursor}, position {}", s.position_ms);
                     if s.transport == Transport::Ended {
                         break;
@@ -175,6 +177,7 @@ async fn output_probe() {
     .await
     .unwrap();
     assert_eq!((cursor, phase), (1, 4));
+    assert!(reachable,"realtime did not register the session host");
     drop(send);
     task.await.unwrap().unwrap();
     sleep(Duration::from_millis(350)).await;
