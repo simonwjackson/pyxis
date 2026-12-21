@@ -301,16 +301,7 @@ impl<F: Fn(Update)> Host<F> {
                     .iter()
                     .find(|a| a.id == id && i < a.tracks.len())
                     .ok_or(Error::Rejected)?;
-                let mut commands = Vec::new();
-                if len > 0 {
-                    commands.push(Clear {});
-                }
-                commands.push(Add {
-                    track_ids: album.tracks.iter().map(|t| t.id.clone()).collect(),
-                    index: None,
-                });
-                commands.extend([Jump { index: i }, Play {}]);
-                commands
+                remote::replace(len, album.tracks.iter().map(|t| t.id.clone()).collect(), i)
             }
             _ => unreachable!(),
         };

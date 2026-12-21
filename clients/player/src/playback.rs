@@ -1,4 +1,5 @@
 mod console;
+mod remote;
 use crate::{
     audio::{Audio, Device, Status},
     core::{
@@ -219,19 +220,10 @@ impl<F: Fn(Update)> Host<F> {
                 }
                 let track_ids = album.tracks.iter().map(|t| t.id.clone()).collect();
                 self.close(false);
-                if len > 0 {
-                    self.session.run(&self.client, Clear {}).await?;
+                for command in remote::replace(len, track_ids, index) {
+                    self.session.run(&self.client, command).await?;
                 }
-                self.session
-                    .run(
-                        &self.client,
-                        Add {
-                            track_ids,
-                            index: None,
-                        },
-                    )
-                    .await?;
-                self.jump(index).await?;
+                self.start();
             }
             Control::Next | Control::Jump(_) => {
                 let off = if let Control::Jump(i) = action { i } else { 0 };
