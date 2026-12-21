@@ -5,8 +5,10 @@
 //! The core is required to start and serve with zero plugins installed.
 
 pub mod accounts;
+pub mod ambient;
 pub mod api;
 pub mod db;
+pub mod federation;
 pub mod fidelity_upgrades;
 pub mod instance_lock;
 pub mod library;
@@ -17,6 +19,7 @@ pub mod origins;
 pub mod output_catalog;
 pub mod plugin_credentials;
 pub mod plugins;
+pub mod replica;
 pub mod rpc;
 mod sealed_tokens;
 pub mod sessions;

@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 
+use pyxis::db::schema;
 use pyxis::db::store::{AccountId, Store};
 use pyxis::media::{
     Fidelity, LocalCandidateInput, Media, MediaFileStatus, PluginCandidateInput, ResolveOutcome,
@@ -325,6 +326,124 @@ fn eviction_removes_the_lru_file_but_never_a_pinned_file() {
     assert!(media.local_exists(&account, &pinned.media_file_id).unwrap());
     assert!(!media.local_exists(&account, &old.media_file_id).unwrap());
     assert!(media.local_exists(&account, &recent.media_file_id).unwrap());
+}
+
+/// A listing (`resolve_many`, behind every album and track listing) states which candidate
+/// `/stream` would pick from the row and one stat, without reading the file's bytes and
+/// without writing its row. Before this, every listed track hashed its whole file and wrote
+/// an access time: 3,832 tracks over 53 GB of real media took more than 300 s per listing.
+/// Serving still verifies the digest and quarantines a tampered file.
+#[test]
+fn a_listing_reads_no_media_bytes_and_writes_no_row() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = Store::open(dir.path()).expect("open store");
+    let media = Media::open(store.clone()).expect("open media");
+    let account = AccountId::new("account-a");
+    let source = dir.path().join("track.flac");
+    fs::write(&source, b"original audio").expect("source");
+    let imported = media
+        .import_local_candidate(
+            &account,
+            "track-1",
+            &source,
+            LocalCandidateInput::lossless("flac", false),
+            "device-a",
+        )
+        .expect("import");
+    // Same length, other bytes: only a digest can tell.
+    fs::write(&imported.absolute_path, b"tampered audio").expect("tamper");
+    let row = |store: &Store| {
+        store
+            .get::<serde_json::Value>(schema::MEDIA_FILES, &account, &imported.media_file_id)
+            .expect("row")
+    };
+    let before = row(&store);
+
+    let mut listed = media
+        .resolve_many(&account, ["track-1"], &BTreeSet::new())
+        .expect("list");
+
+    assert!(matches!(
+        listed
+            .remove("track-1")
+            .and_then(ResolveOutcome::ready)
+            .map(|c| c.location),
+        Some(ResolvedLocation::Local { .. })
+    ));
+    assert_eq!(row(&store), before, "a listing wrote the media row");
+    assert!(
+        imported.absolute_path.exists(),
+        "a listing quarantined the file"
+    );
+
+    // Serving reads the bytes, refuses them and quarantines the file.
+    let served = media
+        .resolve(&account, "track-1", &BTreeSet::new())
+        .expect("resolve");
+    assert_eq!(served, ResolveOutcome::Unavailable);
+    assert_eq!(
+        media
+            .local_status(&account, &imported.media_file_id)
+            .expect("status"),
+        Some(MediaFileStatus::Quarantined)
+    );
+}
+
+/// Timing guard for D84 on large files: ten listings of four 32 MiB files must cost less
+/// than one serving pass, which reads and hashes the 128 MiB once. A listing that read the
+/// bytes would cost about ten serving passes. The bound is relative, so a slow or busy
+/// host does not decide it.
+#[test]
+fn ten_listings_of_large_files_cost_less_than_one_serving_pass() {
+    let (dir, media, account) = setup();
+    let chunk: Vec<u8> = (0..1024 * 1024).map(|i| (i % 251) as u8).collect();
+    let tracks: Vec<String> = (0..4).map(|n| format!("large-{n}")).collect();
+    for (n, track) in tracks.iter().enumerate() {
+        let source = dir.path().join(format!("{track}.flac"));
+        let mut bytes = Vec::with_capacity(32 * chunk.len());
+        for _ in 0..32 {
+            bytes.extend_from_slice(&chunk);
+        }
+        bytes[0] = n as u8;
+        fs::write(&source, &bytes).expect("large source");
+        media
+            .import_local_candidate(
+                &account,
+                track,
+                &source,
+                LocalCandidateInput::lossless("flac", false),
+                "device-a",
+            )
+            .expect("import");
+        fs::remove_file(&source).expect("remove source");
+    }
+    let ids = || tracks.iter().map(String::as_str);
+
+    let started = std::time::Instant::now();
+    for _ in 0..10 {
+        let listed = media
+            .resolve_many(&account, ids(), &BTreeSet::new())
+            .expect("list");
+        assert!(listed
+            .values()
+            .all(|o| matches!(o, ResolveOutcome::Ready(_))));
+    }
+    let listing = started.elapsed();
+
+    let started = std::time::Instant::now();
+    for track in ids() {
+        assert!(media
+            .resolve(&account, track, &BTreeSet::new())
+            .expect("serve")
+            .ready()
+            .is_some());
+    }
+    let serving = started.elapsed();
+
+    assert!(
+        listing < serving,
+        "ten listings took {listing:?}, one serving pass over 128 MiB took {serving:?}: a listing reads media bytes"
+    );
 }
 
 #[test]

@@ -81,6 +81,13 @@ export interface CaptureEntryContext {
 	trackId?: string;
 }
 
+export interface ConflictResolveRequest {
+	domain: string;
+	key: string;
+	/** An alternative id from `account.conflicts.list`. */
+	choice: string;
+}
+
 export interface CursorJumpCommand {
 	index: number;
 }
@@ -89,9 +96,25 @@ export interface DeviceClaimRequest {
 	name: string;
 }
 
+/**
+ * Continue a replicated device of this account on this core (D59). A person issues the
+ * pairing code here with `auth.pairing.create`, as for a new device; the grant keeps the
+ * device id, so listens the device queued drain unchanged.
+ */
+export interface DeviceContinueRequest {
+	code: string;
+	deviceId: string;
+	/** Defaults to the replicated name. */
+	name?: string;
+}
+
 export interface DevicePairRequest {
 	name: string;
 	code: string;
+}
+
+export interface DeviceRevokeRequest {
+	deviceId: string;
 }
 
 export interface EmptyRequest {
@@ -537,6 +560,67 @@ export interface RpcBookmark {
 	createdAt: string;
 }
 
+/** One value a conflict can be settled on. */
+export interface RpcConflictAlternative {
+	/** Stable on every core: name it in `account.conflict.resolve`. */
+	id: string;
+	/** The core (node id) that wrote it, when it came from a peer record. */
+	author?: string;
+	/** The domain's value as JSON. */
+	value: PluginValue;
+}
+
+/** One record a removed core wrote after its removal's cut (D103). */
+export interface RpcPostRemovalRecord {
+	/** The removed core (node id) that wrote it. */
+	author: string;
+	/** Its position in that core's log. */
+	seq: number;
+	/** The record's value as its domain describes it. */
+	value: PluginValue;
+	/** A listen's public event id. */
+	eventId?: string;
+	/** The device that sent a listen, when the event names one. */
+	deviceId?: string;
+	/**
+	 * When a listen happened (`listenedAt`, a station session's `startedAt`, a
+	 * capture's `capturedAt`).
+	 */
+	at?: string;
+}
+
+/** One unresolved key of a replicated or local domain. */
+export interface RpcConflict {
+	/** `library`, `listen`, or a later domain. */
+	domain: string;
+	key: string;
+	reason: string;
+	/**
+	 * Empty when the conflict cannot be settled by a choice (an id another local
+	 * account holds, or a write only a removed core made).
+	 */
+	alternatives: RpcConflictAlternative[];
+	/**
+	 * Writes a removed core made past the point its removal cut (partition limit B,
+	 * D103). This core keeps them as evidence and never applies them: a listen listed
+	 * here is missing from this core's journal, and any other value here is shown by no
+	 * authorized record of this key. Absent when there are none.
+	 */
+	postRemoval?: RpcPostRemovalRecord[];
+}
+
+export interface RpcConflictResolution {
+	domain: string;
+	key: string;
+	/** The id of the value written as the successor of every alternative. */
+	resolved: string;
+}
+
+/** The session an earlier continue created. */
+export interface RpcContinuedRef {
+	sessionId: string;
+}
+
 /**
  * Uniform failure envelope.
  *
@@ -562,6 +646,29 @@ export interface RpcKnownFormat {
 	/** The media type `/stream` sends as `Content-Type` for this candidate. */
 	contentType: string;
 	fidelity: RpcFidelity;
+}
+
+/** An album or track id that left the library: removed, or merged into `successor`. */
+export interface RpcRetiredId {
+	id: string;
+	/** `album` or `track`. */
+	kind: string;
+	successor?: string;
+	retiredAt: string;
+}
+
+/**
+ * The library as one core holds it: every album, and an explicit tombstone for every id
+ * that left. A client deletes only what `retired` names, never what `albums` omits.
+ */
+export interface RpcLibrarySnapshot {
+	albums: RpcLibraryAlbum[];
+	retired: RpcRetiredId[];
+	/**
+	 * The federated account this core binds the caller's account to, when federated. A
+	 * client that switches cores checks it, so it never drains into another account.
+	 */
+	federatedAccount?: string;
 }
 
 export interface RpcListenAppendResult {
@@ -652,6 +759,69 @@ export interface RpcPairingCode {
 	expiresAt: string;
 }
 
+export interface RpcSleepTimer {
+	id: string;
+	deadline: string;
+	fadeSeconds: number;
+}
+
+export enum RpcTransport {
+	Stopped = "stopped",
+	Playing = "playing",
+	Paused = "paused",
+	Ended = "ended",
+}
+
+export interface RpcSession {
+	sleepTimer?: RpcSleepTimer;
+	repeat: RpcRepeatMode;
+	shuffle: boolean;
+	/**
+	 * Occurrence ordinals in effective queue order. Ascending order restores the original
+	 * queue, even when the same track occurs more than once. Absent implies 0..queue.len.
+	 */
+	queueOrder?: number[];
+	id: string;
+	name: string;
+	hostDeviceId: string;
+	queue: string[];
+	cursor?: number;
+	currentTrackId?: string;
+	streamPath?: string;
+	transport: RpcTransport;
+	positionMs: number;
+	durationMs?: number;
+	volume: number;
+	output?: RpcOutputBinding;
+	reachable: boolean;
+	revision: number;
+	updatedAt: string;
+}
+
+/** How this core sees the host core of a view. */
+export enum RpcPeerHost {
+	/**
+	 * A sync round with the host core completed in the last few intervals. A takeover
+	 * can complete; it is not a promise.
+	 */
+	Reachable = "reachable",
+	/** No recent round. A takeover waits for the host's durable release. */
+	Unreachable = "unreachable",
+	/**
+	 * The host core was removed from the account. A takeover is refused; continue
+	 * from the view instead.
+	 */
+	Removed = "removed",
+}
+
+/** A read-only view of a session that another core hosts. */
+export interface RpcPeerSession {
+	session: RpcSession;
+	/** The host core's federation node id. */
+	hostCore: string;
+	host: RpcPeerHost;
+}
+
 export interface RpcPlayableCandidate {
 	candidateId: string;
 }
@@ -718,45 +888,6 @@ export interface RpcSearchTrack {
 	artworkUrl?: string;
 	sourcePluginId: string;
 	playableFormat: RpcPlayableFormat;
-}
-
-export interface RpcSleepTimer {
-	id: string;
-	deadline: string;
-	fadeSeconds: number;
-}
-
-export enum RpcTransport {
-	Stopped = "stopped",
-	Playing = "playing",
-	Paused = "paused",
-	Ended = "ended",
-}
-
-export interface RpcSession {
-	sleepTimer?: RpcSleepTimer;
-	repeat: RpcRepeatMode;
-	shuffle: boolean;
-	/**
-	 * Occurrence ordinals in effective queue order. Ascending order restores the original
-	 * queue, even when the same track occurs more than once. Absent implies 0..queue.len.
-	 */
-	queueOrder?: number[];
-	id: string;
-	name: string;
-	hostDeviceId: string;
-	queue: string[];
-	cursor?: number;
-	currentTrackId?: string;
-	streamPath?: string;
-	transport: RpcTransport;
-	positionMs: number;
-	durationMs?: number;
-	volume: number;
-	output?: RpcOutputBinding;
-	reachable: boolean;
-	revision: number;
-	updatedAt: string;
 }
 
 export type RpcSessionCommand =
@@ -921,6 +1052,19 @@ export interface RpcStationSeed {
 }
 
 /**
+ * A queue that a cancelled handoff returned into a session that had moved on. It is held
+ * in this core's session book until a person continues it.
+ */
+export interface RpcStrandedQueue {
+	id: string;
+	/** The session it was released from. */
+	sourceSessionId: string;
+	queue: string[];
+	cursor?: number;
+	positionMs: number;
+}
+
+/**
  * Service health and capability summary.
  *
  * `pluginCount` and `capabilities` are part of status because the core is required to run
@@ -964,6 +1108,17 @@ export interface SessionCommandRequest {
 	command: RpcSessionCommand;
 }
 
+/**
+ * Start a new session on this core from a peer's session view: a copy of its queue,
+ * cursor and position, hosted by the calling device. The peer keeps its own session.
+ */
+export interface SessionContinueRequest {
+	/** The view to copy from: a session listed by `session.peers.list`. */
+	sessionId: string;
+	/** Name of the new session. Default: the view's name. */
+	name?: string;
+}
+
 export interface SessionCreateRequest {
 	name: string;
 }
@@ -983,6 +1138,17 @@ export interface SessionIdRequest {
  */
 export interface SessionListRequest {
 	includeUnreachable?: boolean;
+}
+
+/** Continue a stranded queue into a new session hosted by the calling device. */
+export interface SessionStrandedContinueRequest {
+	strandedId: string;
+	/**
+	 * Chosen by the caller, 1 to 128 characters. A repeat with the same id returns the
+	 * same session; a continue with another id is refused once one succeeded.
+	 */
+	continueId: string;
+	name?: string;
 }
 
 export interface ShelfAlbumsListRequest {
@@ -1165,9 +1331,32 @@ export type CommandOutcome =
 	| { status: "unknown", value?: undefined }
 	| { status: "unavailable", value: RpcFailure };
 
+export type ConflictResolveOutcome =
+	| { status: "resolved", value: RpcConflictResolution }
+	/** No open conflict has that domain and key on this core. */
+	| { status: "unknown", value?: undefined }
+	/** The alternatives changed since they were read, or the choice names none of them. */
+	| { status: "rejected", value: RpcFailure }
+	| { status: "unavailable", value: RpcFailure };
+
+export type ConflictsListOutcome =
+	| { status: "ready", value: RpcConflict[] }
+	| { status: "unavailable", value: RpcFailure };
+
 export type DeviceClaimOutcome =
 	| { status: "ready", value: RpcAuthGrant }
 	| { status: "pairingRequired", value?: undefined }
+	| { status: "unavailable", value: RpcFailure };
+
+export type DeviceContinueOutcome =
+	| { status: "ready", value: RpcAuthGrant }
+	| { status: "invalidCode", value?: undefined }
+	| { status: "expired", value?: undefined }
+	/** No replicated device of this account has that id. */
+	| { status: "unknownDevice", value?: undefined }
+	| { status: "revoked", value?: undefined }
+	/** This core or a peer already continued the device. */
+	| { status: "alreadyContinued", value?: undefined }
 	| { status: "unavailable", value: RpcFailure };
 
 export type DevicePairOutcome =
@@ -1176,9 +1365,19 @@ export type DevicePairOutcome =
 	| { status: "expired", value?: undefined }
 	| { status: "unavailable", value: RpcFailure };
 
+export type DeviceRevokeOutcome =
+	/** The device's token stops working here, and on each peer when the fact arrives. */
+	| { status: "revoked", value?: undefined }
+	| { status: "unknown", value?: undefined }
+	| { status: "unavailable", value: RpcFailure };
+
 export type JournalListOutcome =
 	| { status: "ready", value: JournalPage }
 	| { status: "invalid", value: RpcFailure }
+	| { status: "unavailable", value: RpcFailure };
+
+export type LibrarySnapshotOutcome =
+	| { status: "ready", value: RpcLibrarySnapshot }
 	| { status: "unavailable", value: RpcFailure };
 
 export type ListenAppendOutcome =
@@ -1277,6 +1476,11 @@ export type RpcRequest =
 	| { _tag: "listen.journal.list", payload: JournalListRequest }
 	| { _tag: "account.settings.get", payload: EmptyRequest }
 	| { _tag: "account.settings.set", payload: AccountSettingsSetRequest }
+	| { _tag: "account.conflicts.list", payload: EmptyRequest }
+	| { _tag: "account.conflict.resolve", payload: ConflictResolveRequest }
+	| { _tag: "library.albums.snapshot", payload: EmptyRequest }
+	| { _tag: "auth.device.continue", payload: DeviceContinueRequest }
+	| { _tag: "auth.device.revoke", payload: DeviceRevokeRequest }
 	| { _tag: "session.retire", payload: SessionIdRequest }
 	| { _tag: "account.list", payload: EmptyRequest }
 	| { _tag: "account.create", payload: AccountCreateRequest }
@@ -1290,6 +1494,11 @@ export type RpcRequest =
 	| { _tag: "session.command.run", payload: SessionCommandRequest }
 	| { _tag: "session.command.send", payload: SessionCommandRequest }
 	| { _tag: "session.handoff", payload: SessionHandoffRequest }
+	| { _tag: "session.handoff.cancel", payload: SessionHandoffRequest }
+	| { _tag: "session.continue", payload: SessionContinueRequest }
+	| { _tag: "session.peers.list", payload: EmptyRequest }
+	| { _tag: "session.stranded.list", payload: EmptyRequest }
+	| { _tag: "session.stranded.continue", payload: SessionStrandedContinueRequest }
 	| { _tag: "source.search.suggest", payload: SourceSuggestRequest }
 	| { _tag: "source.artist.discography", payload: SourceEntityPageRequest }
 	| { _tag: "source.track.related", payload: SourceEntityPageRequest }
@@ -1336,6 +1545,11 @@ export type RpcResponse =
 	| { _tag: "listen.journal.list", outcome: JournalListOutcome }
 	| { _tag: "account.settings.get", outcome: AccountSettingsGetOutcome }
 	| { _tag: "account.settings.set", outcome: AccountSettingsSetOutcome }
+	| { _tag: "account.conflicts.list", outcome: ConflictsListOutcome }
+	| { _tag: "account.conflict.resolve", outcome: ConflictResolveOutcome }
+	| { _tag: "library.albums.snapshot", outcome: LibrarySnapshotOutcome }
+	| { _tag: "auth.device.continue", outcome: DeviceContinueOutcome }
+	| { _tag: "auth.device.revoke", outcome: DeviceRevokeOutcome }
 	| { _tag: "session.retire", outcome: SessionRetireOutcome }
 	| { _tag: "account.list", outcome: AccountListOutcome }
 	| { _tag: "account.create", outcome: AccountCreateOutcome }
@@ -1349,6 +1563,11 @@ export type RpcResponse =
 	| { _tag: "session.command.run", outcome: SessionCommandOutcome }
 	| { _tag: "session.command.send", outcome: SessionCommandSendOutcome }
 	| { _tag: "session.handoff", outcome: SessionHandoffOutcome }
+	| { _tag: "session.handoff.cancel", outcome: SessionHandoffCancelOutcome }
+	| { _tag: "session.continue", outcome: SessionContinueOutcome }
+	| { _tag: "session.peers.list", outcome: SessionPeersListOutcome }
+	| { _tag: "session.stranded.list", outcome: SessionStrandedListOutcome }
+	| { _tag: "session.stranded.continue", outcome: SessionStrandedContinueOutcome }
 	| { _tag: "source.search.suggest", outcome: SourceReadOutcome<SourcePage<string>> }
 	| { _tag: "source.artist.discography", outcome: SourceReadOutcome<SourcePage<RpcSourceAlbumSummary>> }
 	| { _tag: "source.track.related", outcome: SourceReadOutcome<SourcePage<RpcSearchTrack>> }
@@ -1418,9 +1637,31 @@ export type SessionCommandSendOutcome =
 	| { status: "hostOnly", value?: undefined }
 	| { status: "unavailable", value: RpcFailure };
 
+export type SessionContinueOutcome =
+	/** The new session, hosted here by the caller's device. */
+	| { status: "ready", value: RpcSession }
+	/** No view with that id: a session this core hosts, or none at all. */
+	| { status: "unknownSession", value?: undefined }
+	| { status: "notDevice", value?: undefined }
+	| { status: "unavailable", value: RpcFailure };
+
 export type SessionCreateOutcome =
 	| { status: "ready", value: RpcSession }
 	| { status: "notDevice", value?: undefined }
+	| { status: "unavailable", value: RpcFailure };
+
+/** Cancel this core's waiting `session.handoff` of `sessionId` into `targetSessionId`. */
+export type SessionHandoffCancelOutcome =
+	/**
+	 * Durably cancelled. This core never accepts that release; a host that released
+	 * before it saw the cancel puts the playback back into its own session.
+	 */
+	| { status: "cancelled", value?: undefined }
+	/** Too late: the target already holds the playback. */
+	| { status: "accepted", value: RpcSession }
+	/** No request is waiting for that pair. */
+	| { status: "nothingPending", value?: undefined }
+	| { status: "unknownSession", value?: undefined }
 	| { status: "unavailable", value: RpcFailure };
 
 export type SessionHandoffOutcome =
@@ -1441,10 +1682,30 @@ export type SessionHandoffOutcome =
 	| { status: "sameSession", value?: undefined }
 	/** Output sessions require speaker effects and are not moved by device handoff. */
 	| { status: "outputUnsupported", value?: undefined }
+	/**
+	 * Federation only: the source session is hosted by another core. This core recorded
+	 * the request durably and waits for that host's release; it never takes the queue
+	 * on a timeout. Ask again to read the result. Never sent without federation.
+	 */
+	| { status: "pending", value?: undefined }
+	/**
+	 * Federation only: the source host refused this request because the playback moved
+	 * first (another handoff raised the session's epoch). Never sent without federation.
+	 */
+	| { status: "superseded", value?: undefined }
+	/**
+	 * Federation only: the source session's host core was removed from the account, so
+	 * it can never release. Continue from the view instead (`session.continue`).
+	 */
+	| { status: "hostRemoved", value?: undefined }
 	| { status: "unavailable", value: RpcFailure };
 
 export type SessionListOutcome =
 	| { status: "ready", value: RpcSession[] }
+	| { status: "unavailable", value: RpcFailure };
+
+export type SessionPeersListOutcome =
+	| { status: "ready", value: RpcPeerSession[] }
 	| { status: "unavailable", value: RpcFailure };
 
 export type SessionRetireOutcome =
@@ -1458,6 +1719,21 @@ export type SessionRetireOutcome =
 export type SessionStateOutcome =
 	| { status: "ready", value: RpcSession }
 	| { status: "unknown", value?: undefined }
+	| { status: "unavailable", value: RpcFailure };
+
+export type SessionStrandedContinueOutcome =
+	/** The new session; also the answer to a repeat with the same continue id. */
+	| { status: "ready", value: RpcSession }
+	/** Another continue already took this queue. */
+	| { status: "alreadyContinued", value: RpcContinuedRef }
+	/** No stranded queue with that id, or its session is gone. */
+	| { status: "unknownStranded", value?: undefined }
+	| { status: "notDevice", value?: undefined }
+	| { status: "invalid", value: RpcFailure }
+	| { status: "unavailable", value: RpcFailure };
+
+export type SessionStrandedListOutcome =
+	| { status: "ready", value: RpcStrandedQueue[] }
 	| { status: "unavailable", value: RpcFailure };
 
 export type ShelfAlbumsListOutcome =

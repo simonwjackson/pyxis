@@ -37,6 +37,10 @@ pub const PLUGIN_CREDENTIALS: &str = "pluginCredentials";
 pub const MEDIA_FILES: &str = "mediaFiles";
 pub const MATCH_OVERRIDES: &str = "matchOverrides";
 pub const FIDELITY_UPGRADE_JOBS: &str = "fidelityUpgradeJobs";
+pub const REPLICA_BASIS: &str = "replicaBasis";
+pub const REPLICA_PENDING: &str = "replicaPending";
+pub const LIBRARY_RETIRED: &str = "libraryRetired";
+pub const LISTEN_CONFLICTS: &str = "listenConflicts";
 
 fn field(name: &str, schema: SchemaNode) -> StructField {
     StructField {
@@ -286,6 +290,11 @@ pub fn track_candidates() -> CollectionDescriptor {
             field("sampleRateHz", optional(SchemaNode::Num)),
             field("sourcePriority", optional(SchemaNode::Num)),
             field("discoveredAt", SchemaNode::Str),
+            // Provenance and replication permission (D70). Optional: rows from before
+            // D70 read as unknown and local only.
+            field("provenance", optional(SchemaNode::Str)),
+            field("provenanceDetail", optional(SchemaNode::Str)),
+            field("replication", optional(SchemaNode::Str)),
         ],
     )
 }
@@ -432,6 +441,16 @@ pub fn media_files() -> CollectionDescriptor {
             field("pinned", SchemaNode::Bool),
             field("status", SchemaNode::Str),
             field("quarantinedAt", optional(SchemaNode::Str)),
+            // Provenance, replication permission and mirror proof (D70, D71). Optional:
+            // rows from before D70 read as unknown and local only.
+            field("trackId", optional(SchemaNode::Str)),
+            field("provenance", optional(SchemaNode::Str)),
+            field("provenanceDetail", optional(SchemaNode::Str)),
+            field("provenanceEvidence", optional(SchemaNode::Str)),
+            field("replication", optional(SchemaNode::Str)),
+            field("withdrawn", optional(SchemaNode::Bool)),
+            field("mirrorVersion", optional(SchemaNode::Str)),
+            field("mirrorProof", optional(SchemaNode::Str)),
         ],
     )
 }
@@ -466,6 +485,65 @@ pub fn fidelity_upgrade_jobs() -> CollectionDescriptor {
     ))
 }
 
+/// Local-only. Per replicated register key: the value this core last projected and the
+/// opaque versions it was projected from (D54). Written in the same commit as the rows.
+pub fn replica_basis() -> CollectionDescriptor {
+    added_after_m1(scoped(
+        REPLICA_BASIS,
+        vec![
+            field("key", SchemaNode::Str),
+            field("versions", SchemaNode::Str),
+            field("value", SchemaNode::Str),
+        ],
+    ))
+}
+
+/// Local-only. Per replicated register key: a local edit not yet exported, with the basis
+/// it was made on, captured in the same commit as the edit (D54).
+pub fn replica_pending() -> CollectionDescriptor {
+    added_after_m1(scoped(
+        REPLICA_PENDING,
+        vec![
+            field("key", SchemaNode::Str),
+            field("basis", SchemaNode::Str),
+            field("value", SchemaNode::Str),
+            field(
+                "chain",
+                SchemaNode::Array {
+                    item: Box::new(SchemaNode::Str),
+                },
+            ),
+        ],
+    ))
+}
+
+/// Explicit album and track tombstones (D51, D55): an id that was removed, or merged into
+/// a successor. Clients delete only what this names, never what a list omits.
+pub fn library_retired() -> CollectionDescriptor {
+    added_after_m1(scoped(
+        LIBRARY_RETIRED,
+        vec![
+            field("kind", SchemaNode::Str),
+            field("successor", optional(SchemaNode::Str)),
+            field("retiredAt", SchemaNode::Str),
+        ],
+    ))
+}
+
+/// Local. Client payloads refused with `listen.eventIdConflict`, kept as evidence, and
+/// explicit resolutions of an event id (D58). Never changes the journal count.
+pub fn listen_conflicts() -> CollectionDescriptor {
+    added_after_m1(scoped(
+        LISTEN_CONFLICTS,
+        vec![
+            field("eventId", SchemaNode::Str),
+            field("kind", SchemaNode::Str),
+            field("payload", SchemaNode::Str),
+            field("receivedAt", SchemaNode::Str),
+        ],
+    ))
+}
+
 /// Every collection the runtime opens.
 pub fn all() -> Vec<CollectionDescriptor> {
     vec![
@@ -491,5 +569,9 @@ pub fn all() -> Vec<CollectionDescriptor> {
         media_files(),
         match_overrides(),
         fidelity_upgrade_jobs(),
+        replica_basis(),
+        replica_pending(),
+        library_retired(),
+        listen_conflicts(),
     ]
 }

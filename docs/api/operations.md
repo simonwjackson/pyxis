@@ -30,7 +30,12 @@ Read [README.md](README.md) first for the envelope rules, and
 | `session.state.get` | `session:read` | `ready`, `unknown`, `unavailable` |
 | `session.command.run` | `session:control` | `applied`, `unknownSession`, `notHost`, `notDevice`, `rejected`, `unavailable` |
 | `session.command.send` | `session:control` | `dispatched`, `unknownSession`, `unreachable`, `busy`, `hostOnly`, `unavailable` |
-| `session.handoff` | `session:control` | `ready`, `unknownSession`, `unknownTarget`, `sourceUnreachable`, `targetUnreachable`, `targetBusy`, `sameSession`, `outputUnsupported`, `unavailable` |
+| `session.handoff` | `session:control` | `ready`, `unknownSession`, `unknownTarget`, `sourceUnreachable`, `targetUnreachable`, `targetBusy`, `sameSession`, `outputUnsupported`, `pending`, `superseded`, `hostRemoved`, `unavailable` |
+| `session.handoff.cancel` | `session:control` | `cancelled`, `accepted`, `nothingPending`, `unknownSession`, `unavailable` |
+| `session.continue` | `session:control` | `ready`, `unknownSession`, `notDevice`, `unavailable` |
+| `session.peers.list` | `session:read` | `ready`, `unavailable` |
+| `session.stranded.list` | `session:read` | `ready`, `unavailable` |
+| `session.stranded.continue` | `session:control` | `ready`, `alreadyContinued`, `unknownStranded`, `notDevice`, `invalid`, `unavailable` |
 | `source.search.run` | `source:read` | `ready`, `noSources`, `invalid`, `unavailable` |
 | `source.search.suggest` | `source:read` | `ready`, `unsupported`, `invalid`, `unavailable` |
 | `source.artist.discography` | `source:read` | `ready`, `unsupported`, `invalid`, `unavailable` |
@@ -355,6 +360,18 @@ minutes later is not what the person pressing the button meant.
 one commit and leaves the source idle. Volume does not move, because volume belongs to the
 speaker rather than the music. Both hosts must be connected, and a target that already
 holds a queue is refused with `targetBusy` rather than being overwritten.
+
+With federation on (`docs/architecture/federation-authority.md`, stage 3), a session that
+another core hosts is a read-only view: `session.list` with `includeUnreachable` and
+`session.peers.list` show it, and nothing applies a command to it here. `session.handoff`
+from a view asks its host to release and answers `pending` until the host answers:
+`ready`, `superseded` (the playback moved first), `sourceUnreachable` or `hostRemoved`.
+`session.handoff.cancel` gives the request up. `session.continue` starts a new session on
+this core from a copy of a view's queue, cursor and position; the other core keeps its
+session. A queue that came back from a cancelled handoff into a session that had
+moved on is listed by `session.stranded.list` and becomes a new session, once, through
+`session.stranded.continue`. Without federation these operations see no views: `pending`, `superseded` and
+`hostRemoved` are never sent, `session.peers.list` is empty.
 
 ## Listening history
 

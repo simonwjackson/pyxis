@@ -1,0 +1,233 @@
+accounts:
+  _version: 1
+  default:
+    id: default
+    name: default
+    isDefault: true
+    createdAt: 2026-12-20T18:37:50.552Z
+devices:
+  _version: 1
+  01MAABXVPQR2NWPT8QWVP4ZCAQ:
+    id: 01MAABXVPQR2NWPT8QWVP4ZCAQ
+    accountId: default
+    name: a
+    tokenHash: 44b6d72871516e60a001398528a1fac108723545fcbda0bd2e7a7abf4fe00446
+    lastSeenAt: 2026-12-20T18:37:50.679908155+00:00
+    revision: 1
+    updatedBy: 01MAABXVPQR2NWPT8QWVP4ZCAQ
+    updatedAt: 2026-12-20T18:37:50.680Z
+sessions:
+  _version: 1
+sessionCommandReceipts: {}
+albums:
+  _version: 1
+  01MAABXWBFQYF4XY2MR0BVCQ9E:
+    id: 01MAABXWBFQYF4XY2MR0BVCQ9E
+    accountId: default
+    title: Album ext-1
+    artist: Artist
+    normalizedTitle: album ext 1
+    normalizedArtist: artist
+    tags: []
+    year: 2002
+    addedAt: 2026-12-20T18:37:51.343279564Z
+    revision: 2
+    updatedBy: federation
+    updatedAt: 2026-12-20T18:37:51.476Z
+shelves: {}
+albumSourceRefs:
+  a9a632f0b13e4a476ab09d03bb:
+    id: a9a632f0b13e4a476ab09d03bb
+    accountId: default
+    albumId: 01MAABXWBFQYF4XY2MR0BVCQ9E
+    pluginId: ytmusic
+    externalId: ext-1
+    revision: 1
+    updatedBy: federation
+    updatedAt: 2026-12-20T18:37:51.476Z
+albumTracks:
+  e8fb8cee5028d74be6e2ff9140:
+    id: e8fb8cee5028d74be6e2ff9140
+    accountId: default
+    albumId: 01MAABXWBFQYF4XY2MR0BVCQ9E
+    trackId: one
+    position: 0
+    trackNumber: 1
+    revision: 1
+    updatedBy: federation
+    updatedAt: 2026-12-20T18:37:51.476Z
+  f0096b0fb932496725664bf614:
+    id: f0096b0fb932496725664bf614
+    accountId: default
+    albumId: 01MAABXWBFQYF4XY2MR0BVCQ9E
+    trackId: two
+    position: 1
+    trackNumber: 2
+    revision: 1
+    updatedBy: federation
+    updatedAt: 2026-12-20T18:37:51.476Z
+tracks:
+  _version: 1
+  one:
+    id: one
+    accountId: default
+    title: Track 0
+    artist: Artist
+    durationMs: 1000
+    revision: 1
+    updatedBy: 01MAABXVPQR2NWPT8QWVP4ZCAQ
+    updatedAt: 2026-12-20T18:37:51.343Z
+  two:
+    id: two
+    accountId: default
+    title: Track 1
+    artist: Artist
+    durationMs: 1000
+    revision: 1
+    updatedBy: 01MAABXVPQR2NWPT8QWVP4ZCAQ
+    updatedAt: 2026-12-20T18:37:51.343Z
+trackCandidates:
+  _version: 1
+playlists:
+  _version: 1
+playlistCommandReceipts: {}
+stations:
+  _version: 1
+bookmarks:
+  _version: 1
+feedback:
+  _version: 1
+listenEvents:
+  _version: 1
+  01MAABXW0M153YF56W0YMTBWAN:
+    id: 01MAABXW0M153YF56W0YMTBWAN
+    accountId: default
+    kind: trackPlayed
+    happenedAt: 2026-12-20T10:00:00Z
+    deviceId: phone
+    trackId: a-before-2
+    albumId: album-1
+    playedMs: 180000
+    completed: true
+    context: album
+    revision: 1
+    updatedBy: 01MAABXVRSHYSEEPRYC9H76GVA
+    updatedAt: 2026-12-20T18:37:50.998Z
+  01MAABXW0M8VAEGGBAR22VR8NV:
+    id: 01MAABXW0M8VAEGGBAR22VR8NV
+    accountId: default
+    kind: trackPlayed
+    happenedAt: 2026-12-20T10:00:00Z
+    deviceId: phone
+    trackId: a-before-1
+    albumId: album-1
+    playedMs: 180000
+    completed: true
+    context: album
+    revision: 1
+    updatedBy: 01MAABXVRSHYSEEPRYC9H76GVA
+    updatedAt: 2026-12-20T18:37:50.999Z
+  01MAABXW0MRF8H4R241ACFMQ1X:
+    id: 01MAABXW0MRF8H4R241ACFMQ1X
+    accountId: default
+    kind: trackPlayed
+    happenedAt: 2026-12-20T10:00:00Z
+    deviceId: phone
+    trackId: a-before-0
+    albumId: album-1
+    playedMs: 180000
+    completed: true
+    context: album
+    revision: 1
+    updatedBy: 01MAABXVRSHYSEEPRYC9H76GVA
+    updatedAt: 2026-12-20T18:37:50.999Z
+  01MAABXW9145X86Y1H18C70Z3E:
+    id: 01MAABXW9145X86Y1H18C70Z3E
+    accountId: default
+    kind: trackPlayed
+    happenedAt: 2026-12-20T10:00:00Z
+    deviceId: phone
+    trackId: b-0
+    albumId: album-1
+    playedMs: 180000
+    completed: true
+    context: album
+    revision: 1
+    updatedBy: federation
+    updatedAt: 2026-12-20T18:37:51.568Z
+  01MAABXW91BVV6JR7XSMWQ07KQ:
+    id: 01MAABXW91BVV6JR7XSMWQ07KQ
+    accountId: default
+    kind: trackPlayed
+    happenedAt: 2026-12-20T10:00:00Z
+    deviceId: phone
+    trackId: b-1
+    albumId: album-1
+    playedMs: 180000
+    completed: true
+    context: album
+    revision: 1
+    updatedBy: federation
+    updatedAt: 2026-12-20T18:37:51.568Z
+settings:
+  _version: 1
+apiTokens:
+  _version: 1
+  01MAABXVRSHYSEEPRYC9H76GVA:
+    id: 01MAABXVRSHYSEEPRYC9H76GVA
+    accountId: default
+    name: listens
+    tokenHash: 12cf8beae842236334d749b85da78408875c1aa346d05cf85e7bd1ec4f7a3c9f
+    scopes:
+      - listen:read
+      - listen:write
+    createdAt: 2026-12-20T18:37:50.745Z
+    revision: 1
+    updatedBy: 01MAABXVPQR2NWPT8QWVP4ZCAQ
+    updatedAt: 2026-12-20T18:37:50.745Z
+pluginCredentials:
+  _version: 1
+mediaFiles:
+  _version: 1
+matchOverrides: {}
+fidelityUpgradeJobs: {}
+replicaBasis:
+  2100b61741bc2ad70d27a1826b:
+    id: 2100b61741bc2ad70d27a1826b
+    accountId: default
+    key: "@origin"
+    versions: "[]"
+    value: 01MAABXW5T1QN00ATNATABGZBE
+    revision: 1
+    updatedBy: federation
+    updatedAt: 2026-12-20T18:37:51.162Z
+  fa89e663c0c4fa8db895db560b:
+    id: fa89e663c0c4fa8db895db560b
+    accountId: default
+    key: device/01MAABXVPQR2NWPT8QWVP4ZCAQ
+    versions: "[{\"887e43f06286bb9ff4440b63573f5ea0d9e40fbdb9eaf24024fc4bb174883977\":1}]"
+    value: "{\"name\":\"a\",\"revokedAt\":null,\"continuedOn\":[]}"
+    revision: 1
+    updatedBy: federation
+    updatedAt: 2026-12-20T18:37:51.229Z
+  6f647c76cbcf2eb8059964621b:
+    id: 6f647c76cbcf2eb8059964621b
+    accountId: default
+    key: device/01MAABXVXDZTZMN4GAPDPE56VX
+    versions: "[{\"12c008eeac2412dd0ada27d9d5dc1a3ac2ea1d0f2c387b1201b2cd9334448af4\":1}]"
+    value: "{\"name\":\"b\",\"revokedAt\":null,\"continuedOn\":[]}"
+    revision: 1
+    updatedBy: federation
+    updatedAt: 2026-12-20T18:37:51.420Z
+  bce99113237c4d23df9c330a9a:
+    id: bce99113237c4d23df9c330a9a
+    accountId: default
+    key: album/ceb244b59c935c466c9240940a67cc5b
+    versions: "[{\"887e43f06286bb9ff4440b63573f5ea0d9e40fbdb9eaf24024fc4bb174883977\":1}]"
+    value: "{\"state\":\"live\",\"id\":\"01MAABXWBFQYF4XY2MR0BVCQ9E\",\"title\":\"Album ext-1\",\"artist\":\"Artist\",\"year\":2002,\"addedAt\":\"2026-12-20T18:37:51.343279564Z\",\"artworkUrl\":null,\"source\":{\"pluginId\":\"ytmusic\",\"externalId\":\"ext-1\"},\"tracks\":[{\"id\":\"one\",\"title\":\"Track 0\",\"artist\":\"Artist\",\"durationMs\":1000,\"trackNumber\":1},{\"id\":\"two\",\"title\":\"Track 1\",\"artist\":\"Artist\",\"durationMs\":1000,\"trackNumber\":2}],\"tags\":{\"entries\":[],\"context\":{}},\"aliases\":[],\"trackAliases\":[]}"
+    revision: 1
+    updatedBy: federation
+    updatedAt: 2026-12-20T18:37:51.476Z
+replicaPending: {}
+libraryRetired: {}
+listenConflicts: {}

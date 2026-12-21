@@ -22,10 +22,31 @@ impl TrackFormats {
         track_ids: impl IntoIterator<Item = &'a str>,
     ) -> Result<Self, MediaError> {
         let outcomes = media.resolve_many(account, track_ids, &plugins.live_ids())?;
+        // D113: a track nothing here plays may play from a member's verified copy. Its
+        // bytes come at fetch, so the listing says `atFetch` and names the peer candidate;
+        // the offers come from local state, never from a peer.
+        let unplayable: Vec<String> = outcomes
+            .iter()
+            .filter(|(_, outcome)| matches!(outcome, ResolveOutcome::Unavailable))
+            .map(|(track_id, _)| track_id.clone())
+            .collect();
+        let peers = if unplayable.is_empty() {
+            BTreeMap::new()
+        } else {
+            media.peer_offers(account, &unplayable)
+        };
         Ok(TrackFormats(
             outcomes
                 .into_iter()
-                .map(|(track_id, outcome)| (track_id, playable_format(outcome)))
+                .map(|(track_id, outcome)| {
+                    let format = match peers.get(&track_id) {
+                        Some(offer) => RpcPlayableFormat::AtFetch(RpcPlayableCandidate {
+                            candidate_id: offer.id.clone(),
+                        }),
+                        None => playable_format(outcome),
+                    };
+                    (track_id, format)
+                })
                 .collect(),
         ))
     }

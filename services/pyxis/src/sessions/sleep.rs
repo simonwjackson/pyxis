@@ -26,7 +26,7 @@ impl SleepTimer {
         .filter(|at| *at > now && at.format("%Y").to_string().len() == 4)
         .ok_or(MachineError::InvalidSleep)?;
         Ok(Self {
-            id: ulid::Ulid::new().to_string(),
+            id: crate::ambient::ulid().to_string(),
             deadline,
             fade_seconds,
         })

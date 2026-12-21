@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::accounts::AuthContext;
 use crate::library::{Library, LibraryError};
-use crate::media::{Media, MediaError, ResolveOutcome};
+use crate::media::{Media, MediaError};
 use crate::plugin_credentials::{CredentialError, CredentialVault};
 use crate::plugins::host::{PluginCallError, PluginHost};
 use crate::sessions::{OutputBinding, Session, SessionCommand, Transport};
@@ -677,27 +677,8 @@ impl OutputCatalog {
             .library
             .get_track(&auth.account_id, track_id)?
             .ok_or_else(|| OutputError::InvalidOutput(format!("track '{track_id}' is missing")))?;
-        let candidate =
-            match self
-                .media
-                .resolve(&auth.account_id, track_id, &self.plugins.live_ids())?
-            {
-                ResolveOutcome::Ready(candidate) => candidate,
-                ResolveOutcome::Unavailable => {
-                    return Err(OutputError::InvalidOutput(format!(
-                        "track '{track_id}' has no available media candidate"
-                    )));
-                }
-            };
-        let profile: OutputStreamProfile = serde_json::from_value(self.call(
-            auth,
-            &output.plugin_id,
-            "stream.profile",
-            json!({ "targetId": output.target_id }),
-        )?)
-        .map_err(|error| OutputError::InvalidOutput(error.to_string()))?;
-        let resolved_format =
-            self.resolve_candidate_format(auth, &candidate, &profile.preferred_formats)?;
+        let (candidate_id, resolved_format, profile) =
+            self.output_candidate(auth, output, track_id)?;
         if !format_is_preferred(resolved_format.as_deref(), &profile.preferred_formats) {
             return Err(OutputError::InvalidOutput(format!(
                 "track '{track_id}' has no format accepted by output '{}'",
@@ -707,7 +688,7 @@ impl OutputCatalog {
         let stream_url = self.stream_url(
             &auth.account_id,
             track_id,
-            &candidate.id,
+            &candidate_id,
             &profile.preferred_formats,
             resolved_format.as_deref(),
         )?;
@@ -768,6 +749,69 @@ impl OutputCatalog {
             json!({ "targetId": output.target_id }),
         )?;
         Ok(())
+    }
+
+    /// The candidate an output plays, its format and the output's profile. Quality first;
+    /// the local copy when the provider fails before its first byte (D88); a member's
+    /// verified copy when this core has none: first when it is better than the provider,
+    /// last otherwise (D113). The speaker then fetches it through `/stream`.
+    fn output_candidate(
+        &self,
+        auth: &AuthContext,
+        output: &OutputBinding,
+        track_id: &str,
+    ) -> Result<(String, Option<String>, OutputStreamProfile), OutputError> {
+        let account = &auth.account_id;
+        let candidate = self
+            .media
+            .resolve(account, track_id, &self.plugins.live_ids())?
+            .ready();
+        let peer = || {
+            self.media
+                .peer_offers(account, &[track_id.to_string()])
+                .into_values()
+                .next()
+        };
+        if candidate.is_none() && peer().is_none() {
+            return Err(OutputError::InvalidOutput(format!(
+                "track '{track_id}' has no available media candidate"
+            )));
+        }
+        let profile: OutputStreamProfile = serde_json::from_value(self.call(
+            auth,
+            &output.plugin_id,
+            "stream.profile",
+            json!({ "targetId": output.target_id }),
+        )?)
+        .map_err(|error| OutputError::InvalidOutput(error.to_string()))?;
+        let Some(candidate) = candidate else {
+            let offer = peer().ok_or_else(|| {
+                OutputError::InvalidOutput(format!(
+                    "track '{track_id}' has no available media candidate"
+                ))
+            })?;
+            return Ok((offer.id, offer.format, profile));
+        };
+        let local = || self.media.fallback_local(account, track_id, &candidate);
+        if matches!(
+            candidate.location,
+            crate::media::ResolvedLocation::Plugin { .. }
+        ) && local()?.is_none()
+        {
+            if let Some(offer) = peer().filter(|o| o.fidelity > candidate.fidelity) {
+                return Ok((offer.id, offer.format, profile));
+            }
+        }
+        match self.resolve_candidate_format(auth, &candidate, &profile.preferred_formats) {
+            Ok(format) => Ok((candidate.id.clone(), format, profile)),
+            Err(error) => match local()? {
+                Some(local) => Ok((local.id, local.format, profile)),
+                None => match peer() {
+                    Some(offer) => Ok((offer.id, offer.format, profile)),
+                    None => Err(error),
+                },
+            },
+        }
     }
 
     fn resolve_candidate_format(

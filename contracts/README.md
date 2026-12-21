@@ -1,7 +1,8 @@
 # Contracts
 
 The Rust service owns the application protocol in
-`services/pyxis/src/rpc/contract.rs`. `generated/pyxis.ts` and `generated/pyxis.schema.json`
+`services/pyxis/src/rpc/contract/` (one file per area; `operations.rs` holds the request
+and response unions). `generated/pyxis.ts` and `generated/pyxis.schema.json`
 are build artifacts and must not be edited by hand.
 
 Regenerate both from the repository development shell:

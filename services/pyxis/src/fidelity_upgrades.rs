@@ -16,7 +16,8 @@ use crate::library::{Album, Library, LibraryError, Track};
 use crate::matching::{Decision, MatchItem, Matcher};
 use crate::media::probe::{AudioProbe, ProbeError};
 use crate::media::{
-    Fidelity, LocalCandidateInput, Media, MediaError, ResolveOutcome, ResolvedLocation,
+    provenance::PROVIDER_DOWNLOAD_ACTOR, Fidelity, LocalCandidateInput, Media, MediaError,
+    Provenance, ResolveOutcome, ResolvedLocation,
 };
 use crate::plugin_credentials::{CredentialError, CredentialVault};
 use crate::plugins::host::{PluginCallError, PluginHost};
@@ -166,19 +167,21 @@ impl FidelityUpgrader {
         Ok(UpgradeRun::Idle)
     }
 
+    /// The files that queued tracks would play, kept from eviction. A read, not playback:
+    /// it resolves as a listing does (D84), so it hashes no file and touches no access time.
     fn active_media_file_ids(&self, account: &AccountId) -> Result<BTreeSet<String>, UpgradeError> {
-        let mut retain = BTreeSet::new();
         let live = self.plugins.live_ids();
-        for track_id in self.sessions.active_track_ids(account)? {
-            if let ResolveOutcome::Ready(candidate) =
-                self.media.resolve(account, &track_id, &live)?
-            {
-                if let ResolvedLocation::Local { media_file_id, .. } = candidate.location {
-                    retain.insert(media_file_id);
-                }
-            }
-        }
-        Ok(retain)
+        let tracks = self.sessions.active_track_ids(account)?;
+        let outcomes =
+            self.media
+                .resolve_many(account, tracks.iter().map(String::as_str), &live)?;
+        Ok(outcomes
+            .into_values()
+            .filter_map(|outcome| match outcome.ready()?.location {
+                ResolvedLocation::Local { media_file_id, .. } => Some(media_file_id),
+                ResolvedLocation::Plugin { .. } => None,
+            })
+            .collect())
     }
 
     fn provider_is_live(&self) -> bool {
@@ -242,7 +245,7 @@ impl FidelityUpgrader {
             Some((now + chrono::Duration::seconds(ATTEMPT_LEASE_SECONDS)).to_rfc3339());
         job.last_error_code = None;
         job.revision += 1;
-        job.updated_by = "provider:soulseek".into();
+        job.updated_by = PROVIDER_DOWNLOAD_ACTOR.into();
         job.updated_at = now.to_rfc3339();
         self.put_job(account, &job)?;
 
@@ -329,12 +332,12 @@ impl FidelityUpgrader {
             account,
             budget_before,
             &self.active_media_file_ids(account)?,
-            "provider:soulseek",
+            PROVIDER_DOWNLOAD_ACTOR,
         )?;
         if eviction.bytes_after > budget_before {
             return self.defer(account, job, now, "storage.budget".into());
         }
-        self.media.import_local_candidate(
+        self.media.import_local_candidate_from(
             account,
             &target.track.id,
             staging.path(),
@@ -343,9 +346,13 @@ impl FidelityUpgrader {
                 fidelity: probed.fidelity,
                 pinned: false,
             },
-            "provider:soulseek",
+            // A provider download copies between the account's cores by policy (D89).
+            Provenance::ProviderDownload {
+                plugin_id: PROVIDER_ID.into(),
+            },
+            PROVIDER_DOWNLOAD_ACTOR,
         )?;
-        job.record_import(probed.fidelity, now, "provider:soulseek");
+        job.record_import(probed.fidelity, now, PROVIDER_DOWNLOAD_ACTOR);
         self.put_job(account, &job)?;
         Ok(UpgradeRun::Upgraded {
             track_id: target.track.id,
@@ -592,7 +599,7 @@ impl UpgradeJobRecord {
             lease_until: None,
             last_error_code: None,
             revision: 1,
-            updated_by: "provider:soulseek".into(),
+            updated_by: PROVIDER_DOWNLOAD_ACTOR.into(),
             updated_at: now.to_rfc3339(),
         }
     }

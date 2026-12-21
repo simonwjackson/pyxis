@@ -23,6 +23,13 @@ requirements and decisions were captured directly into `plan.md` sections
 
 ## Current position
 
+**2026-12-20, M17 stage 1 (branch `federation/peers`, not landed).** Per-account peer
+federation (D41–D52): `docs/architecture/federation-authority.md` (U65), the federation
+core (U66), peers, pairing and the operator socket (U67), and the listen journal as the
+first replicated domain with real-process proof (U68). Off unless `PYXIS_FEDERATION=on`;
+the RPC contract is unchanged. Next: the library domain (stage 2), which must meet the
+authority document. Baseline `just verify` at `484fac2` passed on aka.
+
 **2026-11-25, M13, M14 and M15 landed; next work: M10, then M16.** M13 (U40–U45) and M14
 (U46–U49, `clients/mcp`) landed first, from a parallel session. M15 then rebased onto them:
 U50 deleted the first-party UI (`11d5dfb`; `/` answers 404, the worker, rpc, pwa and

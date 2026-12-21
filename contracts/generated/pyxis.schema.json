@@ -183,6 +183,86 @@
           "properties": {
             "_tag": {
               "type": "string",
+              "const": "account.conflicts.list"
+            },
+            "payload": {
+              "$ref": "#/$defs/EmptyRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "account.conflict.resolve"
+            },
+            "payload": {
+              "$ref": "#/$defs/ConflictResolveRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "library.albums.snapshot"
+            },
+            "payload": {
+              "$ref": "#/$defs/EmptyRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "auth.device.continue"
+            },
+            "payload": {
+              "$ref": "#/$defs/DeviceContinueRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "auth.device.revoke"
+            },
+            "payload": {
+              "$ref": "#/$defs/DeviceRevokeRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
               "const": "session.retire"
             },
             "payload": {
@@ -379,6 +459,86 @@
             },
             "payload": {
               "$ref": "#/$defs/SessionHandoffRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.handoff.cancel"
+            },
+            "payload": {
+              "$ref": "#/$defs/SessionHandoffRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.continue"
+            },
+            "payload": {
+              "$ref": "#/$defs/SessionContinueRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.peers.list"
+            },
+            "payload": {
+              "$ref": "#/$defs/EmptyRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.stranded.list"
+            },
+            "payload": {
+              "$ref": "#/$defs/EmptyRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.stranded.continue"
+            },
+            "payload": {
+              "$ref": "#/$defs/SessionStrandedContinueRequest"
             }
           },
           "required": [
@@ -1081,6 +1241,63 @@
         "sourcePriority"
       ]
     },
+    "ConflictResolveRequest": {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "choice": {
+          "description": "An alternative id from `account.conflicts.list`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "domain",
+        "key",
+        "choice"
+      ]
+    },
+    "DeviceContinueRequest": {
+      "description": "Continue a replicated device of this account on this core (D59). A person issues the\npairing code here with `auth.pairing.create`, as for a new device; the grant keeps the\ndevice id, so listens the device queued drain unchanged.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "name": {
+          "description": "Defaults to the replicated name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "deviceId"
+      ]
+    },
+    "DeviceRevokeRequest": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "deviceId"
+      ]
+    },
     "SessionIdRequest": {
       "type": "object",
       "properties": {
@@ -1647,6 +1864,51 @@
       "required": [
         "sessionId",
         "targetSessionId"
+      ]
+    },
+    "SessionContinueRequest": {
+      "description": "Start a new session on this core from a peer's session view: a copy of its queue,\ncursor and position, hosted by the calling device. The peer keeps its own session.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "description": "The view to copy from: a session listed by `session.peers.list`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name of the new session. Default: the view's name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sessionId"
+      ]
+    },
+    "SessionStrandedContinueRequest": {
+      "description": "Continue a stranded queue into a new session hosted by the calling device.",
+      "type": "object",
+      "properties": {
+        "strandedId": {
+          "type": "string"
+        },
+        "continueId": {
+          "description": "Chosen by the caller, 1 to 128 characters. A repeat with the same id returns the\nsame session; a continue with another id is refused once one succeeded.",
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "strandedId",
+        "continueId"
       ]
     },
     "SourceSuggestRequest": {
@@ -3037,6 +3299,86 @@
           "properties": {
             "_tag": {
               "type": "string",
+              "const": "account.conflicts.list"
+            },
+            "outcome": {
+              "$ref": "#/$defs/ConflictsListOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "account.conflict.resolve"
+            },
+            "outcome": {
+              "$ref": "#/$defs/ConflictResolveOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "library.albums.snapshot"
+            },
+            "outcome": {
+              "$ref": "#/$defs/LibrarySnapshotOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "auth.device.continue"
+            },
+            "outcome": {
+              "$ref": "#/$defs/DeviceContinueOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "auth.device.revoke"
+            },
+            "outcome": {
+              "$ref": "#/$defs/DeviceRevokeOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
               "const": "session.retire"
             },
             "outcome": {
@@ -3233,6 +3575,86 @@
             },
             "outcome": {
               "$ref": "#/$defs/SessionHandoffOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.handoff.cancel"
+            },
+            "outcome": {
+              "$ref": "#/$defs/SessionHandoffCancelOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.continue"
+            },
+            "outcome": {
+              "$ref": "#/$defs/SessionContinueOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.peers.list"
+            },
+            "outcome": {
+              "$ref": "#/$defs/SessionPeersListOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.stranded.list"
+            },
+            "outcome": {
+              "$ref": "#/$defs/SessionStrandedListOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "session.stranded.continue"
+            },
+            "outcome": {
+              "$ref": "#/$defs/SessionStrandedContinueOutcome"
             }
           },
           "required": [
@@ -4472,6 +4894,728 @@
         }
       ]
     },
+    "ConflictsListOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RpcConflict"
+              }
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RpcConflict": {
+      "description": "One unresolved key of a replicated or local domain.",
+      "type": "object",
+      "properties": {
+        "domain": {
+          "description": "`library`, `listen`, or a later domain.",
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "alternatives": {
+          "description": "Empty when the conflict cannot be settled by a choice (an id another local\naccount holds, or a write only a removed core made).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RpcConflictAlternative"
+          }
+        },
+        "postRemoval": {
+          "description": "Writes a removed core made past the point its removal cut (partition limit B,\nD103). This core keeps them as evidence and never applies them: a listen listed\nhere is missing from this core's journal, and any other value here is shown by no\nauthorized record of this key. Absent when there are none.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/RpcPostRemovalRecord"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "domain",
+        "key",
+        "reason",
+        "alternatives"
+      ]
+    },
+    "RpcConflictAlternative": {
+      "description": "One value a conflict can be settled on.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Stable on every core: name it in `account.conflict.resolve`.",
+          "type": "string"
+        },
+        "author": {
+          "description": "The core (node id) that wrote it, when it came from a peer record.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "description": "The domain's value as JSON.",
+          "$ref": "#/$defs/PluginValue"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "value"
+      ]
+    },
+    "RpcPostRemovalRecord": {
+      "description": "One record a removed core wrote after its removal's cut (D103).",
+      "type": "object",
+      "properties": {
+        "author": {
+          "description": "The removed core (node id) that wrote it.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "Its position in that core's log.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "value": {
+          "description": "The record's value as its domain describes it.",
+          "$ref": "#/$defs/PluginValue"
+        },
+        "eventId": {
+          "description": "A listen's public event id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deviceId": {
+          "description": "The device that sent a listen, when the event names one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "description": "When a listen happened (`listenedAt`, a station session's `startedAt`, a\ncapture's `capturedAt`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "author",
+        "seq",
+        "value"
+      ]
+    },
+    "ConflictResolveOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "resolved"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcConflictResolution"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "No open conflict has that domain and key on this core.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "description": "The alternatives changed since they were read, or the choice names none of them.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "rejected"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RpcConflictResolution": {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "resolved": {
+          "description": "The id of the value written as the successor of every alternative.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "domain",
+        "key",
+        "resolved"
+      ]
+    },
+    "LibrarySnapshotOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcLibrarySnapshot"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RpcLibrarySnapshot": {
+      "description": "The library as one core holds it: every album, and an explicit tombstone for every id\nthat left. A client deletes only what `retired` names, never what `albums` omits.",
+      "type": "object",
+      "properties": {
+        "albums": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RpcLibraryAlbum"
+          }
+        },
+        "retired": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RpcRetiredId"
+          }
+        },
+        "federatedAccount": {
+          "description": "The federated account this core binds the caller's account to, when federated. A\nclient that switches cores checks it, so it never drains into another account.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "albums",
+        "retired"
+      ]
+    },
+    "RpcLibraryAlbum": {
+      "type": "object",
+      "properties": {
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "artist": {
+          "type": "string"
+        },
+        "year": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "artworkUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "addedAt": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "tracks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RpcLibraryTrack"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "tags",
+        "id",
+        "title",
+        "artist",
+        "addedAt",
+        "revision",
+        "tracks"
+      ]
+    },
+    "RpcLibraryTrack": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "artist": {
+          "type": "string"
+        },
+        "durationMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "trackNumber": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "artworkUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "playableFormat": {
+          "description": "Read when the album is read. A fidelity upgrade can change it without a new album\nrevision, so a stored copy can be older than `/stream`.",
+          "$ref": "#/$defs/RpcPlayableFormat"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "artist",
+        "revision",
+        "playableFormat"
+      ]
+    },
+    "RpcPlayableFormat": {
+      "description": "The format that `/stream/:trackId` serves for a track, as Pyxis knows it when it answers.\n\nPyxis takes it from the candidate that `/stream` picks and from the same format record\nthat sets `/stream`'s `Content-Type`. A source plugin states a remote format only when\n`/stream` resolves the track, so a remote track is `atFetch` and Pyxis does not guess.\nThe statement is about the candidate it names. `/stream` names the candidate it served in\n`x-pyxis-candidate-id`, so a client can see when a better candidate arrived in between.",
+      "oneOf": [
+        {
+          "description": "Pyxis holds the bytes and their format. `/stream` sends `contentType`.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "known"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcKnownFormat"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "The source states the format only when `/stream` resolves the track. Read it from\n`/stream`'s `Content-Type`.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "atFetch"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcPlayableCandidate"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "Pyxis holds the bytes but has no format record for them. `/stream` sends\n`application/octet-stream`.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unrecorded"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcPlayableCandidate"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "No candidate can play the track now, so `/stream` answers `stream.unavailable`.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        }
+      ]
+    },
+    "RpcKnownFormat": {
+      "type": "object",
+      "properties": {
+        "candidateId": {
+          "type": "string"
+        },
+        "format": {
+          "description": "The recorded format, for example `flac`, `mp3` or yt-dlp's `webm/opus`.",
+          "type": "string"
+        },
+        "contentType": {
+          "description": "The media type `/stream` sends as `Content-Type` for this candidate.",
+          "type": "string"
+        },
+        "fidelity": {
+          "$ref": "#/$defs/RpcFidelity"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "candidateId",
+        "format",
+        "contentType",
+        "fidelity"
+      ]
+    },
+    "RpcFidelity": {
+      "type": "object",
+      "properties": {
+        "lossless": {
+          "type": "boolean"
+        },
+        "bitrateKbps": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "sampleRateHz": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "lossless"
+      ]
+    },
+    "RpcPlayableCandidate": {
+      "type": "object",
+      "properties": {
+        "candidateId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "candidateId"
+      ]
+    },
+    "RpcRetiredId": {
+      "description": "An album or track id that left the library: removed, or merged into `successor`.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "`album` or `track`.",
+          "type": "string"
+        },
+        "successor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retiredAt": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "retiredAt"
+      ]
+    },
+    "DeviceContinueOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcAuthGrant"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "invalidCode"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "expired"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "description": "No replicated device of this account has that id.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unknownDevice"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "revoked"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "description": "This core or a peer already continued the device.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "alreadyContinued"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "DeviceRevokeOutcome": {
+      "oneOf": [
+        {
+          "description": "The device's token stops working here, and on each peer when the fact arrives.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "revoked"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
     "SessionRetireOutcome": {
       "oneOf": [
         {
@@ -5529,6 +6673,45 @@
           ]
         },
         {
+          "description": "Federation only: the source session is hosted by another core. This core recorded\nthe request durably and waits for that host's release; it never takes the queue\non a timeout. Ask again to read the result. Never sent without federation.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "pending"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "description": "Federation only: the source host refused this request because the playback moved\nfirst (another handoff raised the session's epoch). Never sent without federation.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "superseded"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "description": "Federation only: the source session's host core was removed from the account, so\nit can never release. Continue from the view instead (`session.continue`).",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "hostRemoved"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "status": {
@@ -5544,6 +6727,411 @@
             "value"
           ]
         }
+      ]
+    },
+    "SessionHandoffCancelOutcome": {
+      "description": "Cancel this core's waiting `session.handoff` of `sessionId` into `targetSessionId`.",
+      "oneOf": [
+        {
+          "description": "Durably cancelled. This core never accepts that release; a host that released\nbefore it saw the cancel puts the playback back into its own session.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "cancelled"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "description": "Too late: the target already holds the playback.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "accepted"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcSession"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "No request is waiting for that pair.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "nothingPending"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unknownSession"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "SessionContinueOutcome": {
+      "oneOf": [
+        {
+          "description": "The new session, hosted here by the caller's device.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcSession"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "No view with that id: a session this core hosts, or none at all.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unknownSession"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "notDevice"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "SessionPeersListOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RpcPeerSession"
+              }
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RpcPeerSession": {
+      "description": "A read-only view of a session that another core hosts.",
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/RpcSession"
+        },
+        "hostCore": {
+          "description": "The host core's federation node id.",
+          "type": "string"
+        },
+        "host": {
+          "$ref": "#/$defs/RpcPeerHost"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "session",
+        "hostCore",
+        "host"
+      ]
+    },
+    "RpcPeerHost": {
+      "description": "How this core sees the host core of a view.",
+      "oneOf": [
+        {
+          "description": "A sync round with the host core completed in the last few intervals. A takeover\ncan complete; it is not a promise.",
+          "type": "string",
+          "const": "reachable"
+        },
+        {
+          "description": "No recent round. A takeover waits for the host's durable release.",
+          "type": "string",
+          "const": "unreachable"
+        },
+        {
+          "description": "The host core was removed from the account. A takeover is refused; continue\nfrom the view instead.",
+          "type": "string",
+          "const": "removed"
+        }
+      ]
+    },
+    "SessionStrandedListOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RpcStrandedQueue"
+              }
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RpcStrandedQueue": {
+      "description": "A queue that a cancelled handoff returned into a session that had moved on. It is held\nin this core's session book until a person continues it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "sourceSessionId": {
+          "description": "The session it was released from.",
+          "type": "string"
+        },
+        "queue": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cursor": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "positionMs": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "sourceSessionId",
+        "queue",
+        "positionMs"
+      ]
+    },
+    "SessionStrandedContinueOutcome": {
+      "oneOf": [
+        {
+          "description": "The new session; also the answer to a repeat with the same continue id.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcSession"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "Another continue already took this queue.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "alreadyContinued"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcContinuedRef"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "No stranded queue with that id, or its session is gone.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unknownStranded"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "notDevice"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "invalid"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RpcContinuedRef": {
+      "description": "The session an earlier continue created.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sessionId"
       ]
     },
     "SourceReadOutcome": {
@@ -5923,141 +7511,6 @@
         "artist",
         "sourcePluginId",
         "playableFormat"
-      ]
-    },
-    "RpcPlayableFormat": {
-      "description": "The format that `/stream/:trackId` serves for a track, as Pyxis knows it when it answers.\n\nPyxis takes it from the candidate that `/stream` picks and from the same format record\nthat sets `/stream`'s `Content-Type`. A source plugin states a remote format only when\n`/stream` resolves the track, so a remote track is `atFetch` and Pyxis does not guess.\nThe statement is about the candidate it names. `/stream` names the candidate it served in\n`x-pyxis-candidate-id`, so a client can see when a better candidate arrived in between.",
-      "oneOf": [
-        {
-          "description": "Pyxis holds the bytes and their format. `/stream` sends `contentType`.",
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "known"
-            },
-            "value": {
-              "$ref": "#/$defs/RpcKnownFormat"
-            }
-          },
-          "required": [
-            "status",
-            "value"
-          ]
-        },
-        {
-          "description": "The source states the format only when `/stream` resolves the track. Read it from\n`/stream`'s `Content-Type`.",
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "atFetch"
-            },
-            "value": {
-              "$ref": "#/$defs/RpcPlayableCandidate"
-            }
-          },
-          "required": [
-            "status",
-            "value"
-          ]
-        },
-        {
-          "description": "Pyxis holds the bytes but has no format record for them. `/stream` sends\n`application/octet-stream`.",
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "unrecorded"
-            },
-            "value": {
-              "$ref": "#/$defs/RpcPlayableCandidate"
-            }
-          },
-          "required": [
-            "status",
-            "value"
-          ]
-        },
-        {
-          "description": "No candidate can play the track now, so `/stream` answers `stream.unavailable`.",
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "unavailable"
-            }
-          },
-          "required": [
-            "status"
-          ]
-        }
-      ]
-    },
-    "RpcKnownFormat": {
-      "type": "object",
-      "properties": {
-        "candidateId": {
-          "type": "string"
-        },
-        "format": {
-          "description": "The recorded format, for example `flac`, `mp3` or yt-dlp's `webm/opus`.",
-          "type": "string"
-        },
-        "contentType": {
-          "description": "The media type `/stream` sends as `Content-Type` for this candidate.",
-          "type": "string"
-        },
-        "fidelity": {
-          "$ref": "#/$defs/RpcFidelity"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "candidateId",
-        "format",
-        "contentType",
-        "fidelity"
-      ]
-    },
-    "RpcFidelity": {
-      "type": "object",
-      "properties": {
-        "lossless": {
-          "type": "boolean"
-        },
-        "bitrateKbps": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
-        },
-        "sampleRateHz": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "lossless"
-      ]
-    },
-    "RpcPlayableCandidate": {
-      "type": "object",
-      "properties": {
-        "candidateId": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "candidateId"
       ]
     },
     "SourceReadOutcome4": {
@@ -6533,117 +7986,6 @@
             "value"
           ]
         }
-      ]
-    },
-    "RpcLibraryAlbum": {
-      "type": "object",
-      "properties": {
-        "tags": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "id": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "artist": {
-          "type": "string"
-        },
-        "year": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
-        },
-        "artworkUrl": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "addedAt": {
-          "type": "string"
-        },
-        "revision": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "tracks": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/RpcLibraryTrack"
-          }
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "tags",
-        "id",
-        "title",
-        "artist",
-        "addedAt",
-        "revision",
-        "tracks"
-      ]
-    },
-    "RpcLibraryTrack": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "artist": {
-          "type": "string"
-        },
-        "durationMs": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
-        },
-        "trackNumber": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
-        },
-        "artworkUrl": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "revision": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "playableFormat": {
-          "description": "Read when the album is read. A fidelity upgrade can change it without a new album\nrevision, so a stored copy can be older than `/stream`.",
-          "$ref": "#/$defs/RpcPlayableFormat"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "title",
-        "artist",
-        "revision",
-        "playableFormat"
       ]
     },
     "TracksGetOutcome": {

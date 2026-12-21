@@ -69,16 +69,33 @@ impl ProxyError {
     }
 }
 
+/// A failed fetch, and whether any upstream audio byte had arrived before it failed. Only a
+/// failure before the first byte may fall back to a local copy (D88).
+#[derive(Debug)]
+pub struct FetchError {
+    pub error: ProxyError,
+    pub started: bool,
+}
+
+impl FetchError {
+    fn before(error: ProxyError) -> Self {
+        FetchError {
+            error,
+            started: false,
+        }
+    }
+}
+
 pub async fn fetch_to_cache(
     cache: &StreamCache,
     key: &str,
     descriptor: &RemoteStreamDescriptor,
     client: &reqwest::Client,
-) -> Result<PathBuf, ProxyError> {
+) -> Result<PathBuf, FetchError> {
     if descriptor.kind != "remote" || descriptor.url.is_empty() {
-        return Err(ProxyError::InvalidDescriptor(
+        return Err(FetchError::before(ProxyError::InvalidDescriptor(
             "expected kind=remote and a non-empty URL".into(),
-        ));
+        )));
     }
     let target = cache.path(key);
     if target.is_file() {
@@ -92,15 +109,22 @@ pub async fn fetch_to_cache(
     }
 
     let temporary = cache.temporary(key);
-    let result = fetch_chunks(&temporary, descriptor, client).await;
+    let mut received = 0_u64;
+    let result = fetch_chunks(&temporary, descriptor, client, &mut received).await;
     match result {
-        Ok(()) => {
-            tokio::fs::rename(&temporary, &target).await?;
-            Ok(target)
-        }
+        Ok(()) => match tokio::fs::rename(&temporary, &target).await {
+            Ok(()) => Ok(target),
+            Err(error) => Err(FetchError {
+                error: error.into(),
+                started: true,
+            }),
+        },
         Err(error) => {
             let _ = tokio::fs::remove_file(&temporary).await;
-            Err(error)
+            Err(FetchError {
+                error,
+                started: received > 0,
+            })
         }
     }
 }
@@ -109,6 +133,7 @@ async fn fetch_chunks(
     temporary: &std::path::Path,
     descriptor: &RemoteStreamDescriptor,
     client: &reqwest::Client,
+    received: &mut u64,
 ) -> Result<(), ProxyError> {
     let headers = descriptor_headers(descriptor)?;
     let mut file = tokio::fs::File::create(temporary).await?;
@@ -186,6 +211,7 @@ async fn fetch_chunks(
                 return Err(ProxyError::TooLarge);
             }
             file.write_all(&chunk).await?;
+            *received += u64::try_from(chunk.len()).unwrap_or(u64::MAX);
         }
         if written == 0 {
             return Err(ProxyError::Empty);

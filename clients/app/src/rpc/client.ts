@@ -8,7 +8,10 @@ import { RPC_CONTRACT_ID } from "../../../../contracts/generated/pyxis"
 
 import type {
   ListenEventsAppendRequest,
+  RpcConflict,
   RpcLibraryAlbum,
+  RpcLibrarySnapshot,
+  RpcPeerSession,
   RpcSession,
   RpcSessionCommand,
 } from "../../../../contracts/generated/pyxis"
@@ -38,7 +41,15 @@ export class RpcError extends Error {
 
 export interface WorkerRpc {
   listAlbums(): Promise<readonly RpcLibraryAlbum[]>
+  /// Albums plus explicit tombstones (`library.albums.snapshot`). Throws an RpcError with
+  /// code `request.unknownOperation` on a core that predates it.
+  librarySnapshot?(): Promise<RpcLibrarySnapshot>
+  /// Open conflicts of the account (`account.conflicts.list`).
+  listConflicts?(): Promise<readonly RpcConflict[]>
   listSessions(): Promise<readonly RpcSession[]>
+  /// Views of other cores' sessions (`session.peers.list`). Throws an RpcError with code
+  /// `request.unknownOperation` on a core that predates it.
+  listPeerSessions?(): Promise<readonly RpcPeerSession[]>
   runSessionCommand(
     sessionId: string,
     command: RpcSessionCommand,
@@ -56,86 +67,122 @@ export interface WorkerRpcConfig {
   readonly timeoutMs?: number
 }
 
+/// One RPC round trip: POST the envelope, refuse what is not ours (HTTP errors, a
+/// captive portal's page, a malformed envelope, a protocol rejection), return the envelope.
+async function rpcCall(
+  request: typeof fetch,
+  origin: string,
+  token: string,
+  timeoutMs: number,
+  body: unknown,
+): Promise<Record<string, unknown>> {
+  let response: Response
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    response = await request(`${origin}/rpc`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-pyxis-contract": RPC_CONTRACT_ID,
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    })
+  } catch (cause) {
+    throw new RpcError(
+      controller.signal.aborted
+        ? `network request timed out after ${timeoutMs}ms`
+        : cause instanceof Error
+          ? cause.message
+          : "network request failed",
+      true,
+    )
+  } finally {
+    clearTimeout(timeout)
+  }
+
+  // A proxy or captive portal answers with a status and a body that is not ours.
+  if (!response.ok) {
+    // 408 and 429 are the intermediary asking for patience, not a verdict on the
+    // request. Treating them as permanent would throw away queued writes whenever a
+    // proxy rate-limits a reconnect, which is exactly when the queue is longest.
+    const transient = response.status >= 500 || response.status === 408 || response.status === 429
+    const auth = response.status === 401 || response.status === 403
+    throw new RpcError(`server returned HTTP ${response.status}`, transient, undefined, auth)
+  }
+
+  let parsed: unknown
+  try {
+    parsed = await response.json()
+  } catch {
+    throw new RpcError("server response was not JSON", true)
+  }
+  if (!isRecord(parsed) || typeof parsed._tag !== "string" || !isRecord(parsed.outcome)) {
+    throw new RpcError("server response was not an RPC envelope", true)
+  }
+  if (parsed._tag === "rpc.failure") {
+    const failure = isRecord(parsed.outcome.value) ? parsed.outcome.value : {}
+    const code = typeof failure.code === "string" ? failure.code : undefined
+    throw new RpcError(
+      typeof failure.message === "string" ? failure.message : "request was rejected",
+      failure.retryable === true,
+      code,
+      code === "auth.invalidToken" || code === "auth.required",
+    )
+  }
+  return parsed
+}
+
+/// The outcome of an envelope for `tag`, refused when the envelope answers another operation.
+function outcomeOf(
+  envelope: Record<string, unknown>,
+  tag: string,
+): { status: string; value: unknown } {
+  if (envelope._tag !== tag) {
+    throw new RpcError(`server answered '${String(envelope._tag)}' for '${tag}'`, true)
+  }
+  const outcome = envelope.outcome as Record<string, unknown>
+  if (typeof outcome.status !== "string") {
+    throw new RpcError("outcome carried no status", true)
+  }
+  return { status: outcome.status, value: outcome.value }
+}
+
 export function createWorkerRpc(config: WorkerRpcConfig): WorkerRpc {
   const request = config.fetch ?? globalThis.fetch
   const origin = config.origin ?? ""
   const timeoutMs = config.timeoutMs ?? 15_000
 
-  const call = async (body: unknown): Promise<Record<string, unknown>> => {
-    let response: Response
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), timeoutMs)
-    try {
-      response = await request(`${origin}/rpc`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-pyxis-contract": RPC_CONTRACT_ID,
-          authorization: `Bearer ${config.token}`,
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      })
-    } catch (cause) {
-      throw new RpcError(
-        controller.signal.aborted
-          ? `network request timed out after ${timeoutMs}ms`
-          : cause instanceof Error
-            ? cause.message
-            : "network request failed",
-        true,
-      )
-    } finally {
-      clearTimeout(timeout)
-    }
-
-    // A proxy or captive portal answers with a status and a body that is not ours.
-    if (!response.ok) {
-      // 408 and 429 are the intermediary asking for patience, not a verdict on the
-      // request. Treating them as permanent would throw away queued writes whenever a
-      // proxy rate-limits a reconnect, which is exactly when the queue is longest.
-      const transient = response.status >= 500 || response.status === 408 || response.status === 429
-      const auth = response.status === 401 || response.status === 403
-      throw new RpcError(`server returned HTTP ${response.status}`, transient, undefined, auth)
-    }
-
-    let parsed: unknown
-    try {
-      parsed = await response.json()
-    } catch {
-      throw new RpcError("server response was not JSON", true)
-    }
-    if (!isRecord(parsed) || typeof parsed._tag !== "string" || !isRecord(parsed.outcome)) {
-      throw new RpcError("server response was not an RPC envelope", true)
-    }
-    if (parsed._tag === "rpc.failure") {
-      const failure = isRecord(parsed.outcome.value) ? parsed.outcome.value : {}
-      const code = typeof failure.code === "string" ? failure.code : undefined
-      throw new RpcError(
-        typeof failure.message === "string" ? failure.message : "request was rejected",
-        failure.retryable === true,
-        code,
-        code === "auth.invalidToken" || code === "auth.required",
-      )
-    }
-    return parsed
-  }
-
-  const outcomeOf = (
-    envelope: Record<string, unknown>,
-    tag: string,
-  ): { status: string; value: unknown } => {
-    if (envelope._tag !== tag) {
-      throw new RpcError(`server answered '${String(envelope._tag)}' for '${tag}'`, true)
-    }
-    const outcome = envelope.outcome as Record<string, unknown>
-    if (typeof outcome.status !== "string") {
-      throw new RpcError("outcome carried no status", true)
-    }
-    return { status: outcome.status, value: outcome.value }
-  }
+  const call = (body: unknown): Promise<Record<string, unknown>> =>
+    rpcCall(request, origin, config.token, timeoutMs, body)
 
   return {
+    async librarySnapshot() {
+      const envelope = await call({ _tag: "library.albums.snapshot", payload: {} })
+      const outcome = outcomeOf(envelope, "library.albums.snapshot")
+      if (outcome.status !== "ready") throw failure(outcome, "library snapshot")
+      const value = outcome.value
+      if (!isRecord(value) || !Array.isArray(value.albums) || !Array.isArray(value.retired)) {
+        throw new RpcError("library snapshot was not albums plus tombstones", true)
+      }
+      for (const row of value.retired) {
+        if (!isRecord(row) || typeof row.id !== "string" || typeof row.kind !== "string") {
+          throw new RpcError("library tombstone was missing its id or kind", true)
+        }
+      }
+      return { ...(value as unknown as RpcLibrarySnapshot), albums: value.albums.map(album) }
+    },
+
+    async listConflicts() {
+      const envelope = await call({ _tag: "account.conflicts.list", payload: {} })
+      const outcome = outcomeOf(envelope, "account.conflicts.list")
+      if (outcome.status !== "ready") throw failure(outcome, "conflict list")
+      if (!Array.isArray(outcome.value)) throw new RpcError("conflict list was not an array", true)
+      return outcome.value as RpcConflict[]
+    },
+
     async listAlbums() {
       const envelope = await call({ _tag: "library.albums.list", payload: {} })
       const outcome = outcomeOf(envelope, "library.albums.list")
@@ -159,13 +206,29 @@ export function createWorkerRpc(config: WorkerRpcConfig): WorkerRpc {
       return outcome.value.map(session)
     },
 
+    async listPeerSessions() {
+      const envelope = await call({ _tag: "session.peers.list", payload: {} })
+      const outcome = outcomeOf(envelope, "session.peers.list")
+      if (outcome.status !== "ready") throw failure(outcome, "peer session list")
+      if (!Array.isArray(outcome.value)) {
+        throw new RpcError("peer session list was not an array", true)
+      }
+      return outcome.value.map((view) => {
+        if (!isRecord(view) || typeof view.hostCore !== "string") {
+          throw new RpcError("peer session was missing its host core", true)
+        }
+        return { ...(view as unknown as RpcPeerSession), session: session(view.session) }
+      })
+    },
+
     async runSessionCommand(sessionId, command, commandId) {
       const envelope = await call({
         _tag: "session.command.run",
         payload: { sessionId, commandId, command },
       })
       const outcome = outcomeOf(envelope, "session.command.run")
-      if (outcome.status === "unknown") return undefined
+      // The core does not know the session. That is not proof of retirement (D66).
+      if (outcome.status === "unknownSession") return undefined
       if (outcome.status !== "applied") throw failure(outcome, "session command")
       return session(outcome.value)
     },

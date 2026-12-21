@@ -1,8 +1,9 @@
 # 2026-11-25: M16 "YouTube Music reaches further" on unzen
 
 M16 landed on `main` at `d825e3f` and runs on unzen. All live smoke checks passed,
-including a saved station cursor that kept paging across a core restart. The
-user-present Kids Desk speaker check for U64 is still open.
+including a saved station cursor that kept paging across a core restart. The Kids Desk
+speaker played a track through a sealed stream token, and kept that token across a core
+restart.
 
 ## What landed
 
@@ -83,8 +84,24 @@ Raw replies are in `/tmp/m16-smoke/out/` on the operator machine. The script is
 
 `journalctl -u pyxis.service -p warning` had no entries since 14:04.
 
-Open: the U64 check on real hardware, playing a track on the Kids Desk Sonos speaker
-through a sealed stream token. It needs a person at the speaker.
+## U64 on Kids Desk (Sonos Connect, 192.168.1.226)
+
+Simon was at the speaker. Session `01M87KME3H1ZP7N39X45YSH8MZ` started stopped, with 30
+queued tracks and the cursor on 1. The script is `/tmp/m16-smoke/kids-desk.sh`.
+
+| Time (UTC) | Step | Result |
+|---|---|---|
+| 14:13 | `transport.play` through `session.command.send` on the library track "Zelda's Lullaby" | Pyxis and the speaker both reported PLAYING; the speaker URI is `/stream/2a389bb…?outputToken=…`. Simon heard the track at volume 15. |
+| 14:14:02 | `systemctl restart pyxis.service` | The speaker kept PLAYING with the same token. Pyxis position went from 14 s to 50 s. Simon did not notice whether the audio broke. |
+| After | Stop, then cursor back to 1 | Same state as before: stopped, 30 tracks, cursor 1. |
+
+The restart result comes from Pyxis and the speaker's own state. No one confirmed by ear that
+the audio had no break.
+
+Finding: a station track that is not in the library cannot play on a Sonos output.
+`queue.add` accepted the station track "4th Of July" (core id `ca3a97c7…`), but
+`transport.play` returned `unavailable`, `output.invalidResponse`, "track … is missing".
+The test went on with a library track. This is recorded in the plan's deferred list.
 
 ## Roll back
 
