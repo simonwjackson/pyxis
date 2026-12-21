@@ -126,8 +126,9 @@ pub(crate) async fn pass<D: Dialer>(
         // D112: a pinned or prefetched version may evict unprotected copies to fit.
         if short > 0 && want.class != Class::Fill {
             let (owned, wanted) = (local.to_string(), targets.clone());
+            let snapshot = evidence.clone();
             let made = blocking(engine, move |e| {
-                e.media_make_room(&account, &owned, &wanted, short)
+                e.media_make_room(&account, &owned, &wanted, short, &snapshot)
             })
             .await?;
             if made {
@@ -289,7 +290,7 @@ impl Engine {
                     .parse()
                     .ok()
                     .zip(file.mirror_version.clone())
-                    .is_some_and(|id| plan.held_elsewhere(&id, &me));
+                    .is_some_and(|id| evidence.can_release(&plan, &id, me));
                 if held_elsewhere {
                     self.release_copy(account, local, &file.id)?;
                 }
@@ -329,7 +330,7 @@ impl Engine {
                 })
             });
             if plan.withdrawn.contains(&id)
-                || (replaced && plan.held_elsewhere(&id, &me))
+                || (replaced && evidence.can_release(&plan, &id, me))
                 || !mirror.intact(file)
             {
                 self.release_copy(account, local, &file.id)?;
@@ -461,7 +462,9 @@ impl Engine {
                     });
             if older
                 && file.mirror_version.as_ref().is_some_and(|version| {
-                    now.held_elsewhere(&(offer.origin, version.clone()), &self.id())
+                    evidence.is_some_and(|e| {
+                        e.can_release(&now, &(offer.origin, version.clone()), self.id())
+                    })
                 })
             {
                 self.release_copy(account, local, &file.id)?;

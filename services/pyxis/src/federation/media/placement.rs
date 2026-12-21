@@ -189,6 +189,7 @@ impl Engine {
         local: &str,
         targets: &Targets,
         need: u64,
+        evidence: &crate::federation::sync::confirmation::Evidence,
     ) -> Result<bool, Fault> {
         let mirror = self.mirror().ok_or("no media mirror")?;
         let files = mirror
@@ -205,7 +206,7 @@ impl Engine {
                 .parse::<NodeId>()
                 .ok()
                 .zip(file.mirror_version.clone())
-                .is_some_and(|id| plan.held_elsewhere(&id, &me))
+                .is_some_and(|id| evidence.can_release(&plan, &id, me))
         };
         let Some(chosen) = evictions(&files, targets, held_elsewhere, need) else {
             return Ok(false);

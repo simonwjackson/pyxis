@@ -130,6 +130,27 @@ pub(crate) async fn gather(
 }
 
 impl Evidence {
+    /// During a version switch, two mirrors must not each rely on the other
+    /// and both delete. Prefer the origin, then the lowest live member id.
+    pub(crate) fn can_release(
+        &self,
+        plan: &crate::federation::media::plan::Plan,
+        id: &(NodeId, String),
+        me: NodeId,
+    ) -> bool {
+        if plan.stale.is_empty() {
+            return plan.held_elsewhere(id, &me);
+        }
+        plan.holders.get(id).is_some_and(|claims| {
+            claims.iter().any(|(peer, h)| {
+                (*peer != me && (*peer == id.0 || (me != id.0 && *peer < me)))
+                    && self
+                        .current
+                        .get(peer)
+                        .is_some_and(|reply| reply.digests.contains(&h.digest))
+            })
+        })
+    }
     pub(crate) fn select(
         &self,
         engine: &Engine,
