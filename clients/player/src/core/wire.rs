@@ -21,6 +21,7 @@ pub(super) struct Grant {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Status {
     pub contract_id: String,
+    #[cfg(test)]
     pub plugin_count: u32,
 }
 

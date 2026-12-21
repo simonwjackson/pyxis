@@ -1,0 +1,111 @@
+use crate::adapters::{album, failed, feed, listens, matches, model, shelf, tracks};
+use crate::core::{wire, Error};
+use crate::{AppWindow, Avail, Core, ShelfRow};
+use slint::{ComponentHandle, Model};
+use std::{collections::HashMap, sync::Arc};
+
+type Rows<T> = Result<Vec<T>, Error>;
+
+pub fn clear(ui: &Core<'_>) {
+    ui.on_open_album(|_| {});
+    ui.on_open_artist(|_| {});
+    ui.on_filter_albums(|_, _| {});
+    ui.set_album(Default::default());
+    ui.set_album_tracks(Default::default());
+    ui.set_album_seconds(0);
+    ui.set_album_unavailable(0);
+    ui.set_artist_albums(Default::default());
+    ui.set_albums(Default::default());
+    ui.set_albums_total(0);
+    ui.set_tags(Default::default());
+    ui.set_added(Default::default());
+    ui.set_shelves(Default::default());
+    ui.set_home_shelves(Default::default());
+    ui.set_listens(Default::default());
+    ui.set_stations(Default::default());
+}
+
+pub fn populate(app: &AppWindow, albums: Rows<wire::Album>, shelves: Rows<wire::Shelf>, events: Rows<wire::Event>) -> Arc<Vec<wire::Album>> {
+    let ui = app.global::<Core>();
+    let albums = match albums {
+        Ok(items) => Arc::new(items),
+        Err(e) => {
+            ui.set_albums_feed(failed(e));
+            ui.set_shelves_feed(failed(e));
+            ui.set_listens_feed(failed(e));
+            return Arc::default();
+        }
+    };
+    ui.set_albums_total(albums.len() as i32);
+    ui.set_added(model(albums.iter().take(8).map(album)));
+    let mut counts = HashMap::new();
+    for tag in albums.iter().flat_map(|a| &a.tags) {
+        *counts.entry(tag).or_insert(0usize) += 1;
+    }
+    let mut tags = counts.into_iter().collect::<Vec<_>>();
+    tags.sort_by_key(|(tag, count)| (std::cmp::Reverse(*count), *tag));
+    ui.set_tags(model(tags.into_iter().map(|(tag, _)| tag.as_str().into())));
+    match events {
+        Ok(items) => {
+            let rows = listens(items, &albums, chrono::Utc::now().date_naive());
+            ui.set_listens_feed(feed(rows.len()));
+            ui.set_listens(model(rows));
+        }
+        Err(e) => ui.set_listens_feed(failed(e)),
+    }
+    let shelves = match shelves {
+        Ok(items) => {
+            ui.set_shelves_feed(feed(items.len()));
+            ui.set_shelves(model(items.iter().map(|s| shelf(s, &albums))));
+            ui.set_home_shelves(model(items.iter().take(2).map(|s| ShelfRow {
+                shelf: shelf(s, &albums),
+                albums: model(albums.iter().filter(|a| matches(&s.tag_expression, &a.tags)).take(8).map(album)),
+            })));
+            items
+        }
+        Err(e) => {
+            ui.set_shelves_feed(failed(e));
+            vec![]
+        }
+    };
+    let window = app.as_weak();
+    let items = albums.clone();
+    ui.on_filter_albums(move |id, tag| {
+        let Some(app) = window.upgrade() else { return };
+        let ui = app.global::<Core>();
+        let shelf = shelves.iter().find(|s| s.id == id.as_str());
+        let rows = model(items.iter().filter(|a| {
+            (id.is_empty() || shelf.is_some_and(|s| matches(&s.tag_expression, &a.tags))) &&
+                (tag.is_empty() || a.tags.iter().any(|t| t == tag.as_str()))
+        }).map(album));
+        ui.set_albums_feed(feed(rows.row_count()));
+        ui.set_albums(rows);
+    });
+    ui.invoke_filter_albums("".into(), "".into());
+    let window = app.as_weak();
+    let items = albums.clone();
+    ui.on_open_artist(move |name| {
+        let Some(app) = window.upgrade() else { return };
+        let ui = app.global::<Core>();
+        let rows = model(items.iter().filter(|a| a.artist == name.as_str()).map(album));
+        ui.set_artist_feed(feed(rows.row_count()));
+        ui.set_artist_albums(rows);
+    });
+    let window = app.as_weak();
+    let items = albums.clone();
+    ui.on_open_album(move |id| {
+        let Some(app) = window.upgrade() else { return };
+        let ui = app.global::<Core>();
+        let Some(item) = items.iter().find(|a| a.id == id.as_str()) else {
+            ui.set_album_feed(feed(0));
+            return;
+        };
+        let rows = tracks(item);
+        ui.set_album(album(item));
+        ui.set_album_seconds(rows.iter().map(|t| t.secs).sum());
+        ui.set_album_unavailable(rows.iter().filter(|t| t.avail == Avail::Unavailable).count() as i32);
+        ui.set_album_tracks(rows);
+        ui.set_album_feed(feed(item.tracks.len()));
+    });
+    albums
+}

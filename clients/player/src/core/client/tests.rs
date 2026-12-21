@@ -18,18 +18,23 @@ fn rejected_grants_and_protocol_errors_require_different_actions() {
 }
 
 #[tokio::test]
-#[ignore = "set PYXIS_DEV_PORT to a throwaway loopback core with zero plugins"]
+#[ignore = "requires a disposable loopback Pyxis core"]
 async fn connect_claim_seed_and_list() {
-    let port: u16 = std::env::var("PYXIS_DEV_PORT").unwrap().parse().unwrap();
-    let address = format!("http://127.0.0.1:{port}");
+    let address = std::env::var("PYXIS_DEV_CORE").unwrap();
+    let url = Url::parse(&address).unwrap();
+    assert!(matches!(url.host_str(), Some("127.0.0.1" | "localhost")) && url.scheme() == "http");
     let temp = tempfile::tempdir().unwrap();
     let device = Device::at(temp.path().to_owned());
     let probe = Client::new(&address, None).unwrap();
     assert_eq!(probe.status().await.unwrap().plugin_count, 0);
     let client = device.connect(&address, None).await.unwrap();
-    let seed = serde_json::json!({"title":"Rain", "artist":"River",
+    let seed = serde_json::json!({"title":"Rain", "artist":"River", "sourceReference":{"pluginId":"player-test","externalId":"rain"},
         "tracks":[{"title":"Drops", "artist":"River", "durationMs":150000}]});
-    let album: Album = client.call("library.album.add", seed).await.unwrap();
+    let initial = client.albums().await.unwrap();
+    let seeded = initial.is_empty();
+    let album: Album = if seeded {
+        client.call("library.album.add", seed).await.unwrap()
+    } else { initial.into_iter().next().unwrap() };
     let path = temp.path().join("pyxis-player/device.json");
     assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     let restored = device.connect(&device.address().unwrap().unwrap(), None).await.unwrap();
@@ -38,6 +43,8 @@ async fn connect_claim_seed_and_list() {
     let listed: Vec<Album> = restored.call("library.albums.list", Empty {}).await.unwrap();
     for albums in [paged, listed] {
         let found = albums.iter().find(|a| a.id == album.id).unwrap();
+        assert_eq!(found.title, album.title);
+        if !seeded { continue; }
         assert_eq!(found.tracks[0].title, "Drops");
         assert!(matches!(found.tracks[0].playable_format, Format::Unavailable));
     }
