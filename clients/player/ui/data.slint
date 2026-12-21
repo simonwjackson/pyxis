@@ -1,0 +1,55 @@
+// Data: what the screens read. One switch, Core.use-fixtures, picks the fixture
+// globals or the models Rust fills in Core; screens never read either directly.
+import { Album, Track, Artist, FoundAlbum, FoundTrack, SourceFailure, Listen, Shelf, Station } from "types.slint";
+import { Core, Feed, Load, ShelfRow } from "core.slint";
+import { Library, Mock } from "fixtures.slint";
+import { Tracks } from "tracks.slint";
+import { Found } from "search-fixtures.slint";
+
+export global Data {
+    out property <bool> fx: Core.use-fixtures;
+
+    // Library.
+    out property <Feed> albums-feed: self.fx ? { state: Library.albums.length == 0 ? Load.empty : Load.ready } : Core.albums-feed;
+    out property <int> albums-total: self.fx ? Library.total : Core.albums-total;
+    out property <[string]> tags: self.fx ? Library.tags : Core.tags;
+    out property <[Album]> added: self.fx ? Library.added : Core.added;
+    // True while the library has no albums at all (not merely a filter with none).
+    out property <bool> library-empty: self.fx ? Library.albums.length == 0 : Core.albums-feed.state == Load.empty && Core.albums-total == 0;
+
+    out property <Feed> shelves-feed: self.fx ? { state: Load.ready } : Core.shelves-feed;
+    out property <[Shelf]> shelves: self.fx ? Library.shelves : Core.shelves;
+    out property <[ShelfRow]> home-shelves: self.fx ? [
+        { shelf: Library.shelves[0], albums: Library.rotation },
+        { shelf: Library.shelves[1], albums: Library.late-night },
+    ] : Core.home-shelves;
+
+    out property <Feed> listens-feed: self.fx ? { state: Library.recent.length == 0 ? Load.empty : Load.ready } : Core.listens-feed;
+    out property <[Listen]> listens: self.fx ? Library.recent : Core.listens;
+
+    out property <Feed> stations-feed: self.fx ? { state: Load.ready } : Core.stations-feed;
+    out property <[Station]> stations: self.fx ? Library.stations : Core.stations;
+
+    // The open album. Fixture mode reads its tracks by id.
+    out property <Feed> album-feed: self.fx ? { state: Load.ready } : Core.album-feed;
+    public pure function tracks(id: string) -> [Track] { return self.fx ? Tracks.for-album(id) : Core.album-tracks; }
+    public pure function seconds(id: string) -> int { return self.fx ? Tracks.total(id) : Core.album-seconds; }
+    public pure function unavailable(id: string) -> int { return self.fx ? Tracks.unavailable(id) : Core.album-unavailable; }
+
+    out property <Feed> artist-feed: self.fx ? { state: Load.ready } : Core.artist-feed;
+    // Fixture mode filters the whole fixture library by name on the page itself.
+    out property <[Album]> artist-albums: self.fx ? Library.all : Core.artist-albums;
+
+    // Search.
+    out property <Feed> search-feed: self.fx ? { state: Found.query == "" ? Load.empty : Load.ready } : Core.search-feed;
+    out property <[FoundAlbum]> search-albums: self.fx ? (Found.failed ? Found.albums-partial : Found.albums) : Core.search-albums;
+    out property <[Artist]> search-artists: self.fx ? (Found.failed ? Found.artists-partial : Found.artists) : Core.search-artists;
+    out property <[FoundTrack]> search-songs: self.fx ? (Found.failed ? Found.tracks-partial : Found.tracks) : Core.search-songs;
+    out property <[SourceFailure]> search-failures: self.fx ? (Found.failed ? [Found.failure] : []) : Core.search-failures;
+
+    // Navigation hooks: tell Rust what to load. Fixture mode needs nothing.
+    public function open-album(id: string) { if (!self.fx) { Core.open-album(id); } }
+    public function open-artist(name: string) { if (!self.fx) { Core.open-artist(name); } }
+    public function filter(shelf: string, tag: string) { if (!self.fx) { Core.filter-albums(shelf, tag); } }
+    public function search(q: string) { if (!self.fx) { Core.search(q); } }
+}
