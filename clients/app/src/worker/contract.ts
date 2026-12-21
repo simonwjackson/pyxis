@@ -17,6 +17,8 @@ import type { ListenEventInput } from "../rpc/client"
 /// Bumped whenever the stored shape changes. An existing database at a lower version is
 /// migrated in order. A database at a higher version belongs to a newer build, which this
 /// one cannot understand, so it is reset rather than guessed at.
+/// Keep optional binding fields at v9. The previous worker clears even unsent writes
+/// when it sees a higher version, but ignores extra settings fields on a v9 reopen.
 export const WORKER_SCHEMA_VERSION = 9
 
 export const WORKER_DATABASE_NAME = "pyxis-worker"
@@ -73,14 +75,56 @@ export interface WorkerSettings {
   readonly offlineResolutionGeneration?: number
   /// Monotonic account-switch fence shared with the service worker's stream credentials.
   readonly streamEpoch?: number
+  /// The core this database syncs with by default, set by `rebindCore`. Unset: the page origin.
+  readonly coreOrigin?: string
+  /// The federated account the bound core serves (from `library.albums.snapshot`). A pull
+  /// from a core that names another one is refused, so a switch never crosses accounts.
+  readonly federatedAccount?: string
+  /// Set by `rebindCore` until the first pull from the new core: its album revisions are
+  /// not comparable with the old core's.
+  readonly albumBaseline?: boolean
 }
 
 export type WorkerAlbum = RpcLibraryAlbum & { readonly id: string }
+
+/// One successful album pull: every album the core holds and every id it retired.
+export interface WorkerLibrarySnapshot {
+  readonly albums: readonly WorkerAlbum[]
+  readonly retired: readonly {
+    readonly id: string
+    readonly kind: string
+    readonly successor?: string
+  }[]
+  readonly federatedAccount?: string
+}
+
+/// The grant of a surviving core of the same account (D59). `deviceId` is present for a
+/// device grant (`auth.device.continue` keeps the old id) and absent for an API token.
+export interface WorkerCoreGrant {
+  readonly origin: string
+  readonly bearerToken: string
+  readonly accountId: string
+  readonly accountName: string
+  readonly accountIsDefault: boolean
+  readonly accountCreatedAt: string
+  readonly deviceId?: string
+  readonly deviceName?: string
+  /// Set by the page client: the stream fence epoch the switch moved to.
+  readonly streamEpoch?: number
+}
 export type WorkerSession = RpcSession & { readonly id: string }
+
+/// The core a cached session row was last listed by, and whether that core hosts it
+/// (`session-listing.ts`). Private to the worker store.
+export interface SessionListing {
+  readonly core: string
+  readonly hosted: boolean
+}
 
 /** Private to the worker store. Optimistic playback revisions cannot order core timer updates. */
 export type StoredWorkerSession = WorkerSession & {
   readonly timerAuthority?: Pick<WorkerSession, "revision" | "sleepTimer">
+  readonly listing?: SessionListing
 }
 
 export type WorkerSessionEventResult =
@@ -244,9 +288,18 @@ export interface WorkerDatabase {
   writeSettings(patch: Omit<Partial<WorkerSettings>, "id">): Promise<WorkerSettings>
   albums(): Promise<readonly WorkerAlbum[]>
   album(id: string): Promise<WorkerAlbum | undefined>
-  /// Apply one authoritative server snapshot while preserving albums with queued intent.
-  /// Returns the number of rows inserted, updated, or removed.
-  applyRemoteAlbums(albums: readonly WorkerAlbum[]): Promise<number>
+  /// Apply one successful pull. An album the pull omits stays: only an explicit tombstone
+  /// in `retired` removes it (D51). Returns the number of rows inserted, updated, or removed.
+  applyRemoteAlbums(
+    albums: readonly WorkerAlbum[],
+    retired?: WorkerLibrarySnapshot["retired"],
+  ): Promise<number>
+  /// Apply a `library.albums.snapshot` pull under the federated-account fence.
+  applyLibrarySnapshot(snapshot: WorkerLibrarySnapshot): Promise<number>
+  /// Point this database at a surviving core of the same account. Keeps albums, pins,
+  /// offline media, receipts and every queued write; refuses a device grant whose id
+  /// differs from the device of a queued listen.
+  rebindCore(grant: WorkerCoreGrant): Promise<WorkerSettings>
   /// Replace the whole local library. Used after a full refetch.
   replaceAlbums(albums: readonly WorkerAlbum[]): Promise<void>
   /// Insert or update one album, keeping the higher revision.
@@ -259,9 +312,12 @@ export interface WorkerDatabase {
   /// Reserve before issuing session.list. Pass its token back under the refreshed lock.
   beginSessionList(): Promise<string>
   /// A superseded pull is not a basis for either cache updates or outbox replay.
+  /// `hostedElsewhere`: the listed sessions the core shows as views of other cores. A row
+  /// the list omits goes only when this core listed it before and hosts it (D83).
   applyRemoteSessions(
     sessions: readonly WorkerSession[],
     fence: string,
+    hostedElsewhere?: ReadonlySet<string>,
   ): Promise<number | "superseded">
   /// Apply one realtime snapshot under the caller's account-fenced lock. Preserve queued
   /// host intent and newer local revisions; never remove unrelated sessions or read albums.
@@ -281,6 +337,8 @@ export interface WorkerDatabase {
   applySessionVerdict(session: WorkerSession, writeId: string): Promise<WorkerSession | undefined>
   /// Only a confirmed retirement may make a durable marker. List absence is eviction.
   applySessionRetirement(id: string): Promise<boolean>
+  /// Whether a confirmed retirement marker exists: the only proof that a session is gone.
+  sessionRetired(id: string): Promise<boolean>
   removeSession(id: string): Promise<boolean>
   offlinePins(): Promise<readonly OfflinePin[]>
   offlinePin(id: string): Promise<OfflinePin | undefined>

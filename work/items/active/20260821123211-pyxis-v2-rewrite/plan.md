@@ -94,15 +94,116 @@ everything provider-shaped lives at the edge behind a plugin protocol.
 
 ### Deferred to Follow-Up Work
 
+- **Open defects from the fault campaign (M21, generator 3).** Federation stays off by
+  default (`PYXIS_FEDERATION` unset) until the campaign is clean. Each seed replays with
+  `just fedsim-replay <seed>`, which prints the shrunk plan and every core's state. The
+  campaign round of 2026-12-20 (D103–D108) fixed or explained the settings, tag-removal,
+  session-view, collision and listen-limit-B groups; these remain:
+  - Restore: closed by lanes (D120–D122) and per-start tag dots (D123). A core restored
+    from an older disk no longer writes at positions its peers hold, and no longer
+    reissues a tag dot. Over seeds 0–9999 and 30000–31999 (U81) seeds 537, 1597, 2046,
+    6533, 7385, 30540 and 31330 pass; no `editSurvivesOrListed` failure is left. Seed 31367
+    now counts the listen lost before readiness as limit C (D133). D137 covers
+    missing and damaged copies (557, 7190, 31276).
+  - Wrong answers after alias merges (generator 3). In 2061, members disagree on
+    the id of album `ext-124`. Core 3 serves `tr-ext-124-1-c3` instead of the
+    canonical `tr-ext-124-1-c0`. In 6262, core 0 serves `tr-ext-183-0-c0`
+    instead of `tr-ext-183-0-c2`. Both serving cores have an empty track alias
+    map and the matching bytes on disk. Seed 6262 timed out during shrinking
+    after the full replay had reported its violation.
+  - Playback only: in 6119 and 9288, core 0 returns 404 after provider failure.
+    Its alias map points from `tr-ext-2-1-c0` to `tr-ext-2-1-c2` and from
+    `tr-ext-144-0-c0` to `tr-ext-144-0-c3`, respectively. The ready rows still
+    name the old ids. Both files match their recorded digests on disk. Neither
+    these failures nor the two wrong answers show loss of a durable user record
+    or the last copy of the bytes. Keep all four checks active.
+  - Media placement (D110–D114) is not in the generator yet: capability, reserve and
+    limit changes, pins and evictions draw no steps, so `permittedMediaReachesMembers`,
+    `withdrawalReachesCopies` and `providerFailureServesLocalCopy` failures are not
+    classified under placement.
+  - A permitted copy never reaches one member after crashes and corrupted transfers
+    (seeds 168, 531, 736, 891 under generator 2), with the origin and other holders alive.
+  - A listen conflict whose only authorized head differs from the local payload is
+    listed with no alternatives, so `account.conflict.resolve` cannot settle it.
+  - Output sessions (limit E) are not simulated: they need an output plugin process.
+
+- **Lane compaction (D120).** Every start that writes adds one lane: one more entry in
+  every summary (about 150 bytes of JSON per lane with its digest, so a 1 MiB hello frame
+  holds about 7,000 lanes across all members of an account) and one more version-vector clock on
+  every key that start writes (about 75 bytes per record; the bound is 4096 clocks per
+  version). A key one core rewrites at every start, such as a long-lived output session
+  summary or account settings, gathers one clock per start: a core restarted once a day
+  reaches the bound after about eleven years, and its records of that key grow by about
+  27 KiB a year. Nothing compacts yet. A future compaction could let a member that holds
+  every record of a closed lane (a lane whose start has ended and whose last record every
+  current member's summary covers) replace that lane's clock in new versions by a signed
+  checkpoint, and drop fully covered lanes from summaries. Until then a record whose version passes 4096
+  clocks is refused by every receiver, with the rest of its batch, and a hello past the
+  frame bound ends the round;
+  a core that restarts many times a day reaches both sooner.
+- **Federation stage 1 limits (M17).** (The refused-listen evidence and the listen
+  resolve are built in U71, D58.) The federation state file is rewritten whole per commit and logs are never
+  compacted. Pairing and membership need shell access (D44); the public conflict RPC
+  came in U71; `rpc/contract/` is a module directory since the stage 2 integration. Export rereads each bound account's whole journal once per
+  interval (no store change feed yet). Peer summaries for `readiness` live in memory until
+  the next state commit, so readiness after a restart reports unsent writes until one round
+  has run. The redial stall after a restart (1 of 15 pairing runs) has its cause found and
+  a workaround in M20; see "iroh redial stall" below.
+- **Stage 2 library limits (M18).** After `rebindCore` the service worker streams from the
+  surviving core's origin, which must allow the page's origin (D24 allowlist). Device facts live under the `library`
+  domain name (`device/<id>`). `database.ts` is about 700 lines since the stage 2
+  integration moved session command queuing into `session-commands.ts`. `an_admission_by_a_removed_member_is_never_accepted` timed out in some runs: root-caused
+  and fixed in the stage 2 integration (D81).
+- **Federation stage 3 limits (M19).** Console commands are not forwarded across cores: a
+  command against a peer view answers `unreachable`, and a console uses the core that
+  hosts the session. Why: forwarding needs a new authenticated request channel beside
+  `sync.rs` with its own delivery semantics; a forwarded command is only meaningful while
+  the host core is reachable, and a command that waits in a channel and applies minutes
+  later is exactly what `session.command.send` refuses to do on one core. Its explicit
+  failure meets the rule now; forwarding is future work with its own unit. A pending
+  handoff never times out (only `session.handoff.cancel`, `session.continue` or the host's
+  removal ends it). Push handoff (the source names a peer's session as target) is refused.
+  Views of a removed host stay listed (marked `removed`); a `forget` operation is future
+  work and only cosmetic: those views are marked removed and own nothing. Two cores
+  that host one speaker after a partition stay a listed conflict until a person retires
+  one; the conflict listing of the other core clears only when that key is projected
+  again. `RpcSession` cannot tell a view from an unreachable local session (no host-core
+  field in `pyxis-rpc-v4`); `session.peers.list` can. A command queued in a worker for a
+  session retired while the worker missed the `session.retired` event stays queued with a
+  visible reason; a durable retirement read on the core would let it settle. The session
+  book is rewritten whole per transition and never compacted.
+- **iroh redial stall (M20, cause found, worked around).** iroh 1.4.1 keeps one
+  `selected_path` per remote node id and sends every new connection's handshake to it only;
+  it clears it only when the last connection to that node id closes. A restarted peer gets
+  a new IPv6 ephemeral port, and while any connection to its node id lives (a lingering one
+  to the dead process until idle timeout, or the restarted peer's own dial-in, which never
+  ends), every dial goes to the dead port. Seen in iroh traces (`sending datagram to
+  selected path` to the old port for 180 s). Workaround in `federation/links.rs`: a dial that
+  times out closes every connection to that peer, both directions, so iroh clears the path.
+  `a_copy_resumes_soon_after_its_origin_restarts_mid_transfer`: 3 of 4 red before, 20 of 20
+  green after, under a parallel release build. Upstream fix belongs in iroh (revalidate
+  `selected_path` when its connection closes, or send Initials to all known paths).
+- **Media mirror limits (M20).** Other limits: held and released records are never compacted; a manifest is exported for every
+  permitted original whether or not its track is in the library; a copy waits for its
+  track to reach this core's library before a listing shows it, but `/stream` serves it
+  at once. Provider ranking versus local copies: settled by D88.
+- **Stage 2 integration findings.** Found while merging library, sessions and media, both
+  fixed: media of an aliased track (D82) and the worker's absence-inferred deletion of
+  cached session rows (D83).
+- **D5 holds per core only (M17).** "Append-only merges trivially" is true inside one core
+  because the store refuses a second payload for an id. Across cores the same event id can
+  carry two payloads; D48 adds the conflict rule.
 - **MCP search cannot follow a page (M16 review note).** `clients/mcp/src/tools/library/catalog.ts`
   returns `pages` from `source.search.run`, but the tool's strict input accepts only `query` and
   `limit`, not `page` or `exactMatch`. RPC paging works; the MCP tool is not a continuation path.
 - **Search continuation per kind (M16 review note).** `plugins/ytmusic/src/search.test.ts` tests a
   real upstream continuation for songs only. Albums and artists share the helper, but a handler
   that drops its own cursor in `plugins/ytmusic/src/index.ts` would not fail a test.
-- **U64 on real hardware.** Play a track on the Kids Desk Sonos speaker through a sealed stream
-  token, with a person at the speaker. Automated tests cover restart, wrong track, tampering and
-  expiry (`docs/operations/2026-11-25-m16-youtube-music-reach.md`).
+- **Station tracks cannot play on a Sonos output (found in the M16 Kids Desk check).** `queue.add`
+  accepts a station track's core id, but `transport.play` on a Sonos session then fails with
+  `output.invalidResponse`, "track … is missing". Library tracks play. Decide in M10 (continuous
+  radio) whether queueing a station track captures it first or the output stream resolves source
+  tracks. See `docs/operations/2026-11-25-m16-youtube-music-reach.md`.
 - **Cross-origin test lint.** With aka's Nix-shell Clippy, `cross_origin.rs`'s `open_socket`
   triggers `result_large_err` (the `SocketError` is 136 bytes). Check the pinned toolchain
   before changing this test; it is unrelated to U64's output and paging paths.
@@ -347,6 +448,99 @@ Settled. Do not re-open without the user asking.
 | D38 | M16 pulls in the prior-art checklist (`docs/research/2026-11-24-ytmusic-prior-art.md`), automix included. Radio: the `wAEB` and shuffle params, album, playlist and artist radio from server-issued ids, playlist and album shuffle, automix with the tuner setting, both continuation keys. Robustness: visitorData, retries with backoff, the full browser disguise, a date-based clientVersion. Paging and ids: canonical OLAK, the 2025 POST-body continuations, `music/get_queue`, and Pyxis-side cursors. Catalog: artist discography, related, credits, song details by id. Search: playlists, exact match, suggestions. Metadata: plain and synced lyrics (the `ANDROID_MUSIC` identity), high-resolution artwork, album type | User decisions, 2026-11-24 checklist. Dropped: curated mixes, the consent cookie, the version scrape, the layout canary, the HTML-scrape fallback, top songs, moods/charts, home, video search. Cost: M16 roughly doubles, and synced lyrics adds a second upstream identity that can break on its own. |
 | D39 | Stateless wherever possible, as a project-wide principle. Short-lived server state uses sealed tokens, not server memory or database rows: paging cursors, output stream tokens. Stored state is for product data and one-time records, such as pairing codes. In M16, every paged source read uses sealed cursors (U63) and Sonos stream tokens become sealed (U64) | User decision, 2026-11-24. The user asked for a reason not to be stateless, and none held. Short-lived state forces restarts to drop work, and a sealed token checks the same fences without storage. Cost: cursors get longer (YouTube continuations can be kilobytes), and rotating `credentials.key` invalidates every outstanding token. |
 | D40 | Automix is the next sealed cursor, never a chain inside the plugin. Lyrics, credits, related, suggestions and song details are source-neutral operations that sources declare under D22. Lyrics are one shape with optional per-line timestamps | User decisions, 2026-11-24. Follows D20: no provider-named contract. Cost: more contract surface, and a source that answers none of them shows empty sections. |
+| D41 | Federation is per-account peer replication, opt-in by `PYXIS_FEDERATION`. Each core is usable alone; pairing adds a peer. No primary, no promotion, no failover. Local reads, writes, playback and startup never wait for a peer | User goal, 2026-12-20: turn the original server off for good and keep using the library on the remaining cores. Cost: every replicated domain needs explicit merge and conflict rules, built one domain at a time |
+| D42 | A federated account is a random 32-byte id bound explicitly to one local account on each core. Local account ids and names never decide membership or routing | `accounts/mod.rs` auto-creates `default` with id `default` on every install, so two unrelated cores would otherwise collide. Cost: an operator names the local account on both ends |
+| D43 | Each core has one durable iroh Ed25519 node key in `federation/node.key` (0600). It authenticates connections and signs records under a domain-separated tag | One identity for transport and authorship, as in Comics reader-node. Cost: losing the key file makes the core a new node that must pair again |
+| D44 | Federation control is an operator-only Unix socket (`federation/control.sock`, 0600) and the `pyxis federation` CLI, not public RPC, in stage 1 | Keeps `pyxis-rpc-v4` and every existing client unchanged; `contract.rs` is already past the file-size limit, so new contract surface needs a split first. Cost: pairing needs shell access on both hosts; a third-party client cannot pair |
+| D45 | Pairing: a single-use invite ticket that expires in 10 minutes and is bound to one local account; the joiner names its own local account; both derive a six-digit code from the secret and both node ids; `admit --code` on the inviter writes the admission. Any member may invite, admit and remove | No founder-only rights, so a new peer can pair through any survivor. A stolen ticket yields a code that does not match the joiner's screen. Cost: a person must compare six digits |
+| D46 | Records are signed entries in a contiguous per-author log per federated account, with a per-key version vector. Sync exchanges per-author heads and sends only what the peer lacks; there are no acknowledgements, no wall clock, no global revision and no send cursor. Import is idempotent; projection runs after the durable commit and again at start | Follows Comics reader-node `records.rs`/`sync.rs`. A lost acknowledgement or restart only repeats work. Cost: logs are kept whole; compaction is future work |
+| D47 | Membership is a replicated domain. An author's record at `seq s` is authorized by an admission with `since <= s` and no removal (not causally before it) with `until < s`; a concurrent removal wins. Records above `until` are stored as evidence and never projected by a core that knows the removal. Removal closes live streams | Revocation needs a rule that holds without clocks. Cost: a core that projected a write before it learned the removal keeps it (partition limit B) |
+| D48 | The listen journal is the first replicated domain. Key: public event id. Value: canonical `JournalEvent` without ingest fields. Equal content is one event on every core; different content is a listed conflict; each core keeps the payload it committed first. Event ids used by another local account are not imported | Count each listen once and never drop a conflicting payload. Cost: two cores can show different payloads for one conflicted event until a person resolves it |
+| D49 | `invite` and `join` require the account to have a device or API token first. A bound or joining account gets a durable marker, and `auth.device.claim` refuses auto-adoption for it even when federation is off | D9 lets any caller claim the only account; that must not expose a peer's history. Cost: a fresh core must claim a device before it joins |
+| D50 | Federation state lives in a separate crash-safe file store (`federation/state.json`, atomic rename plus fsync), not in ProseQL. The ProseQL schema is unchanged | Federation off means no schema change and no behavior change. Cost: the file is rewritten per commit, and projection into ProseQL is a second, idempotent commit |
+| D51 | Deletion is never inferred from absence. A peer snapshot, a missing record or an unreachable peer deletes nothing; a domain deletes through an explicit tombstone record | `applyRemoteAlbums` and the session `Removed` verdict show how a stale snapshot destroys rows. Cost: every deleting domain must define a tombstone |
+| D52 | Network: iroh 1.4.1. Default preset N0 (relay and DNS discovery); `PYXIS_FEDERATION_RELAY=disabled` uses direct addresses only (LAN and tests). Both peers run bounded sync rounds every `PYXIS_FEDERATION_INTERVAL_MS` | Same stack as Comics. Cost: the N0 preset depends on n0 relays for NAT traversal; LAN-only cores need reachable direct addresses |
+| D53 | Conflicts are settled only by an explicit resolve. `Domain::resolve` (default: refuse) turns a chosen alternative (`alternative_id`, BLAKE3 of the value) into a value the engine writes as a successor of every current head, refused when the heads changed since they were read. `conflicts` lists a key only while its projection reports a conflict, so a deterministic merge is not a conflict. An independent export is carried by any record of its key, so a superseded append is never re-exported; the engine projects every key it exports | Stage 2 needs one generic resolve path for library, listen, sessions and media. A resolution is an ordinary signed record, so it replicates and survives the core that wrote it. Cost: a trait method all three stage-2 workers share, and a person must choose; nothing resolves itself |
+| D54 | A replicated register edit captures its basis in the same commit as the edit. Every register write commits a local-only `replicaPending` row (new value, the opaque versions of the basis it was made on, and the hashes of earlier values of the same unexported run); projection commits a `replicaBasis` row (projected value and the versions of every head it merged) with its rows. Export sends a pending value exactly as `Supersedes(captured basis)`. Projection never touches rows while a pending row exists; an own head with the pending value settles it, and an own head (author is this node) whose value is in the chain is folded into its basis. A `Supersedes` export is carried only by a head with the same value that covers its whole basis | A peer's head can arrive between a local commit and the export; resolving heads at export time would claim to supersede it and erase it. A peer that writes an identical value on another basis is still a peer head. Cost: two local-only collections, rows written even with federation off, and a spurious self-conflict after more than 64 unexported edits of one key |
+| D55 | Album identity: the federated key of an album is derived from its upstream source reference (plugin id, external id), else from its normalized title, artist and year, the rule `find_existing` already applies on one core. Concurrent live values of one key merge into the smallest album id; every other album id is an alias, and each aliased track maps by position to the canonical track. Every core writes a `libraryRetired` row per removed or aliased id (with its successor); `get_track` follows it. A removal is a `Removed` value plus tombstone rows committed with the delete, never an absence | Two cores that add the same upstream album, offline or before pairing, must end with one album, and listens or playlists that name the other ids must still resolve. Cost: the losing core rewrites its album, link and candidate rows; an album without a source reference whose title is corrected becomes a new identity |
+| D56 | Album tags are an add-wins observed-remove set with a compact causal context (dots are a per-core random origin and a counter), merged without a conflict. Other album facts merge from the canonical value and are a listed conflict when concurrent values disagree. A removal concurrent with an edit loses: the album stays on every core, the conflict is listed, and `resolve` can choose the removal | Concurrent tag edits must keep both; deleting what a peer edited unseen would lose that edit. Every core shows the same value. Cost: a remove can be undone by a concurrent edit until a person resolves it, and a concurrent artwork refresh and track fix on one album is a conflict even when the fields differ |
+| D57 | The other account-shared rows are registers in the `library` domain: `playlist/<id>` (title, creation tracks and every append as a command with the track count its author saw; appends are a grow-only set by command id, ordered by (position, command id); a projected append writes the playlist command receipt, so a command replayed on another core applies once), `bookmark/<track id>` (add-wins, earliest creation time), `shelf/<id>`, `override/<pair hash>` and `settings/account` (plain registers: concurrent different values are a listed conflict, a live value beats a concurrent removal, the smallest live value is shown). One replica lock serves the library, settings and overrides. `feedback` and `stations` have no writer in the core today, so nothing replicates for them | Each row follows the account, keeps deliberate repeats, gives every core one order and keeps every concurrent edit visible. Cost: a playlist created before federation has no replicated receipts for its older commands, so replaying such a command on another core appends again; settings and shelves need a person after concurrent edits |
+| D58 | A client listen that a core refuses with `listen.eventIdConflict` is first kept on that core as durable evidence (`listenConflicts`, one row per distinct payload) and exported as an independent record of its event id, so every member lists it; the refusal on the wire is unchanged. A resolution is a `{"resolved": event}` value that supersedes every head and never adds or removes a journal row: each core writes a `chosen` row and journal reads show it. Conflicts are public: `account.conflicts.list` (`account:read`) joins the engine's open conflicts for the caller's binding with the listen evidence the core alone holds; `account.conflict.resolve {domain, key, choice}` (`account:admin`) goes through `Engine::resolve` when the engine lists the key, else settles a local listen conflict. Additive operations keep `pyxis-rpc-v4`; their payload types live in `rpc/contract_federation.rs` and `contract.rs` only gains variants and tag lists. Post-removal records and equivocations stay on the operator socket | The client may drop a refused listen only when nothing is lost, a resolve must never change the count for the event id, and clients and third parties must settle conflicts without shell access (R10). Cost: a core whose committed payload was not chosen keeps it in its append-only journal and substitutes on read; more operations on the wire |
+| D59 | Core retirement for a client. The worker deletes an album only on an explicit tombstone from `library.albums.snapshot` (every album plus every `libraryRetired` row and the federated account id); a pull that omits an album, or a core that predates the snapshot, removes nothing. Revisions are core-local: an equal revision with other content applies, and the first pull after a switch replaces differing content whatever its revision. A database is bound to one core and one federated account; `rebindCore` switches to a survivor of the same account and keeps albums, pins, offline media, receipts and every queued write (session commands stay queued; their settlement is D66). Device identity follows the account: device records (id, name, revocation, the cores that continued it, no token) replicate as `device/<id>` keys of the library domain; `auth.device.continue {code, deviceId}` with a pairing code issued on the survivor gives a local token for the same device id, once, only for an unrevoked replicated device of that account; `auth.device.revoke` revokes on every core. A refused listen leaves the worker queue only when `account.conflicts.list` shows its exact payload | Turning a core off for good must not make a person repair a client: queued listens drain unchanged (no device mismatch, no payload change) and count once even when the old core already committed and exported one. Cost: concurrent continuations of one device on two partitioned cores are a listed conflict (limit F); cross-origin streaming after a switch needs the survivor to allow the page's origin (D24); device keys live in the `library` domain name |
+| D60 | A session has one host core for its whole life: the core that created it. Ownership is that fact plus a durable host epoch in the session book (`federation/sessions.json`, created only when federation runs), never socket reachability. Every federated session transition writes the book first (with a write-ahead intent) and ProseQL second; `Sessions::recover` finishes intents before the core serves. A host summary is a single-writer key exported with `Basis::OwnLatest`, which supersedes only this core's own latest records of the key | Handoff relied on `device_is_reachable` and one local batch; across cores there is no shared batch, and a socket says nothing about who owns a session. A separate file keeps the ProseQL schema unchanged when federation is off. Cost: two durable writes per transition, and a corrupt book stops the core rather than guessing |
+| D61 | A session record on a peer is a read-only view. It lives only in the book, so no command, timer, expiry or output path on the viewing core touches it. `session.list` lists views with `includeUnreachable` and `reachable: false`; `session.command.send` answers `unreachable`, `session.command.run` `notHost`, `session.retire` `unreachable`. Commands are not forwarded across cores in stage 3 | A console command against a host that may be unreachable must fail explicitly and never apply locally. Cost: a console must use the core that hosts the session; the public `RpcSession` cannot tell a view from an unreachable local session |
+| D62 | Cross-core handoff is pulled by the target. `session.handoff` with a peer view as source writes a content-addressed request naming the source epoch and answers `pending`; the source host decides once per request id: a release (carried playback with the sleep timer, epoch + 1) or a refusal (`superseded`, `sourceUnreachable`, `retired`, `unknownSession`, `outputUnsupported`); the target accepts idempotently. A local handoff on the host also raises the source epoch. A handoff whose target is a peer view is refused (`session.targetOnPeer`). `SessionHandoffOutcome` gains `pending` and `superseded`, sent only under federation | One release per epoch means two targets can never both win, and an idempotent accept means a lost reply, a repeat or a crash never moves a queue twice. Cost: a handoff across cores takes at least one round each way, and push from the source is not offered |
+| D63 | A pending request never times out and is not cancelled in stage 3. A refusal is reported to a caller once; the next call is a new request (attempt + 1). A release into a busy or missing target waits in the book, is listed as a conflict, and the next `session.handoff` accepts it once the target is idle | A timeout cannot prove a release (limit A). Cost: a request to a host that never returns stays `pending` for ever, and a person who changes their mind hands the music back afterwards |
+| D64 | Retirement and the 30-day expiry stay host-local. The host writes the tombstone before it deletes the row and exports it as the summary's last value; a peer drops its view only on that tombstone and publishes `session.retired` | Absence must never delete (D51). Cost: views of a host that is switched off for good stay listed on its peers |
+| D65 | One host core per output target. `output.session.create` is refused (`session.outputHeldByPeer`) while a peer's view holds the same plugin and target. Two cores that host one speaker after a partition are listed as a conflict on both and neither is stopped automatically. Output sessions are never moved by handoff | The speaker is local hardware; stopping one session automatically can silence the music that is playing. Cost: during a partition two cores can drive one speaker (limit E) until a person retires one |
+| D66 | The worker settles a queued session command as `Removed` only when the explicit retirement marker exists (from `session.retired`). A session absent from a list, or `unknownSession` from the core, defers that session's commands with a visible reason and lets other sessions' commands drain | A stale core's list, or another core's, proves nothing (D51). Cost: a command for a session retired while the worker missed the retirement event stays queued and visible until a person clears it |
+| D67 | A host summary leaves out the live position (0 while playing, exact otherwise, D68), and a view carries a core-local revision | Position changes every second and would grow the never-compacted log; revisions are never compared across cores. Cost: a view shows queue, cursor and transport, not live position |
+| D68 | A target may cancel its waiting takeover (`session.handoff.cancel`). The cancel is durable and exported; the target never accepts after it. A host that sees the cancel first refuses; a host that released first puts the playback back, paused and at a new epoch, into its own session when that session is still empty at the release epoch, else keeps it stranded and listed. `session.continue` creates a new session hosted by the calling device from a copy of a view's queue, cursor and position, and cancels the waiting takeovers of that view. Summaries carry position while not playing. A stranded queue is continued the same way (`session.stranded.continue`, U75b): settlement and new session in one durable write, a repeat with the same continue id returns that session, another is refused | When the host is gone for good, the user needs a way forward that is not repair, and a copy under a new id can never make a second host of the old session. Cost: a continued session starts the current track from the top when the host was playing, and a stranded return needs a person |
+| D69 | Removal settles views. `Domain::membership` (stage 3 trait change) tells a domain which nodes durable membership removes, after every membership change and at start. Views of a removed core are marked `removed`; takeovers to or from it are refused `hostRemoved`; queued host commands against its sessions are rejected `session.hostRemoved`, and wait (`session.hostedElsewhere`, retryable) while it is a member. `session.peers.list` shows each view's host as `reachable`, `unreachable` or `removed`; reachability comes from recent sync hellos and only filters listings | Only durable evidence may settle anything; a timeout or a silent peer may be a host that still plays. Cost: a removed core that was in fact still playing keeps doing so, and the account no longer hears about it |
+| D70 | Every media file and candidate records its provenance and a replication permission. Policy, in `media/provenance.rs` only: operator imports replicate; provider downloads, unknown (pre-D70) rows and provider streams stay local; mirror copies relay under their origin's proof. An operator changes one file with `pyxis federation media-permit`; taking back a grant marks the file withdrawn so the mirror signs a withdrawal. A file that may have been announced keeps a `released` row when its bytes go | Copy only what may be copied, and never copy v2 data of unknown origin by default. The authority doc already named operator imports as the user's own files. Cost: existing libraries copy nothing until the operator grants files; the media file and candidate schemas gain optional fields |
+| D71 | A media manifest is the value of a `media` domain record authored by the origin: track, version (the origin's media file id), length, blake3 digest, format, fidelity, provenance kind and permission. The record signature binds them to the account and the origin. The whole signed record is the proof: a holder stores it with its copy and serves it unchanged, so a receiver verifies a copy while the origin is gone. Only the origin writes a manifest; a relay never re-signs | One signature scheme, already domain-separated, already relayed unchanged by sync. Comics `mirror/proof.rs` signs a separate proof only because its catalog is not a signed log. Cost: a proof is a whole record (about 1 KiB) per copy |
+| D72 | Media keys are written once per author and never edited: `m/<version>/<track>` manifest and `w/<version>/<track>` withdrawal by the origin, `h/<file>` held and `x/<file>` released by each holder. Per (origin, track) the current version is the best non-withdrawn permitted manifest by fidelity, then version id; the others are stale. Two values on one manifest key are a conflict that nothing copies and `resolve` refuses (a resolver would author a manifest for bytes it never made) | Independent immutable keys need no head versions and no clock, and give every core the same answer. The ranking follows VISION quality first. Cost: a broken or hostile origin's conflicting manifests stay listed until it is removed |
+| D73 | Media bytes travel on their own ALPN, `pyxis/federation/media/1`: one stream per `Request { account, key, offset }`, answered by `Offer { proof, offset, length }` and raw bytes, or `Refused`. The holder checks, per request, that the peer is a current member in its own view, that the key is a current offer and that it holds a ready file of that digest; a transfer in flight is registered as a live round, so a removal cuts it at once | A per-request check holds on an existing connection and a fresh one; the live-round registry already cancels sync on removal. Record values stay small and sync rounds stay bounded. Cost: one more ALPN and a byte path that never goes through plugin stdio (D8) |
+| D74 | A partial file is named by its signed digest, never exceeds the manifest length and lives under `media/<account>/.mirror-partials/`; partials of unwanted versions are dropped and a new transfer must fit the partial budget. A pass resumes from the partial's length from any holder, checks length and blake3 after the last byte, then checks again that this core is a member and the offer is still current with the same proof, and only then publishes (rename, row, candidate). A wrong proof, overlong stream or wrong digest discards the partial and skips that holder for that version for 10 minutes. The replaced copy is released only after the new one is published | Resume is safe because the digest, not the holder, decides; a crash at any step is finished by the next pass. Cost: a corrupt holder costs one wasted transfer per version per 10 minutes |
+| D75 | (Amended by D113: a member's verified copy is a remote candidate when this core has none.) A peer is never a playback candidate. A copy becomes a local candidate only by verified publication, so `media/candidates.rs`, listings (`rpc/dispatch/formats.rs`), the output path and `/stream` see one set of candidates and never wait for a peer. The quality-first ranking of provider candidates is unchanged and stays in `resolve_best` (question to Simon pending) | A manifest or a partial file must never look playable, and a peer that never answers must never delay playback. Cost: a better version on a peer plays only after it is copied |
+| D76 | Readiness judges media as if this core were gone. A version counts as copied only while another current member has an unreleased held record for the digest its origin signed; this core never counts, as holder or as origin. Each library track that no other member holds is listed as `notCopied`, `excludedByPermission`, `providerOnly` or `missing` | A manifest on a peer, a partial file or a released copy keeps nothing playable. Main-agent review of the first draft. Cost: provider-only tracks always count, because another core's plugins are not evidence this core can read |
+| D77 | A withdrawal by the origin makes every holder release its copy of that version; a stale copy is released once the current version is published on the same core. Releases are signed records, never inferred | Taking back a permission must reach copies already made, without inferring deletion from absence (D51). Cost: a holder that never hears the withdrawal keeps serving its copy (partition limit B) |
+| D78 | Rows written before D70 are classified once, on open, from evidence already in the store, and the evidence is written beside each row: a local candidate (or an untouched row) by `media import-local` (`operator:zao-import-20261124`) is `operatorImport`; a local candidate by a Soulseek upgrade is `providerDownload`, with the track's completed `fidelityUpgradeJobs` row named when there is one; anything else stays `unknown` with evidence `none`. Candidates restate it in the same commit. Operators grant or withdraw by provenance kind in bulk, with a dry run, and readiness shows files and bytes per kind and permission | An existing library must copy without per-file grants, or retiring its core loses it (main-agent review). The store already names who wrote each candidate. Cost: a file imported by hand some other way stays unknown until granted; an import whose candidate was rewritten later loses its evidence |
+| D79 | **Superseded by D89.** Soulseek (provider) downloads are never copied by default, and stage 2 has no switch to change that; only a per-file operator grant (D70) makes one copyable | User goal: Soulseek downloads copy only when policy permits, default no. A per-core switch would copy third-party peer-to-peer files to other cores with no person deciding per file. Cost: a core that holds only Soulseek upgrades leaves them behind when it is retired, and readiness says so |
+| D80 | The pause file (`PYXIS_FEDERATION_PAUSE_FILE`, D60 test setting) pauses the media mirror too: while it exists no media pass starts, as no sync round starts, and incoming byte requests are refused with every other incoming connection | Found when the sessions and media branches were integrated: a paused core kept fetching bytes from its peers, so a partition made with the pause file was not one for media. Cost: none outside tests; a transfer already in its turn finishes that turn |
+| D81 | Membership evidence a core sends (a joiner's bundle, a refused peer's removal proof) is every membership record it holds: its log's and the checked records it learned outside the log (`bootstrap`), through `Binding::membership_records` | A core that paired and lost its inviter before any sync round holds the inviter's records only from pairing; its log-only bundle could not prove the joiner's admission, so the joiner waited for ever (seen as `an_admission_by_a_removed_member_is_never_accepted` timing out, 10 of 32 parallel runs). Turning a core off for good must not stop the others from pairing. Cost: none; every record is signed and checked again by the receiver |
+| D82 | One function maps an old album or track id to its canonical id: `db::aliases` (successors of `libraryRetired` rows), below the library and media. Alias projection points candidates and media files at the canonical track, also on a core that never held the old track. The media mirror reads every manifest, withdrawal and held record through the reading core's track aliases and never rewrites a signed record; a copy is published on the canonical track. Per (origin, version) the first manifest is the offer | After two cores merged one album, a permitted file imported for a losing track was copied under the old id: the copy never attached to the canonical track, the survivor could not play it and readiness called the track `missing` (`a_copy_of_an_aliased_track_plays_on_its_canonical_track_after_its_core_is_gone`). Cost: an origin re-announces such a version under the canonical track, one more manifest record per aliased file |
+| D83 | The worker removes a cached session row that a successful list omits only when the bound core listed it before and hosts it; each row records the core that last listed it and whether that core showed it as a view (`session.peers.list`). Every other row (a view of another core's session, or a row learned from the core before `rebindCore`) stays until its `session.retired` marker. A core that predates the peers list hosts everything it lists; an unreadable peers list removes nothing that pull | A stale list or a survivor's list proved nothing (D51), yet `applyList` deleted every omitted row, so a rebind lost the cached sessions of the retired core while their commands stayed queued (`session-cache.test.ts`). Cost: one more RPC per session pull; a row of a session retired while the worker missed `session.retired` stays until a person clears it, as its commands do (D66) |
+| D84 | A listing resolves a local file from its ready row and one stat (a regular file of the recorded length); it reads no media bytes and writes no row. Only serving (`/stream`, the output path to a speaker) and two repair decisions that act on one file (a fidelity upgrade attempt's current fidelity, `media import-local`'s current fidelity) verify the blake3 digest; serving also touches the access time and quarantines a changed file. Every other read resolves as a listing: track listings (library, source, catalog through `TrackFormats`) and the upgrader's eviction-retain pass over queued tracks. Readiness, the media plan, media status and the byte channel read rows only. Guard: `ten_listings_of_large_files_cost_less_than_one_serving_pass` | Found by the stage 2 migration trial on a copy of the real v2 data: since 484fac2 every listed track went through the serving check, so `library.albums.list` hashed all 1,766 files (53.7 GB) and wrote 3,832 access times, and did not answer within 300 s (the deployed e0b7d34 answers in under 1 s). Cost: a file whose bytes changed at the same length is listed with its format until `/stream` refuses and quarantines it |
+| D85 | Readiness judges the tracks that a live album links (`albumTracks`), not every `tracks` row. Removing an album deletes its links and keeps its track rows (aliases and old listens resolve through them), so those rows are not library music | Found by the real-process matrix: after any album removal, a removed album's track without a copy held `excludedOrUnavailableTracks` at `ok: false` for good, so `readiness` never answered `ready: true` again. Cost: none known; the other reads of `tracks` are lookups by id |
+| D86 | A round stores and projects each received batch in one blocking task, which runs to its end even when the round is dropped. A connection loss ends `sync::serve` and drops every round task on that connection (the `JoinSet`), and a failed push ends `exchange` | Found by the real-process matrix (`kill -9 around listen persistence`, 2 of 2 runs before, 3 of 3 passing after): when a peer died mid-round, the survivor had stored the peer's batch but the dropped task never projected it, and every later round found those records already held and projected nothing, so the survivor's journal lacked the peer's listens until its next restart. Cost: none; a crash between the two steps is still finished by the start-up projection. No loopback test reproduces the race; the matrix scenario is the reproducer |
+| D87 | Serving resolves a requested track id through the alias tombstones (`db::aliases`) before it reads candidates: `/stream`, the output path, the fidelity upgrader and listings of a retired id play the canonical track. `resolve_id` compares a candidate with the canonical id | Found by the real-process matrix: after two cores merged one album (D55), a client that still named the retired track id (a cached queue, a playlist made before the merge) got `404` from `/stream` although the survivor held verified bytes for its canonical track; D82 moved the candidates, not the requests. Cost: one tombstone read per resolution, one tombstone list per listing |
+| D88 | Quality first, the local copy on failure. `resolve_best` still ranks a higher-fidelity provider candidate above a verified local file. When `/stream` or the output path picks a provider candidate and its stream resolution or upstream fetch fails before the first upstream byte (plugin timeout, plugin error, network error), the same request serves the best verified local candidate of the track (`Media::fallback_local`, one rule for both paths) and names it in `x-pyxis-candidate-id`; an output ticket falls back only to a local file of its selected format. A failure after bytes started, or with no local candidate, returns the original failure. The wait is the existing plugin call timeout; no new timer | Simon's decision, 2026-12-20 (option b of the D75 question). Keeps VISION's quality-first rule and still plays what is on disk. Cost: offline, a track with a higher-quality provider candidate waits up to the plugin call timeout (30 s by default) before the local copy plays, and a listing's `atFetch` can name a different candidate than the bytes served. An upstream that accepts the connection and then never sends is bounded only by the byte client's limits, not by the plugin timeout |
+| D89 | Soulseek (provider) downloads copy between the cores of one account by default: `default_replication` gives `providerDownload` the permission `replicate`. It supersedes D79. Soulseek itself still never uploads (D10); the copies travel only between members of the same account over the media mirror. Existing Soulseek rows already classified `providerDownload` (D78) become copyable without a grant. A per-file or bulk `media-permit --forbid` still keeps any file local. Readiness counts Soulseek files as permitted bytes that must be copied before a core is ready, no longer as files left behind | Simon's decision, 2026-12-20: he wants his Soulseek upgrades on every one of his cores, so retiring a core loses none of them. Cost: Soulseek-acquired files now leave the core that downloaded them, to every member core of that account, and use their disk; a core is not ready to retire until each of them is held elsewhere |
+| D90 | Readiness has blockers and consequences. Blockers make `ready: false`: unsent writes, permitted bytes no other current member holds, unsettled sessions (one playing here, a release or request in flight) and conflicts with a record only this core holds. Consequences never block and are listed with counts and bytes: library tracks no other member can play by reason (`excludedByPermission`, `providerOnly`, `missing`, `notCopied`), files that may never be copied by origin (`soulseek` by name), paused sessions a peer continues from its view, and conflict listings that exist only here. `summary` says each in a sentence; `checks` stays, each marked `blocking` | Simon decides from readiness whether he may switch a core off. Before, every provider-only or missing track and every paused session with a queue made `ready: false`, so on his real library (3,832 tracks, 1,766 files, 1,554 of them Soulseek downloads) readiness could never answer yes, and the matrix had to work around it. Cost: a paused session's live device state (volume, fade) is not carried; its queue, cursor and position are |
+| D91 | A projection that commits an album change publishes the realtime event a local write of that album publishes, to that local account's subscribers only: `library.album.state` for the canonical id, `library.album.removed` for a removal and for every local id a merge made an alias. Session views already published. Listens, playlists, settings, shelves and bookmarks publish nothing, as their local writes publish nothing | Found by the real-process matrix: a client subscribed on one core never heard an album another core added until its next pull. The library domain calls a `LibraryEvents` sink after its locks are released; `Federation::start` takes it with the session sink as `Events`. Cost: one album read and one format read per projected album change |
+| D92 | A library row from before federation (no basis, no pending row) is held from projection only until this core's first export of it is one of its heads; then its key merges like any other and the projection writes its basis | Found by the migration trial: on a copy of the real library (370 albums written by the deployed v2 binary, which writes no replica rows) not one album ever got a basis row. Its key stayed held for good, so a peer's edit of such an album never reached the core that held it first, and every export rebuilt all 370 values from the candidates. The authority doc already said "held until then"; the code held forever. Cost: the first export of a large library projects every key once |
+| D93 | The network loop only accepts connections; exports, join polls and round starts tick on their own task. `PYXIS_FEDERATION_EXPORT_DELAY_MS` (test setting) slows each export | Found by the migration trial: the first export of the real library ran for longer than a dial waits (5 s), and the loop awaited it before it accepted the next connection, so a peer's join timed out again and again. Cost: none |
+| D94 | Readiness counts only current permitted versions as unreplicated bytes. A permitted version that a better version of the same (origin, track) supersedes is never copied (D72), so it is a consequence, `supersededVersions`, with files and bytes | Found by the real-data trial after a full sync: 1,758 of 1,766 files were copied, and the remaining 8 were superseded versions that no peer would ever fetch, so readiness stayed `false` for good. Cost: the older bytes stay on the retired core; the track plays from its better version |
+| D110 | Media placement follows per-core capabilities, not cloning: access from anywhere, no home device. Each core configures `holdsMedia` (keep copies), `servesMedia` (serve verified copies to members) and `streamsFromPeers` (play from a member's copy when there is none here), all on by default (`PYXIS_FEDERATION_MEDIA_HOLDS`, `_SERVES`, `_STREAMS_FROM_PEERS`). They are local configuration, never a rule for another core; peers see them only as the node's own `c/<node>` record, the highest generation winning. A core with `holdsMedia` off copies nothing and keeps only what it originates; it releases a copy only when another member holds that version. Sources skip members that advertise they do not serve | Simon, 2026-12-20: copying everything everywhere can fill a device's disk; every core is a set of capabilities it opts into. Cost: a core that opts out of holding depends on its peers for everything it did not originate |
+| D111 | Copies never take the last of the disk. Before each transfer the core reads free space with statvfs (`f_bavail`) on the media directory's filesystem and starts only when the remaining bytes plus a reserve fit: by default the larger of 10 GiB and 5 % of the filesystem (`PYXIS_FEDERATION_MEDIA_RESERVE_BYTES`, `_RESERVE_PERCENT`), with an optional hard limit on the bytes of copies (`_LIMIT_BYTES`). ENOSPC or EDQUOT during a write aborts the transfer, discards the partial and backs off; a copy is never torn | Overlay mounts report the filesystem beneath, compression and copy-on-write make free space approximate, and other programs share the disk, so the reserve is a margin and the write path is the guarantee. Cost: a core with less than 10 GiB free copies nothing until the reserve is configured lower |
+| D112 | Space on a core goes, in order, to pinned versions (an album, artist, playlist or shelf this core pins; local per-core intent in `federation/media-pins.json`, never replicated), then the next tracks of sessions hosted here (`PYXIS_FEDERATION_MEDIA_PREFETCH_TRACKS`, default 5), then every other permitted version until the reserve. Only a pinned or prefetched version evicts: unpinned, unprefetched copies, least recently played first (`lastAccessedAt`, touched on every serve), never this core's own original and never a version no other member holds. A copy is released in two steps: the row says released and the release is signed in this core's log, then the bytes go. `media` lists each pin with whether it fits and the bytes it is short by | Simon, 2026-12-20. Pins are intent; filling never evicts to fill, so copies do not churn. Refusing to evict a sole copy keeps eviction from losing the last copy of an account's file. Cost: a pin can stay unmet while every other copy here is the last one anywhere, and "least recently played" is the local serve time, not the listen journal |
+| D113 | A member's verified copy is a remote candidate, used only when this core has no verified local copy, so held music never waits on a peer. Against provider candidates it ranks by quality and joins the D88 chain: a better peer version goes before the provider, a worse one after the provider and the local fallback. `/stream`, the output path (a `peer:<origin>:<version>` candidate in the ticket) and listings (`atFetch` with that candidate) use one source, registered by federation on the media handle; offers come from local state only. Built: authenticated, verify before the first byte: the bytes come from a current member over the media channel into the version's partial, and are published (as a copy when this core holds media and has room) or kept as a verified stream file only when length and blake3 match the signed manifest; a mismatch discards them, rejects that holder and tries the next. `streamsFromPeers` off disables it. Amends D75 | Simon, 2026-12-20: play from a peer, but only without a local copy. Bao verified streaming would serve bytes as they arrive but needs an outboard tree per holder, which the channel does not carry. Cost: the first byte waits for the whole file from the peer, and a listing's `atFetch` peer candidate can fail when no serving member answers |
+| D114 | With copies no longer everywhere, the D90 blocker `unreplicatedPermittedBytes` names every permitted file only this core holds (`files`: file, track, origin, version, bytes). The operator settles them per file or all at once, with a dry run: `media-pull --to <node>…` asks named current members that advertise `holdsMedia` to keep them (each pins the versions on itself and answers how many), and the blocker clears when their held records arrive; `media-accept` accepts the loss (kept in `federation/media-accepted.json`), which moves the files from the blocker to the consequence `acceptedLosses`; `--undo` takes it back | Simon, 2026-12-20: readiness must say what only this core holds and offer an explicit way out. Pulling pins on the target, so the copy survives its eviction rules. Cost: a pulled version can evict another unpinned copy on the target, which may then be only here; readiness then names that one |
+| D95 | Wall time, randomness, ids and durable-write points go through one seam, `crate::ambient`: `now`, `instant` (local expiry and back-off hints), `fill`, `below`, `ulid`, and `durable(path)` before every durable write (ProseQL commit, federation state, session book, auto-claim marker, media import, mirror partial chunk and copy rename). With nothing installed every call is the system's. The federation fault campaign installs one seeded ambient per simulated core, on a thread or for one Tokio task; `ambient::blocking` carries it onto the blocking pool. A guard test fails when a covered module calls `Utc::now`, `Ulid::new`, `OsRng` or `SystemTime::now` directly | The campaign must run the shipping code, replay one seed exactly, skew one core's clock and stop a core between any two durable writes; a parallel model of the code would prove nothing about it. Cost: a thread-local lookup per clock read, id and durable write; ProseQL's own row timestamps stay on the system clock (data only, never ordered); a torn write inside one atomic file replace is not simulated |
+| D96 | The peer protocols run over any stream. Sync, pairing and the media channel dial through a `federation::transport::Dialer` and speak over an `AsyncRead`/`AsyncWrite` pair; the serving ends (`sync::respond`, `pairing::answer_on`, `media::channel::respond`) take the authenticated peer id and the two halves. Production's dialer is iroh, which keeps the connection caches, the forget-a-silent-peer rule and the close after a pairing answer; the federation fault campaign's is an in-memory network with seeded faults | The campaign must cut, drop, duplicate, reorder and corrupt frames inside the real round, pairing and byte code, not a copy of it. Cost: three generic protocol entry points, and connection reuse lives in the adapter rather than the protocol |
+| D97 | The federation fault campaign is a deterministic simulation inside the crate (`federation::simulation`, test-only) that drives the shipping `AppState`, `Engine`, domains, store, membership, session book and media mirror. Only time, randomness, transport and process lifecycle are replaced, through D95 and D96. An independent oracle records what was acknowledged and reads raw state (wire frames, journals, ProseQL rows, the session book file, media bytes hashed itself); it checks safety after every step and convergence after a final heal, and counts each documented weaker outcome (B, C, D, F, G) by name. `just fedsim` runs N seeds on bounded threads and writes a report; `just fedsim-replay` replays and shrinks one seed; fixed seeds and the shrunk reproducers of every defect found run in `test-rust` | The goal (stop any core for good, the others converge with no silent loss) is a claim about every interleaving of faults; real processes reach a few. The generator version goes into every report, so a seed names one run. Cost: output sessions (limit E) need an output plugin process and are not simulated; the TypeScript worker is not driven, only the RPC it calls |
+| D98 | A removal's `until` is the highest seq of the removed core that the remover holds or that another current member reported holding in its last durable summary (`Binding::peer_heads`) | Found by the campaign (seed 107): a gone core's last bookmark reached one survivor; the survivor that removed it had not received it, so the removal cut it off on every core, also on the survivor where a client had acknowledged the same bookmark. Records a member already accepted while the core was a member stay. Cost: an operator should remove a gone core after one sync round between the survivors, so their summaries are current |
+| D99 | A withdrawn original is never granted again: `media-permit --file` answers `withdrawn` and a bulk grant leaves it out. Offering the bytes again needs a fresh import, a new version | Found by the campaign (seed 92): publish, withdraw, grant; the core reported the file permitted while its signed withdrawal, which is never taken back (D72), kept every peer from copying it. Cost: a person who changes their mind imports the file again |
+| D100 | **Superseded by D122** (the wait is removed; D120 lanes close limit G). After every start a core authors no data record for a binding (export, resolve) until one member it had at that start (and still has) has sent its summary, and until it holds as much of its own log as that member reported: it first takes back its own newer records. Local writes, reads and playback never wait; only their records do. Members admitted since the start never block, and membership changes (invite, admit, remove) never wait: a core left alone with gone members must still remove them | Found by the campaign (seed 83): a core restarted from an older copy of its disk wrote new records at log positions its peers already held with other content. The summaries still matched in length, so no core even listed an equivocation, and acknowledged listens were missing on both sides, silently. Waiting for every member closes it fully, but then survivors that restart stop replicating to each other while a gone member is not yet removed (it broke `three_cores_survive_the_introducer_and_a_fourth_pairs_through_a_survivor` and the limit B, D and F reproducers). Cost: limit G, a restored core that first hears a member which missed its newest records still forks |
+| D101 | Only authorized records carry an exported value; a post-removal record carries nothing. No domain exports what its projector wrote: the listen domain exports only rows its own principals wrote, and a principal that re-sends a listen this core already holds from the projector vouches for it (a `vouched` row in `listenConflicts`, exported like evidence) | Found by the campaign (seed 46): a client's listen reached a core that was removed past its cut; the client sent it again to a current member, which acknowledged it as a duplicate and never exported it, because the removed core's post-removal record counted as carrying it, and its row was the projector's. A removed peer's write is still never re-authored: no projected value is ever exported. Cost: one more local row per vouched listen |
+| D102 | Projecting a listen resolution on a core where another local account holds the event id keeps the key listed as a conflict; it never reads as settled while no row exists | Found by the campaign (seed 272): an id both accounts used was a listed collision on the cores holding both; after a person resolved the key, those cores reported it applied, dropped it from `conflicts`, and still held no row for the account. Cost: such a key stays listed for ever (no choice can import it), as the collision rule already said |
+| D103 | `account.conflicts.list` lists every record a removed core wrote past its removal's cut that this core does not show: an entry for its domain and key with no alternatives and `postRemoval` records (author, seq, value; for a listen also event id, device and time), an additive optional field. A listen is listed when the journal lacks it; any other record when no authorized record of its key holds the same value. The operator's `conflicts` listing names each post-removal record's value and whether it is shown | Found by the campaign (generator 3): a core's write reached one survivor, the core went, and another survivor removed it below that write, so the write is cut on every member (limit B). For a listen (seeds 267, 2966, 3389, 4761, 9632) the survivor that never got it lacks it for good; for an album merge (seeds 147, 2044) every member settles on another album id and the gone core's manifest is never copied. Readiness counted it under `conflicts` and the operator socket listed it, but no public read showed what was cut. The campaign oracle accepts the limit only when this listing shows it (`a_cut_listen_is_listed_where_it_is_missing`, `a_cut_album_and_manifest_are_listed`). Cost: one journal read per post-removal listen per listing; a removed core that kept running lists every later record, `c/` advertisements and held records included |
+| D104 | A pending register edit settles on any authorized head that carries it: the same value on a version that covers the edit's whole captured basis. The engine skips exporting exactly such an edit; one function, `domain::carries`, decides both | Found by the campaign (seed 677 under generator 3): two cores removed one album on the same basis, so their removals were byte-identical. The first record carried the second core's export, so the engine wrote none, while the library domain settled a pending row only on a head this core wrote: the second core's key stayed pending, its projection wrote nothing for good, and it never showed the album that the concurrent tag edit kept (D56), nor the conflict. Reproducer `a_removal_another_core_made_identically_settles`. Cost: none; a peer value that does not cover the basis still carries nothing and settles nothing |
+| D105 | Only an authorized record carries an exported value, for every basis: an `OwnLatest` value (a session summary) is carried only by this core's own latest record when membership authorizes it | Found by the campaign (seed 2779 under generator 3): c0 removed c2; c2, not yet told, created a session; then c2 paired again with a fresh `since`. Its summary record was past the removal's cut and stayed unauthorized, yet it counted as carrying the summary, so c2 never wrote it again and no member ever had a view of a current member's session. D101 had made the rule for `Independent` and `Supersedes`; `OwnLatest` still read the raw log. Reproducers `an_own_latest_record_cut_by_a_removal_carries_nothing`, `a_repaired_core_writes_its_cut_session_again`. Cost: none; a removed core that is not paired again still writes nothing |
+| D106 | A new playable file's media-file row and its local candidate are one durable commit (`CandidateRepository::add_file_with_local`), for an import and for a mirror copy. `add_local` alone only names a row an earlier binary left without a candidate | Found by the campaign (seeds 7167 and 13 under generator 3, once peer playback ran over the simulated network): a crash between the two commits of an import left a ready row that the mirror announced and peers listed `atFetch`, while the origin had no candidate, so it never played its own file and peer playback answered 502. Reproducer `an_import_crash_leaves_row_and_candidate_or_neither`; guard `a_local_candidate_is_added_alone_only_to_repair_an_old_row`. Cost: a row an older binary orphaned is repaired only when the mirror publishes that version again; an orphaned original stays unplayable on its origin until it is imported again |
+| D107 | A sync hello carries the sender's signed membership records about itself and their authors' admissions (an optional field; older cores send none). A responder that holds the sender as a known node but not a member learns those records before it judges, so an admission another member wrote reaches it from the admitted core itself | Found by the campaign (seed 2259 under generator 3): c3 removed c1, c1 paired again through c0, and c0 went for good before any other member heard the admission. c1 was a member in its own view; c3 and c4 refused it at every round and sent only the removal, so neither side ever got the other's writes (c3's tag edit never reached c1). Reproducer `a_member_admitted_again_by_a_gone_core_shows_its_admission`. Cost: up to 64 signed records per hello; a node that membership never named is still refused without reading them |
+| D108 | A listed album conflict that the album key alone would name (a collision with another local account's ids) names the album in its reason: title, artist, album id and key; a removal names the ids it removes. A match override's collision names its pair | Found by the campaign (seed 7190 under generator 3): c0, restored from a copy without an album of account P, added the same upstream album to account Q with the same track ids. c1, which holds both accounts, listed `album/<hash>: an album or track id is already used by another local account` with no alternatives: a person could not tell which album was missing. Reproducer `an_album_collision_names_the_album`. Cost: the reason carries this account's own album title; it still never names the other account |
+| D120 | Each start of a core writes on a fresh log lane under the same node identity. A record carries its `lane`; `seq` counts per (author, lane), each lane contiguous from 1; summaries, `peer_heads` and membership `seen` name logs per lane; each (author, lane) counts on its own version-vector clock (lane zero on the author id, any other lane on an id derived from author and lane). A lane is a generation (one past the highest own lane the disk holds) and 32 random bits. Membership `since` and `until` become cuts: the lane-zero fields plus `sinceLanes` and `untilLanes`; a lane an admission does not name starts at 1, a lane a removal does not name stops at 0. A join reports the joiner's next seq per lane. Records, summaries and membership values written before lanes read as lane zero, unchanged byte for byte; a laned record signs under `pyxis/federation/v2/record`. Sync moves to ALPN `pyxis/federation/sync/2`: federation is off by default and no deployment runs with it on, so no running pair of cores is cut apart by the new protocol. Per (origin, version) the first manifest is the first by (lane, seq) | Limit G (campaign seed 589): a core restored from an older copy of its disk wrote at positions its peers held with other content, and D100's wait for one member could not prevent it when that member had missed the newest records. A fresh lane makes the collision impossible without waiting for anyone, and the forgotten records come back through ordinary sync. Comics `write_from` already allocates a distinct clock lane under the same author. Cost: one version-vector entry per start that writes a key, and one summary entry per start that writes anything (no compaction yet, see Deferred); the version bound rises from 256 to 4096 entries; cores of earlier builds and of this one do not sync with each other until all are upgraded; a fresh admission after a removal starts every lane it does not name at 1, so a lane a removed core wrote that neither it nor the admitter holds at pairing time is authorized again |
+| D121 | A summary names, per log, the digest of its last record beside its seq. Where a peer's last record of a log differs from the record this core holds at that seq, this core sends its own record there and nothing above it. A receiver keeps the record its log holds and the other as evidence (64 forks per binding at most), stops taking that log for the batch, and lists the pair under `equivocations` with author, lane, seq and both records (domain, key, digest, value). Every round sends the fork pairs a core holds first, so every member lists them; a batch that adds nothing writes no state | Lanes stop restored disks from forking, but a cloned node key or a buggy writer can still put two records at one (author, lane, seq), and equal summary lengths hid that from every core (the shape of limit G). A fork must be kept and shown, never dropped or re-signed. Cost: 16 bytes of digest per log in every summary; up to 128 extra records in every round while forks are held; beyond 64 forks per binding further pairs are not kept; a forked log stops replicating between the two branches until a person removes the offending node |
+| D122 | A start writes at once: D100's wait for one member's summary is removed, because a fresh lane (D120) never takes a position a peer holds. The records a restored disk forgot return through ordinary sync, and its new writes are concurrent with them. An `OwnLatest` export is carried only while this core's own latest records of the key are one record, so the next export supersedes two concurrent own heads together | The wait existed only to keep a restored core off positions its peers held, and it could not do that when the member it heard first was stale (limit G). With lanes it guards nothing, and it delayed every start's records by a round. Without it, a restored session host could hold two concurrent summaries of its own (the one it forgot, the one it writes now), listed as two claims for good because its current value was carried by one of them. Cost: a register edit made right after a restore can be concurrent with an edit it forgot and is merged or listed, where the wait sometimes fetched the forgotten edit first; a restored host writes one extra summary record |
+| D123 | Tag dots (the add identities of an album's observed-remove tag set) use an origin per start: the stored replica origin plus a random id made at the first edit of each process (`Replica::edit_origin`). The stored origin stays for device continuations and for the first export of rows from before federation, whose value must not change between starts | Found by the campaign (seed 537, shrunk by the campaign worker): a core restored from a copy taken before a tag edit edited the album again. Its stored origin and counters came back with the disk, so it gave a new add the dot the forgotten edit had used, and every core read the new add as already removed: an acknowledged tag was lost everywhere. Same cause as limit G (a counter of a persisted identity restarts after a restore), in the library's own counter, which lanes do not cover. Cost: one more entry in an album's tag context per start that edits its tags (about 60 bytes) |
+| D130 | Amends D54: only the running federation engine enables replica capture, per durable local account binding. No capture or origin writes while off or before binding. | An unbound account keeps the ordinary store path. First export reads existing rows (D92). Edits made while off after earlier federation have no captured basis; do not turn federation off to simulate a partition. |
+| D131 | D59 requires the authenticated destination snapshot to match the stored federated account before rebind and each bound sync, including sessions. Missing proof refuses the operation. | Session-only sync of a federated account pays for a snapshot. Full sync reuses it. A worker must learn its binding before it can switch. |
+| D132 | Send missing records on intact lanes before repeated mismatched tips within the round limit. Known fork pairs still travel separately (D121). | A mismatched tip never advances and could take the only slot forever. A continuous backlog can delay discovering a new fork. |
+| D133 | Readiness checks acknowledgements outside rollback intervals, using the same `lost` predicate as listen convergence. For withdrawals it checks every acknowledgement and requires no surviving withdrawal record before counting `C.withdrawalErasedByRestore` (seed 2007). Convergence still counts a listen erased everywhere as `C.writeOnlyOnALostDisk`. | Seed 31367 shrinks to a listen **before** restore. Refusing retirement cannot recover a write already erased. A later acknowledgement still counts. |
+| D134 | A bookmark add confirms the fact under this replica’s origin, even when the same bookmark already exists. It keeps the original creation time. | Seed 41397: a stale member projected an add that another member cut, then acknowledged a local add without capturing it. The confirming origin distinguishes the local fact from its projected basis. Cost: one extra field and a pending write on first confirmation. |
+| D135 | Readiness asks current peers for their durable heads, start lane and verified permitted file digests on fresh authenticated streams. It counts no cached summary or unconfirmed holder. Reports name missing peers and confirmed epochs. | Seed 4324: a peer rolled back after its summary. Seed 3573: a holder lost its bytes after announcing them. Cost: retirement needs live peers and disk verification. Evidence cannot prevent a later disk loss. |
+| D136 | Classify only old media rows without replication policy. Commit the file policy and candidate policies together, for individual and bulk grants and withdrawals. | Seeds 1, 1233, 40221: a restart mistook an explicitly granted unknown original for an old file and reset its grant. Seed 891: a crash between file and candidate writes withdrew a version despite an error response. Cost: one batch per changed file. |
+| D137 | A manifest is not a holder. Playback and the mirror use unreleased current holders. A restored origin releases claims for missing rows and can fetch its own version as a mirror copy. A mirror verifies a copy on first use and after inode or change-time changes. Unwithdrawn copies with cut manifests still count at retirement. | Seeds 557, 7190, 31276, 9232: a restore or corruption left a false holder, or removal hid a local copy. Cost: one hash per changed mirror file and one more holder lookup. A removed origin cannot serve its last bytes. |
+| D138 | Both transfer paths discard a bad partial but blame the last sender for a digest mismatch only when it sent the entire file. | Seed 6507 resumed at 23,354 of 79,346 bytes. A corrupt prefix caused a ten-minute rejection of the sole honest sender. Cost: a full retry before attributing a corrupt prefix. |
+| D139 | A peer that refused a version or could not be reached is not a playback source during mirror backoff. The mirror retries it after backoff. | Seeds 2733, 3897, 4073, 7104 and 41371: stale holders on removed or gone peers produced a playable listing followed by 502. Cost: after recovery, the listing may wait for the backoff interval. |
+| D140 | Refines D72: for a pass with live replies from every current peer and local verification, select the best held permitted version when nobody holds the preferred one. Report `older version in use` with both versions in media status and readiness. Recompute on each pass; never rewrite signed preferences or consider withdrawals. | Seeds 7698 and 9640: losing a newer file stranded the last older copy. Cost: a complete holder check before fallback. During the switch, release only against another confirmed holder, preferring origin then lowest id so mirrors cannot both release against each other. |
+| D141 | On withdrawal also remove a mirror path with no file row. Derive the path from the withdrawn manifest, never from a track or an arbitrary filename. | Fresh seeds 50586 and 50605: a crash between rename and row commit left bytes on disk that the release scan could not see. The withdrawal was present on every surviving member. |
+| D142 | Readiness, media-pull and media-accept use the same live holders. Only a confirmed replacement on another member of the same account for the same origin and track supersedes a local version at retirement. Eviction and opt-out also need live evidence and follow D140 custodian order for single versions. | A restored peer can still advertise bytes it lost. Cost: extra confirmation requests at eviction, opt-out and operator selection. A missing peer can leave a pin unmet or block retirement. |
+| D143 | Finish signed releases and remove withdrawn copies even on cores that stopped holding media. Local playback, mirror verification, peer downloads and publication distinguish an I/O error from a completed hash mismatch. Retry unreadable files without releasing, quarantining or blaming the peer. | A transient read failure could destroy the last copy. A missing path can be filled again. Cost: an unreadable file can keep disk space and delay repair. Explicit withdrawals still remove copies. |
+| D144 | Only a completed digest mismatch rules out a ready preferred file during version selection. Share one census for local and remote files. Confirmations separate `unreadable` digests from verified ones. Unknown bytes prevent fallback but never prove coverage or authorize deletion. Recheck placement after transfer before replacing an older copy. | A chmod 000 original lost its retirement blocker when a peer held only the older version. Cost: a read error can delay fallback, and replacement can require another round of requests. Replies without `unreadable` cannot prove a complete census and count as missing. |
+| D145 | The 50 GiB provider-acquisition budget means provider downloads only. Acquisition eviction (`LocalMediaStore::evict`, run before each fidelity upgrade) counts and removes only Ready, unpinned, unretained `providerDownload` files, least recently played first; an evicted replicated download keeps its `released` row. `operatorImport` and `unknown` files are the user's own originals: they never count toward the budget, and no path removes their bytes (`MediaFileRecord::removable`, checked in `forget`, `delete`, `release` and `begin_release`; refused with `Irreplaceable`). Mirror copies stay outside the budget, under placement eviction (D112). Each eviction logs one line with the media file id, track id, provenance and bytes | Found 2026-12-21: eviction counted and removed every Ready, unpinned, non-mirror file, so a provider upgrade could delete operator imports, and with federation on an origin's replicated original with no holder check. Unzen sat at 49.97 GiB (43.37 GiB downloads, 6.59 GiB imports). A read-only audit of its database found 86 of the 298 files imported on 2026-11-25 gone (991,861,550 bytes); 77 of them, all lossy, still have the import's `retry` job and no local candidate. The log line makes a later audit independent of deleted rows. Cost: a Soulseek download may not be re-acquirable when its source peer is gone, so an evicted download can be lost for good; the user's imports can still fill the disk, since no budget limits them |
 
 ---
 
@@ -483,7 +677,7 @@ and commands are addressed rather than broadcast.
 ```
 services/pyxis/              Rust core
   src/
-    rpc/                     contract.rs, dispatch.rs, transport.rs
+    rpc/                     contract/, dispatch.rs, dispatch/, transport.rs
     accounts/  sessions/  library/  listen/  media/  matching/  stream/  sync/
     plugins/                 host.rs, protocol.rs, registry.rs, supervisor.rs
     db/                      schema.rs, store.rs
@@ -530,6 +724,11 @@ milestone below answers a question the user can only answer by using the thing.
 | M13 | **The core has what an agent needs** | U40, U41, U42, U43, U44, U45 | Can every MCP tool be built on public RPC alone, with names, queries, shelves, regrouping and sleep timers that tell the truth? |
 | M14 | **My agents drive Pyxis over MCP** | U46, U47, U48, U49 | Can my own agents play, queue, search, tag and run the speakers through a stateless `2026-07-28` MCP server? |
 | M16 | **YouTube Music reaches further** (after M14, before M10) | U63, U57, U58, U59, U60, U61, U62, U64 | Do albums stay single, does the plugin back off politely, and can radio start from an album, a playlist or an artist? |
+| M17 | **Peers keep the account when a core is switched off** (stage 1: listen journal) | U65, U66, U67, U68 | Can I pair three cores, stop the first for good, and still have every listen counted once on the others? |
+| M18 | **The library follows the account to every core** (stage 2: library and client sync) | U69, U70, U71, U72 | Can I add, tag, remove and arrange albums and playlists on any core, see one library everywhere, read and settle every conflict, and switch my client to a surviving core without losing a listen or a pin? |
+| M19 | **A session has one host, everywhere** (stage 3: sessions) | U73, U74, U75, U75a, U75b | Can I see every session from any core, hand playback from one core to another without it ever playing twice, and keep using a core while the other is cut off? |
+| M20 | **Permitted media survives the core that made it** (stage 2: verified media mirror) | U76, U77, U78 | Can I stop the core that imported my files and still play verified copies on the others, while nothing that may not be copied ever leaves? |
+| M21 | **Proven by a fault campaign** (stage 2: randomized failures on the shipping code) | U79, U80 | Does a seeded campaign over 10,000 runs, with crashes, partitions, stale disks and cores gone for good, find no silent loss, double count, leak or second host, and does every limit it shows have a counterexample? |
 
 Notes on sequencing:
 
@@ -2377,6 +2576,386 @@ compressed remaining albums in the cursor; refuse a query whose cursor exceeds t
 token is refused; no bearer reaches the speaker.
 
 **Verification:** focused output and stream tests; a Kids Desk check with the user present.
+
+## Federation (D41–D52)
+
+Authority specification: `docs/architecture/federation-authority.md`. Stage 1 is M17;
+stages 2–4 follow as their own milestones and must meet that document.
+
+### U65. Baseline and authority specification
+
+**Goal:** record the inherited `just verify` result at `484fac2` and specify, for every
+collection, outbox kind, relevant RPC and file store, the writer, account key, replicated
+fields, merge, deletion, conflict reading and recovery, with the partition limits and the
+retirement readiness check.
+
+**Verification:** document review; baseline log kept under `/tmp` on the worker host.
+
+### U66. Federation core: identity, records, membership, domain interface
+
+**Goal:** `services/pyxis/src/federation/` with configuration (opt-in), the durable node
+key, the crash-safe state file, signed records with version vectors, membership
+authorization by `since`/`until`, and the `Domain` trait.
+
+**Test scenarios:** record signatures bind every field; equal-content independent heads
+merge; covered versions are skipped; contiguous import is idempotent; equivocation is kept
+as evidence; a removal concurrent with an admission wins; re-admission opens a new
+interval; state survives a crash between write and rename.
+
+### U67. Peers: iroh node, pairing, control socket, auto-claim guard
+
+**Goal:** a background iroh endpoint that never blocks startup; invite, join, admit,
+refuse and remove through the operator socket and `pyxis federation`; the auto-claim
+marker; bounded rounds; live revocation.
+
+**Test scenarios:** single use; expiry; wrong code; account without a principal refused;
+claim refused for a bound account; federation off leaves no files and no endpoint.
+
+### U68. Listen journal replication and real-process proof
+
+**Goal:** the `listen` domain (export, validate, project, conflicts) and real-process tests.
+
+**Test scenarios:** three cores pair over iroh with direct addresses; one listen accepted
+on two peers counts once; the introducer stops and the others still sync after restarts;
+a fourth pairs through a survivor; bidirectional replay; restart mid-sync on either side;
+revocation (delayed removal against stale membership, forwarded writes, pending admission,
+live stream); two isolated accounts with overlapping names and ids never leak; the
+destroyed-disk limit with a readiness report.
+
+### Federation stage 2: library and client sync (M18, D53–D59)
+
+### U69. Album registers, identity, tombstones and the resolve hook
+
+**Goal:** `Domain::resolve` and `Engine::resolve` (D53, its own commit first); the
+`replica` basis capture (D54); the `library` domain with one register per album identity
+(D55), add-wins tags and edit-wins removal (D56); `libraryRetired` tombstones and aliases.
+
+**Test scenarios:** a peer edit that arrives between the local commit and the export
+survives beside it; a peer's identical value stays a peer head; an own earlier edit is
+folded; two cores add the same album offline and end with one album under the smaller id,
+with aliased tracks still resolving; tags edited on both cores while apart converge with
+no conflict; a removal concurrent with an edit keeps the album, lists the conflict, and a
+resolve on either core removes it everywhere; a stale peer replaying everything cannot
+undo a removal; an id held by another local account is refused, listed and never leaks.
+
+**Verification:** `cargo test -p pyxis --lib` and `--test federation_library` on aka.
+
+### U70. Playlists, bookmarks, shelves, settings and match overrides
+
+**Goal:** every other account-shared row the authority table names as a register in the
+`library` domain (D57), with the same basis capture as albums. Settings and overrides
+share the library's replica lock.
+
+**Test scenarios:** appends on both cores while apart keep a deliberate repeat and one
+order on every core; a command replayed on the other core applies once; a bookmark added
+while another core removes it stays; concurrent source priorities are one listed conflict
+with one value on both cores until a resolve picks one.
+
+**Verification:** `cargo test -p pyxis --lib`, `--test federation_library_rows`.
+
+### U71. Public conflict read and resolve, listen conflict evidence
+
+**Goal:** keep a refused client listen as evidence and replicate it (D58); a listen
+resolve that never changes the count; `account.conflicts.list`,
+`account.conflict.resolve` and `library.albums.snapshot` (D59).
+
+**Test scenarios:** one core, federation off: a refused listen is kept, listed and
+resolved, and the journal keeps one row with the chosen payload; two paired cores: a
+client listen refused because a peer payload arrived first is listed through RPC on both
+cores, resolved on the other core, and counted once everywhere; the stage-1 listen
+conflict resolves through the control socket on both cores; the snapshot names a removed
+album.
+
+**Verification:** `--test conflict_rpc`, `--test federation_conflicts`, `--test
+federation_sync`, `--test listen_rpc`, `just contract-check`.
+
+### U72. Client worker: explicit tombstones and core retirement
+
+**Goal:** the worker removes albums only on explicit tombstones and never compares
+revisions across cores; a refused listen leaves the queue only on confirmed evidence;
+device identity follows the account (`auth.device.continue`, `auth.device.revoke`); a
+worker switches to a surviving core with every local fact and queued write intact (D59).
+`database.ts` is split first (album rows, memory engine) in its own commit; 5fee8e9 (U75,
+sessions) is carried so a rebind never settles a session command by absence.
+
+**Test scenarios:** an omitted album stays and only a tombstone removes or merges one,
+moving its pin and media; equal revision with other content applies, lower does not; a
+core of another federated account changes nothing; a pre-snapshot core removes nothing; a
+refused listen is dropped only when the core lists its payload; a rebind keeps albums,
+pins, media and queued writes, accepts the survivor's lower revisions once, drains the
+listen and leaves the session command queued; a device grant for another device is
+refused; real cores: a device continues once and drains its listens exactly once, a
+revoked device, a second continuation and another account's device are refused; the real
+worker against two real cores switches after the first core is destroyed, drains L1 to L3
+once (L2 already committed by the destroyed core) and keeps its album, pin and media.
+
+**Verification:** `--test federation_devices`, `vitest run src` in `clients/app` (with
+`target/debug/pyxis` built), `bun run typecheck`, `biome check .`.
+
+### U72a. Survivor playback of provider tracks
+
+**Goal:** a replicated track carries its upstream references (plugin id, external id; no
+credential), captured from this core's plugin candidates at edit time and merged by
+position. Projection registers a plugin candidate for every reference whose plugin is
+installed on this core, through `Media::ensure_plugin_candidates`, also when the rows were
+unchanged, so a plugin installed later plays them after the next projection. The ranking
+is unchanged. A core without the plugin registers nothing and the track reports
+`unavailable`.
+
+**Test scenarios:** after the adding core is destroyed, a survivor with the same plugin
+lists the track as playable and `/stream` serves its bytes; a survivor without it reports
+`unavailable`; a restart (re-projection) leaves one candidate per reference.
+
+**Verification:** `--test federation_playback`, `--test federation_library`, `--lib`.
+
+### U72b. The PWA stream fence follows `rebindCore`
+
+**Goal:** a rebind advances the service-worker stream epoch inside the same fenced
+transaction as an account change and authorizes the survivor's credentials with its
+origin, so online streaming works without a reload. `pwa/stream-fence.ts` holds the fence
+logic the service worker runs; `client.ts` is split first (`stream-switch.ts`).
+
+**Test scenarios:** at the page/service-worker seam with the real fence: after a rebind
+the old credentials stop at the old epoch, the new ones hold the next epoch and the
+survivor's origin, and a later settings write keeps the epoch; a fenced epoch never takes
+an older authorization.
+
+**Verification:** `vitest run src` in `clients/app`, `bun run typecheck`, `biome check .`.
+### U73. Session ownership, read-only views, tombstones and fenced handoff
+
+**Goal:** `Basis::OwnLatest` (its own commit first); the session book with host epochs,
+tombstones, decisions, requests, views and write-ahead intents, finished by
+`Sessions::recover` before serving (D60); the `sessions` domain with host-only authors;
+peer views that no local path can act on (D61); target-pulled handoff with one release
+per epoch and an idempotent accept (D62, D63); tombstone-first retirement and expiry
+(D64); one host core per output target (D65); `pending` and `superseded` outcomes;
+readiness counts unresolved sessions.
+
+**Test scenarios:** another node's concurrent head survives an `OwnLatest` export and the
+domain lists two claims; a view is never commanded, expired or removed by absence; only a
+tombstone retires a view; double request, double release and double accept move nothing
+twice; two targets at one epoch get one release and one refusal; a local handoff on the
+host supersedes a waiting request; a host device that cannot be told to stop keeps its
+queue; a crash after the durable release, after the durable accept, and between release
+and accept each end with exactly one holder; late commands and a late sleep Stop from
+the old host never revive the queue, and the sleep timer moves with it; a stale peer with
+an old epoch is refused and its view never moves back; a release into a busy target waits
+and is accepted once it is idle; a second core is refused a speaker a peer hosts, and two
+hosts after a partition are a listed conflict.
+
+**Verification:** `cargo test -p pyxis --lib` on aka.
+
+### U74. Real-process session proof and the partition reproducer
+
+**Goal:** `PYXIS_FEDERATION_PAUSE_FILE` (federation pauses without stopping the core) and
+real-process tests over iroh for partition limit A and the handoff failure cases.
+
+**Test scenarios:** a takeover from a host cut off by the pause file stays `pending` while
+the other core creates and plays a local session, browses, adds and tags an album, and the
+host keeps its queue; after the heal exactly one core holds it. Two cores take one session
+during a partition: after the heal one wins and the other is answered `superseded`. A
+target killed between release and accept accepts after restart. A stale peer rejoins with
+an old host epoch and is refused.
+
+**Verification:** `cargo test -p pyxis --test federation_sessions` on aka.
+
+### U75. Client worker: removal only on an explicit retirement
+
+**Goal:** `sync.ts` settles a session command as `Removed` only when the worker holds the
+retirement marker; absence from a list or `unknownSession` defers that session's commands
+with a visible reason, also during settlement recovery (D66).
+
+**Test scenarios:** a list from a stale core that lacks a session keeps its queued
+command; a resumed settlement against such a list keeps it; an explicit retirement
+removes it; other sessions' commands still drain.
+
+**Verification:** `bun test clients/app/src/worker` on aka.
+
+### U75a. Ways forward from a host that is gone: cancel, continue, removal
+
+**Goal:** `session.handoff.cancel` with a durable `cancel/<id>` record and a host that
+returns a release made before it saw the cancel (D68); `session.continue` (a new local
+session from a copy of a view, D68); `Domain::membership` and views settled only by
+durable removal, with `hostRemoved` refusals and `session.hostRemoved` rejections of
+queued host commands (D69); `session.peers.list` with each view's host state, and worker
+takeover candidates that leave out views of unreachable or removed hosts. Contract
+payloads in `rpc/contract_sessions.rs` (now `rpc/contract/peer_sessions.rs`); `contract.rs` gains only variants and tags.
+
+**Test scenarios:** a cancel that reaches the host first is refused and nothing moves; a
+release made before the cancel goes back into the source, once; a returned release into a
+session that moved on stays listed; a cancel after the accept reports the target;
+continuing copies queue, cursor and position into a new session and the host, back from a
+partition, still owns its session with each id listed once; removal marks views, refuses
+takeovers to and from the removed core, and survives later summaries; a removal that
+reaches a stale peer late settles its view and its waiting takeover (real process); a
+cancelled takeover during a partition never moves the queue (real process); queued host
+commands wait for another core and are rejected once it is removed; takeover candidates
+include another core's session only while its host answers.
+
+**Verification:** `cargo test -p pyxis --lib`, `--test federation_sessions_settle`,
+`bun run --cwd clients/app vitest run` on aka.
+
+### U75b. Continue a stranded queue
+
+**Goal:** a queue that a cancelled handoff returned into a session that had moved on is
+usable through the same path as a view: `session.stranded.list` and
+`session.stranded.continue` (payloads in `rpc/contract_sessions.rs`, now `rpc/contract/peer_sessions.rs`), and the worker's
+`continueCandidates` lists it. The settlement and the new session are one durable book
+write with a create intent (D68).
+
+**Test scenarios:** a stranded queue continues into a new paused session hosted by the
+calling device and settles; a repeat with the same continue id returns the same session;
+another continue id is refused with the session the first made; a restart between the
+settlement and the new session's creation finishes it once; the worker lists a held
+queue as a continue candidate and continues it once. The conflicts listing drops a settled entry at once:
+a cancel that settles a waiting release and a continue that settles a stranded queue both
+leave `conflicts` without a restart (the listing projects listed keys again first).
+
+**Verification:** `cargo test -p pyxis --lib`, `bun run --cwd clients/app vitest run` on aka.
+
+## Federation media mirror (M20, D70–D79)
+
+Authority: `docs/architecture/federation-authority.md`, "Media". Only files whose
+provenance and permission allow it are copied; every copy is verifiable after its origin
+is gone; playback reads only local state.
+
+### U76. Provenance and replication permission
+
+**Goal:** every media file and candidate states its provenance (`unknown`,
+`operatorImport`, `providerDownload`, `providerStream`, `mirror`) and a replication
+permission (`replicate`, `localOnly`). The policy lives in one function (D70, D79).
+Rows from before D70 read as `unknown` and local only. A file that may have been
+announced keeps a `released` row when its bytes go, so the mirror can sign that it is
+gone. Mirror copies are published by a crash-safe, idempotent rename-then-row-then-
+candidate order, are pinned, and stay outside the acquisition budget. An operator grant or
+withdrawal is explicit per file.
+
+**Test scenarios:** each provenance gets its policy permission; a legacy row reads as
+unknown; plugin candidates are provider streams; grant and withdrawal; eviction keeps a
+released row only for an announced file; a crash between rename and row is finished by a
+retry; a copy that does not match its manifest is never published.
+
+**Verification:** `tests/media_provenance.rs`, the media unit tests, and the existing media,
+fidelity-upgrade, import, stream and playable-format tests.
+
+### U77. Signed manifests, held evidence and media readiness
+
+**Goal:** the `media` domain (D71, D72) exports manifests and held records for permitted
+originals, withdrawals for taken-back grants, held and released records for copies; a
+pure plan says what is offered, current, stale, forbidden, withdrawn, conflicting and
+held; readiness gains `unreplicatedPermittedBytes` and `excludedOrUnavailableTracks`
+(D76). Operator commands `pyxis federation media` and `media-permit`.
+
+**Test scenarios:** exports per provenance and state, with no path in a value; canonical
+validation; forbidden permission or provenance; stale and withdrawn versions; a withdrawal
+by a non-origin; conflicting manifests; holders only while unreleased, current and a
+member; retiring an origin whose only other copy is partial or released loses the track;
+a mirror never counts itself; every unavailable reason; real processes announce only the
+permitted file.
+
+**Verification:** `federation::media` unit tests, `tests/federation_media.rs`, and the
+stage-1 federation tests.
+
+### U78. Verified transfers, resume, relay and playback agreement
+
+**Goal:** the byte channel (D73), partial files and the mirror pass (D74): resume from a
+partial after an interruption or a crash, check length, digest, membership and currency
+before atomic publication, replace a copy only after its successor is published, release
+copies of withdrawn versions (D77), and relay from any holder with the origin's proof while
+the origin is gone. Playback sees only published copies (D75).
+
+**Test scenarios:** offers judged against the origin's record (corrupt, re-signed, stale,
+truncated length, wrong offset, refusal); a verified copy plays with byte ranges and relays
+to a new core while its origin is gone; resume after a crash mid-transfer; a copy plays at
+once while a better version never arrives, and is replaced after; a corrupt relay is
+refused and the copy comes from the origin; colliding track ids in two accounts never
+share bytes or ranges; a removed peer gets no bytes on a live or a fresh connection; an
+origin is not ready while its only other copy is partial or released; a holder that has
+not heard a removal still serves the removed peer (limit B).
+
+**Verification:** `federation::media` unit tests; `tests/federation_media*.rs`, the stage-1
+and library federation tests, and the media, stream and playable-format tests, on aka.
+
+### U78a. Existing libraries copy without per-file grants
+
+**Goal:** classify pre-D70 rows once on open from store evidence (D78), bulk grant and
+withdrawal by provenance kind with a dry run, and readiness per provenance and permission.
+The policy for `providerDownload` stays one arm of `default_replication` (Simon's open
+question).
+
+**Test scenarios:** a copy of a pre-D70 store with an operator import, a Soulseek download
+with its job and an unknown row: each gets its kind, permission and evidence; candidates
+restate it; two reopens change nothing; the original is untouched. A bulk grant lists its
+changes in a dry run, applies them, and a bulk withdrawal marks them withdrawn.
+
+**Verification:** `tests/media_provenance.rs`, `federation::media` unit tests on aka.
+
+## Federation fault campaign (M21, D95–D102)
+
+### U79. Seams for a deterministic simulation
+
+**Goal:** time, randomness, ids and durable-write points through `crate::ambient` (D95);
+the peer protocols over any stream through `federation::transport` (D96); a core's engine
+opened, and an RPC answered, without the network (`Engine::open_core`,
+`rpc::transport::answer`). No behaviour change.
+
+**Verification:** the guard test in `ambient`, the lib tests and the federation
+real-process suites on aka.
+
+### U80. The campaign, its oracle and the defects it found
+
+**Goal:** `federation::simulation` (D97): 3 to 5 real cores, two accounts with crossed
+local names, a peer without the second account, seeded operations and faults, an oracle
+checking safety after every step and convergence after the heal, shrinking and replay.
+`just fedsim` runs N seeds on bounded threads; `just fedsim-replay` replays one. The
+regression seeds and the shrunk reproducers run in `test-rust`. Defects found and fixed:
+D98, D99, D100, D101, D102. Limit G documented, then closed by U81.
+
+**Verification:** `just fedsim 0 10000 6` on aka; `cargo test -p pyxis --lib simulation`.
+
+### U81. Per-start log lanes close limit G
+
+**Goal:** every start of a core writes on a fresh lane of its own log (D120), so a core
+restored from an older copy of its disk never writes at a position its peers hold with
+other content, and every record of both starts replicates. Version vectors, summaries,
+membership cuts, pairing and readiness work per lane; stores and membership values of
+earlier builds read as lane zero.
+
+**Test scenarios:** two starts from one disk copy never share a position and a peer holds
+both records; a restored start's edit never supersedes what it forgot; a lane-zero record
+keeps its JSON shape and signed bytes; a removal cuts the removed core's later lanes and
+an admission authorizes the member's later lanes; a membership value from before lanes
+reads as lane zero; a fork at one (author, lane, seq) is kept, listed and passed on by every member (D121). A start writes at once (D122): a restored host supersedes its two own summary heads with its next export. Two stores written by 1301830 open on this build, sync with each other and with a new core, and lose nothing (`a_store_from_before_lanes_opens_syncs_and_loses_nothing`, `tests/federation_upgrade.rs`, fixture `tests/fixtures/federation-store-1301830`). With real processes, a core restored from a copy of its running state directory, after a listen that reached one peer and a kill, keeps every record of both starts on every core (`a_restored_core_keeps_every_record_of_both_starts`, `tests/federation_restore.rs`; it times out on 1301830). The oracle's G allowance is gone, and the seed-589 plan
+`restored_disk_hears_a_stale_member_first` passes without it (it fails on 1301830 once
+the allowance is removed).
+
+**Verification:** `cargo test -p pyxis --lib federation::` on aka; every
+`tests/federation_*.rs` three times; the campaign over seeds 0–9999 and 30000–31999:
+101 failing seeds against 107 on 4cc0ffd, G 0 against 21, `editSurvivesOrListed` 0
+failing seeds against 5, `converged` 1 against 3.
+
+**D142–D143 verification on aka (84457ded).** The four review tests failed on
+2613389a and passed on this revision. Two more tests cover playback and publication
+when the file is unreadable. Seeds 7698, 9640, 4324, 41397, 31367 and 31276 passed
+`just fedsim-replay`. `just fedsim 50000 1000 5 fresh.json` reported 0 failures
+in 1,000 seeds. Keep the generated report outside the lint inputs: the first run
+of `just verify` flagged its missing final newline. The full rerun passed (exit 0).
+The four old failures remain under Deferred to Follow-Up Work. Federation stays off
+by default.
+
+**D144 verification on aka (c10f15ae).** Before the fix, an unreadable original
+with only an older version on its peer returned `ready: true` with zero blocked
+bytes. The real-process test now names the preferred version as the sole blocker
+and checks that its peer still wants it. All seven `review_` tests passed, as did
+replays 7698, 9640, 4324, 41397, 31367 and 31276. `just fedsim 50000 1000 5 fresh.json`
+reported zero failures. The full `just verify` returned exit 0.
+
+### Later federation stages (not scheduled)
+
+- **Library domain (stage 2).** Built in M18 (U69–U72).
+- **Sessions domain (stage 3).** Built as M19 (U73–U75).
+- **Media mirror (stage 4).** Built in M20 (U76–U78).
+- **Client binding to core identity.** Built in U72 (D59).
 
 ## System-Wide Impact
 

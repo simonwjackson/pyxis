@@ -1,0 +1,38 @@
+#!/usr/bin/env nix
+#! nix shell nixpkgs#bash nixpkgs#coreutils nixpkgs#util-linux nixpkgs#iproute2 nixpkgs#nftables nixpkgs#iputils nixpkgs#b3sum nixpkgs#ffmpeg-headless nixpkgs#bun --command bash
+# shellcheck shell=bash
+# The real-process federation matrix: three cores, two accounts, each core absent in turn.
+#
+#   tools/federation-matrix/run <pyxis> <root> <evidence.json> [--legacy-root <dir>] [--only a,b]
+#
+# <pyxis> is a built core (`cargo build --release --bin pyxis`). <root> receives the cores'
+# state directories and logs. Runs inside an unprivileged user and network namespace: each
+# core gets its own network namespace on a bridge with no route out, so no core reaches the
+# internet or a relay, and a cut between two cores is an nftables drop in both.
+set -euo pipefail
+
+if [ "$#" -lt 3 ]; then
+  sed -n '4,11p' "$0" >&2
+  exit 2
+fi
+pyxis=$(realpath "$1")
+root=$(realpath -m "$2")
+evidence=$(realpath -m "$3")
+shift 3
+here=$(cd "$(dirname "$0")" && pwd)
+ffmpeg_dir=$(dirname "$(command -v ffmpeg)")
+
+# The n0 relays, resolved here (outside the lab) so the cut proof can dial them by address.
+# shellcheck disable=SC2016 # JavaScript, not shell
+relays=$(bun -e '
+  const dns = require("node:dns/promises")
+  const hosts = ["use1-1", "usw1-1", "euc1-1", "aps1-1"].map((r) => `${r}.relay.n0.iroh.link`)
+  const found = await Promise.all(hosts.map((h) => dns.lookup(h, 4).then((a) => a.address).catch(() => null)))
+  console.log(found.filter(Boolean).join(","))
+')
+
+umask 077
+mkdir -p "$root" "$(dirname "$evidence")"
+exec unshare --user --map-root-user --net -- \
+  bun run "$here/src/matrix/main.ts" --pyxis "$pyxis" --ffmpeg-dir "$ffmpeg_dir" \
+  --root "$root" --out "$evidence" --relays "$relays" "$@"

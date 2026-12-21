@@ -1,0 +1,717 @@
+/// Local database behind the worker boundary.
+///
+/// Opening is the interesting part. A store that is corrupt, or that belongs to a newer
+/// build, is discarded and reported rather than half-read. A client that silently renders
+/// half a database is worse than one that refetches.
+
+import { Option } from "effect"
+import type { RpcSessionCommand } from "../../../../../../contracts/generated/pyxis"
+import { type ListenEventInput, listenEventId } from "../../../rpc/client"
+import * as albumRows from "../../album-rows"
+import { canonicalJson } from "../../canonical-json"
+import { createMemoryEngine } from "../../memory-engine"
+import { nextOutboxId } from "../../outbox-id"
+import { hasRetiredSessionIntent } from "../../retired-session-intent"
+import * as sessionCommands from "../../session-commands"
+import {
+  authority,
+  disarmedTimer,
+  latestTimerAuthority,
+  publicSession,
+  replayPending,
+  type TimerAuthority,
+  withTimer,
+} from "../../session-commands"
+import { absenceProvesGone, listingCore, listingOf, sameListing } from "../../session-listing"
+import { normalizeSessionModes } from "../../session-local"
+import { SessionRows } from "../../session-rows"
+import { settleOutbox } from "../../sync-settlement"
+import {
+  type OfflineMedia,
+  type OfflinePin,
+  SCHEMA_ROW_ID,
+  SETTINGS_ROW_ID,
+  type StoredWorkerSession,
+  WORKER_MIGRATIONS,
+  WORKER_SCHEMA_VERSION,
+  type WorkerAlbum,
+  type WorkerCoreGrant,
+  type WorkerDatabase,
+  type WorkerEngine,
+  type WorkerLibrarySnapshot,
+  type WorkerMigrations,
+  type WorkerOpenReason,
+  type WorkerOpenReport,
+  type WorkerOutboxEntry,
+  type WorkerSession,
+  type WorkerSessionCommandPreview,
+  type WorkerSessionEventResult,
+  type WorkerSettings,
+  type WorkerSettlementAction,
+  type WorkerSettlementResult,
+} from "./contract"
+import * as coreBinding from "./core-binding"
+
+export { createMemoryEngine }
+
+export interface OpenOptions {
+  readonly engine: WorkerEngine
+  readonly version?: number
+  readonly migrations?: WorkerMigrations
+  /// Called when existing data had to be discarded, so the caller can refetch.
+  readonly onReset?: (cause: unknown) => void
+  /// Wipes every collection. Supplied by the storage host, because only it knows how.
+  readonly clear?: () => Promise<void>
+}
+
+export async function openWorkerDatabase(options: OpenOptions): Promise<WorkerDatabase> {
+  const version = options.version ?? WORKER_SCHEMA_VERSION
+  const migrations = options.migrations ?? WORKER_MIGRATIONS
+  const engine = options.engine
+
+  let reason: WorkerOpenReason
+  let fromVersion: number | undefined
+
+  try {
+    const stored = await engine.meta.findById(SCHEMA_ROW_ID)
+    fromVersion = stored?.version
+
+    if (stored === undefined) {
+      reason = (await isEmpty(engine)) ? "created" : "reset"
+      if (reason === "reset") {
+        // Data with no version row cannot be interpreted safely.
+        await discard(options, new Error("local database has data but no schema version"))
+      }
+      await engine.meta.upsert({ id: SCHEMA_ROW_ID, version })
+    } else if (stored.version > version) {
+      // Written by a newer build. Guessing at a shape from the future is how data gets
+      // silently mangled, so start clean and refetch.
+      await discard(
+        options,
+        new Error(`local database is version ${stored.version}, newer than ${version}`),
+      )
+      await engine.meta.upsert({ id: SCHEMA_ROW_ID, version })
+      reason = "reset"
+    } else if (stored.version < version) {
+      await migrate(engine, stored.version, version, migrations)
+      await engine.meta.upsert({ id: SCHEMA_ROW_ID, version })
+      reason = "migrated"
+    } else {
+      reason = "opened"
+    }
+  } catch (cause) {
+    // Recovery itself can fail: a quota-exhausted or unavailable IndexedDB cannot be
+    // cleared or stamped either. Falling back to memory keeps the client usable rather
+    // than turning a storage problem into a blank page.
+    try {
+      await discard(options, cause)
+      await engine.meta.upsert({ id: SCHEMA_ROW_ID, version })
+      reason = "reset"
+    } catch (fatal) {
+      try {
+        options.onReset?.(fatal)
+      } catch {
+        // Reporting must never be the reason opening fails.
+      }
+      const memory = createMemoryEngine()
+      await memory.meta.upsert({ id: SCHEMA_ROW_ID, version })
+      return new LocalWorkerDatabase(memory, {
+        reason: "reset",
+        ...(fromVersion === undefined ? {} : { fromVersion }),
+        version,
+        ephemeral: true,
+      })
+    }
+  }
+
+  const report: WorkerOpenReport = {
+    reason,
+    ...(fromVersion === undefined ? {} : { fromVersion }),
+    version,
+  }
+  return new LocalWorkerDatabase(engine, report)
+}
+
+async function migrate(
+  engine: WorkerEngine,
+  from: number,
+  to: number,
+  migrations: WorkerMigrations,
+): Promise<void> {
+  for (let step = from + 1; step <= to; step += 1) {
+    const migration = migrations[step]
+    if (migration === undefined) {
+      // A gap means this build cannot honestly move the data forward.
+      throw new Error(`no migration to schema version ${step}`)
+    }
+    await migration(engine)
+  }
+}
+
+async function isEmpty(engine: WorkerEngine): Promise<boolean> {
+  const [
+    settings,
+    albums,
+    sessions,
+    retiredSessions,
+    offlinePins,
+    offlineMedia,
+    commandReceipts,
+    outbox,
+  ] = await Promise.all([
+    engine.settings.all(),
+    engine.albums.all(),
+    engine.sessions.all(),
+    engine.retiredSessions.all(),
+    engine.offlinePins.all(),
+    engine.offlineMedia.all(),
+    engine.commandReceipts.all(),
+    engine.outbox.all(),
+  ])
+  return (
+    settings.length === 0 &&
+    albums.length === 0 &&
+    sessions.length === 0 &&
+    retiredSessions.length === 0 &&
+    offlinePins.length === 0 &&
+    offlineMedia.length === 0 &&
+    commandReceipts.length === 0 &&
+    outbox.length === 0
+  )
+}
+
+async function discard(options: OpenOptions, cause: unknown): Promise<void> {
+  options.onReset?.(cause)
+  if (options.clear !== undefined) {
+    await options.clear()
+    return
+  }
+  await clearCollections(options.engine)
+}
+
+async function clearCollections(engine: WorkerEngine): Promise<void> {
+  for (const collection of [
+    engine.meta,
+    engine.settings,
+    engine.albums,
+    engine.sessions,
+    engine.retiredSessions,
+    engine.offlinePins,
+    engine.offlineMedia,
+    engine.commandReceipts,
+    engine.outbox,
+  ]) {
+    const rows = await collection.all()
+    for (const row of rows) await collection.delete(row.id)
+  }
+}
+
+class LocalWorkerDatabase implements WorkerDatabase {
+  private settingsMutation: Promise<void> = Promise.resolve()
+  private settlementMutation: Promise<void> = Promise.resolve()
+
+  private readonly sessionRows: SessionRows
+  constructor(
+    private readonly engine: WorkerEngine,
+    readonly report: WorkerOpenReport,
+  ) {
+    this.sessionRows = new SessionRows(engine)
+  }
+
+  async settings(): Promise<WorkerSettings> {
+    const stored = await this.engine.settings.findById(SETTINGS_ROW_ID)
+    if (stored !== undefined) return stored
+    // A device identity is minted once and never re-minted, because listen events and
+    // session ownership are attributed to it.
+    return this.engine.settings.upsert({ id: SETTINGS_ROW_ID, deviceId: mintDeviceId() })
+  }
+
+  async writeSettings(patch: Omit<Partial<WorkerSettings>, "id">): Promise<WorkerSettings> {
+    const request = this.settingsMutation
+      .catch(() => undefined)
+      .then(() => this.writeSettingsNow(patch))
+    this.settingsMutation = request.then(
+      () => undefined,
+      () => undefined,
+    )
+    return request
+  }
+
+  private async writeSettingsNow(
+    patch: Omit<Partial<WorkerSettings>, "id">,
+  ): Promise<WorkerSettings> {
+    const current = await this.settings()
+    const changesAccount =
+      current.accountId !== undefined &&
+      patch.accountId !== undefined &&
+      current.accountId !== patch.accountId
+    if (changesAccount) {
+      if ((await this.engine.outbox.all()).length > 0) {
+        throw new Error("cannot change account while queued writes still belong to it")
+      }
+      if (
+        patch.accountName === undefined ||
+        patch.accountIsDefault === undefined ||
+        patch.accountCreatedAt === undefined ||
+        patch.deviceId === undefined ||
+        patch.deviceName === undefined ||
+        patch.bearerToken === undefined
+      ) {
+        throw new Error("changing account requires a complete account grant")
+      }
+      for (const album of await this.engine.albums.all()) {
+        await this.engine.albums.delete(album.id)
+      }
+      for (const session of await this.engine.sessions.all()) {
+        await this.engine.sessions.delete(session.id)
+      }
+      for (const marker of await this.engine.retiredSessions.all())
+        await this.engine.retiredSessions.delete(marker.id)
+      for (const pin of await this.engine.offlinePins.all()) {
+        await this.engine.offlinePins.delete(pin.id)
+      }
+      for (const media of await this.engine.offlineMedia.all()) {
+        await this.engine.offlineMedia.delete(media.id)
+      }
+      for (const receipt of await this.engine.commandReceipts.all()) {
+        await this.engine.commandReceipts.delete(receipt.id)
+      }
+      // A realtime cursor is scoped to the old account and cannot cross the boundary.
+      const {
+        resumeToken: _resumeToken,
+        sessionListToken: _sessionListToken,
+        syncNotices: _syncNotices,
+        ...withoutAccountLocalState
+      } = current
+      // ProseQL upsert patches optional fields. Delete first so omitted account-local fields
+      // cannot survive the switch.
+      await this.engine.settings.delete(SETTINGS_ROW_ID)
+      return this.engine.settings.upsert({
+        ...withoutAccountLocalState,
+        ...patch,
+        id: SETTINGS_ROW_ID,
+      })
+    }
+    return this.engine.settings.upsert({ ...current, ...patch, id: SETTINGS_ROW_ID })
+  }
+
+  async albums(): Promise<readonly WorkerAlbum[]> {
+    return this.engine.albums.all()
+  }
+
+  async album(id: string): Promise<WorkerAlbum | undefined> {
+    return this.engine.albums.findById(id)
+  }
+
+  applyRemoteAlbums(
+    albums: readonly WorkerAlbum[],
+    retired?: WorkerLibrarySnapshot["retired"],
+  ): Promise<number> {
+    return albumRows.applyRemoteAlbums(this.engine, albums, retired)
+  }
+
+  async applyLibrarySnapshot(snapshot: WorkerLibrarySnapshot): Promise<number> {
+    return coreBinding.applyLibrarySnapshot(this.engine, await this.settings(), snapshot, (patch) =>
+      this.writeSettings(patch),
+    )
+  }
+
+  rebindCore(grant: WorkerCoreGrant): Promise<WorkerSettings> {
+    const request = this.settingsMutation
+      .catch(() => undefined)
+      .then(async () => coreBinding.rebindSettings(this.engine, await this.settings(), grant))
+    this.settingsMutation = request.then(
+      () => undefined,
+      () => undefined,
+    )
+    return request
+  }
+
+  replaceAlbums(albums: readonly WorkerAlbum[]): Promise<void> {
+    return albumRows.replaceAlbums(this.engine, albums)
+  }
+
+  putAlbum(album: WorkerAlbum): Promise<WorkerAlbum> {
+    return albumRows.putAlbum(this.engine, album)
+  }
+
+  replaceAlbum(album: WorkerAlbum): Promise<WorkerAlbum> {
+    return albumRows.replaceAlbum(this.engine, album)
+  }
+
+  removeAlbum(id: string): Promise<boolean> {
+    return albumRows.removeAlbum(this.engine, id)
+  }
+
+  async sessions(): Promise<readonly WorkerSession[]> {
+    return (await this.sessionRows.all()).map((row) => normalizeSessionModes(publicSession(row)))
+  }
+
+  async session(id: string): Promise<WorkerSession | undefined> {
+    const stored = await this.sessionRows.get(id)
+    return Option.getOrUndefined(
+      Option.map(stored, (row) => normalizeSessionModes(publicSession(row))),
+    )
+  }
+
+  // Reserve before sending the RPC. The token survives the refresh under the next
+  // Web Lock. A concurrent list supersedes this one; a session event invalidates it.
+  beginSessionList(): Promise<string> {
+    return this.sessionRows.exclusive(async () => {
+      const token = crypto.randomUUID()
+      await this.writeSettings({ sessionListToken: token })
+      return token
+    })
+  }
+  private async sessionListToken(): Promise<string> {
+    return (await this.engine.settings.findById(SETTINGS_ROW_ID))?.sessionListToken ?? ""
+  }
+
+  async applyRemoteSessions(
+    sessions: readonly WorkerSession[],
+    fence: string,
+    hostedElsewhere: ReadonlySet<string> = new Set(),
+  ): Promise<number | "superseded"> {
+    return this.sessionRows.exclusive(async () => {
+      if (!fence || fence !== (await this.sessionListToken())) return "superseded"
+      return this.applyList(sessions, hostedElsewhere)
+    })
+  }
+  private async applyList(
+    sessions: readonly WorkerSession[],
+    elsewhere: ReadonlySet<string>,
+  ): Promise<number> {
+    const core = listingCore((await this.settings()).coreOrigin)
+    const [outbox, existing] = await Promise.all([this.engine.outbox.all(), this.sessionRows.all()])
+    const queued = new Set(
+      outbox
+        .filter((entry) => entry.kind === "session.command")
+        .map((entry) => (entry.kind === "session.command" ? entry.sessionId : "")),
+    )
+    const localById = new Map(existing.map((session) => [session.id, session]))
+    const remoteIds = new Set(sessions.map((session) => session.id))
+    let count = 0
+
+    for (const session of sessions) {
+      const local = localById.get(session.id)
+      if (queued.has(session.id)) {
+        if (await this.applyQueuedTimer(session, local, outbox)) count += 1
+        continue
+      }
+      if (local !== undefined && session.revision < local.revision) continue
+      // Reachability can change without a revision. Compare the whole snapshot too: an
+      // older adapter may have deep-merged optional fields the server omitted. A current
+      // authoritative pull repairs that stale body without a migration or touching outbox
+      // intent (queued sessions were excluded above).
+      if (
+        local !== undefined &&
+        session.revision === local.revision &&
+        canonicalJson(session) === canonicalJson(publicSession(local))
+      ) {
+        continue
+      }
+      if (await this.sessionRows.retired(session.id)) continue
+      await this.storeLiveSession(session, false)
+      count += 1
+    }
+    // Every listed row records who listed it and whether that core hosts it, also when its
+    // body did not change (a rebind, a view that became a local session). Rows with queued
+    // intent are left as they are, as above; a later pull records them.
+    for (const session of sessions) {
+      if (queued.has(session.id)) continue
+      const listing = listingOf(core, elsewhere, session.id)
+      const row = await this.engine.sessions.findById(session.id)
+      if (row !== undefined && !sameListing(row.listing, listing)) {
+        await this.engine.sessions.upsert({ ...row, listing })
+      }
+    }
+    // Absence proves a session gone only for a row this core listed and hosts (D83).
+    for (const local of existing) {
+      if (remoteIds.has(local.id) || !absenceProvesGone(local, core)) continue
+      await this.engine.sessions.delete(local.id)
+      count += 1
+    }
+    return count
+  }
+
+  // Store the core watermark with the same atomic opaque body as the projection. A
+  // delayed command verdict must not resurrect a deadline the worker already cancelled.
+  private async applyQueuedTimer(
+    remote: WorkerSession,
+    local: StoredWorkerSession | undefined,
+    outbox: readonly WorkerOutboxEntry[],
+  ): Promise<WorkerSession | undefined> {
+    if (!local || remote.hostDeviceId !== local.hostDeviceId) return undefined
+    const pending = outbox.filter(
+      (e): e is Extract<WorkerOutboxEntry, { kind: "session.command" }> =>
+        e.kind === "session.command" && e.sessionId === local.id,
+    )
+    const revision = local.timerAuthority?.revision ?? pending[0]?.baseRevision ?? local.revision
+    if (remote.revision <= revision) return undefined
+    const stopped =
+      remote.sleepTimer && pending.some((entry) => disarmedTimer(entry) === remote.sleepTimer?.id)
+    const projected = withTimer(publicSession(local), stopped ? undefined : remote.sleepTimer)
+    await this.storeSession(projected, authority(remote))
+    return projected.sleepTimer?.id !== local.sleepTimer?.id ? projected : undefined
+  }
+
+  applyRemoteSession(session: WorkerSession): Promise<WorkerSessionEventResult> {
+    return this.sessionRows.exclusive(async () => {
+      await this.invalidateSessionList()
+      return this.applyEvent(session)
+    })
+  }
+  private async invalidateSessionList(): Promise<void> {
+    if (await this.sessionListToken()) await this.writeSettings({ sessionListToken: "" })
+  }
+  private async applyEvent(session: WorkerSession): Promise<WorkerSessionEventResult> {
+    if (await this.sessionRows.retired(session.id)) return { status: "retired" }
+    const [stored, outbox] = await Promise.all([
+      this.engine.sessions.findById(session.id),
+      this.engine.outbox.all(),
+    ])
+    const local = stored && publicSession(stored)
+    if (
+      outbox.some((entry) => entry.kind === "session.command" && entry.sessionId === session.id)
+    ) {
+      // Do not call an ignored event durable: a delayed acknowledgement can replace the
+      // local row after this returns. The caller retains and reapplies the event once the
+      // outbox settles, before persisting its cursor.
+      const timerProjection = await this.applyQueuedTimer(session, stored, outbox)
+      return timerProjection ? { status: "queued", timerProjection } : { status: "queued" }
+    }
+    if (local !== undefined && session.revision < local.revision) {
+      return { status: "applied", session: local }
+    }
+    if (local !== undefined && canonicalJson(session) === canonicalJson(local)) {
+      return { status: "applied", session: local }
+    }
+    return { status: "applied", session: await this.storeLiveSession(session, false) }
+  }
+
+  private storeSession(
+    session: WorkerSession,
+    timerAuthority: TimerAuthority,
+  ): Promise<WorkerSession> {
+    return sessionCommands.storeSession(this.engine, session, timerAuthority)
+  }
+
+  putSession(session: WorkerSession): Promise<WorkerSession> {
+    return this.sessionRows.exclusive(() => this.storeLiveSession(session, false))
+  }
+  replaceSession(session: WorkerSession): Promise<WorkerSession> {
+    return this.sessionRows.exclusive(() => this.storeLiveSession(session, true))
+  }
+  private async storeLiveSession(session: WorkerSession, replace: boolean): Promise<WorkerSession> {
+    if (await this.sessionRows.retired(session.id)) throw new Error("session is retired")
+    const existing = await this.engine.sessions.findById(session.id)
+    if (!replace && existing && existing.revision > session.revision) return publicSession(existing)
+    const latest = latestTimerAuthority(existing?.timerAuthority, session)
+    return this.storeSession(withTimer(session, latest.sleepTimer), latest)
+  }
+
+  applySessionVerdict(session: WorkerSession, writeId: string): Promise<WorkerSession | undefined> {
+    return this.sessionRows.exclusive(() => this.applyVerdict(session, writeId))
+  }
+  private async applyVerdict(
+    session: WorkerSession,
+    writeId: string,
+  ): Promise<WorkerSession | undefined> {
+    if (await this.sessionRows.retired(session.id)) return undefined
+    // Both the pending-command read and the replacement stay inside the caller's
+    // account-fenced lock. A local command must run wholly before or after this operation,
+    // never between them, or its optimistic result is overwritten while it stays queued.
+    const pending = (await this.outbox()).filter(
+      (entry): entry is Extract<WorkerOutboxEntry, { kind: "session.command" }> =>
+        entry.kind === "session.command" &&
+        entry.sessionId === session.id &&
+        entry.id !== writeId &&
+        entry.settlement === undefined,
+    )
+    const previous = (await this.engine.sessions.findById(session.id))?.timerAuthority
+    const latest = latestTimerAuthority(previous, session)
+    let visible = withTimer(session, latest.sleepTimer)
+    const replayed: typeof pending = []
+    for (const entry of pending) {
+      if (hasRetiredSessionIntent(entry)) break
+      try {
+        visible = replayPending(visible, entry, visible.updatedAt)
+        replayed.push(entry)
+      } catch {
+        // The server will return the typed rejection when this entry reaches the front. Do
+        // not let one invalid later command hide the earlier command that just succeeded.
+        break
+      }
+    }
+    // Replaying changes result timestamps and fingerprints. Repair receipts before
+    // publishing the changed projection, or receipt failure permits duplicate redelivery.
+    // Settlement's durable journal repairs a projection failure after receipt persistence.
+    for (const entry of replayed) {
+      const id = `${session.id}:${entry.commandId}`
+      const fingerprint = canonicalJson(entry.command)
+      const receipt = await this.engine.commandReceipts.findById(id)
+      if (receipt !== undefined && receipt.fingerprint !== fingerprint) {
+        throw new Error(
+          `command ID ${entry.commandId} already belongs to a different session command`,
+        )
+      }
+      if (receipt === undefined) {
+        await this.engine.commandReceipts.upsert({ id, sessionId: session.id, fingerprint })
+      }
+    }
+    return this.storeSession(visible, latest)
+  }
+
+  async removeSession(id: string): Promise<boolean> {
+    return this.sessionRows.exclusive(() => this.engine.sessions.delete(id))
+  }
+  applySessionRetirement(id: string): Promise<boolean> {
+    return this.sessionRows.exclusive(async () => {
+      await this.invalidateSessionList()
+      return this.sessionRows.retire(id)
+    })
+  }
+  sessionRetired(id: string): Promise<boolean> {
+    return this.sessionRows.retired(id)
+  }
+
+  async offlinePins(): Promise<readonly OfflinePin[]> {
+    return this.engine.offlinePins.all()
+  }
+
+  async offlinePin(id: string): Promise<OfflinePin | undefined> {
+    return this.engine.offlinePins.findById(id)
+  }
+
+  async putOfflinePin(pin: OfflinePin): Promise<OfflinePin> {
+    return this.engine.offlinePins.upsert(pin)
+  }
+
+  async removeOfflinePin(id: string): Promise<boolean> {
+    return this.engine.offlinePins.delete(id)
+  }
+
+  async offlineMedia(): Promise<readonly OfflineMedia[]> {
+    return this.engine.offlineMedia.all()
+  }
+
+  async offlineMedium(trackId: string): Promise<OfflineMedia | undefined> {
+    return this.engine.offlineMedia.findById(trackId)
+  }
+
+  async putOfflineMedium(media: OfflineMedia): Promise<OfflineMedia> {
+    return this.engine.offlineMedia.upsert(media)
+  }
+
+  async removeOfflineMedium(trackId: string): Promise<boolean> {
+    return this.engine.offlineMedia.delete(trackId)
+  }
+
+  async touchOfflineMedium(
+    trackId: string,
+    openedAt = Date.now(),
+  ): Promise<OfflineMedia | undefined> {
+    const current = await this.engine.offlineMedia.findById(trackId)
+    if (current === undefined) return undefined
+    return this.engine.offlineMedia.upsert({ ...current, openedAt })
+  }
+
+  async previewSessionCommand(
+    sessionId: string,
+    command: RpcSessionCommand,
+    commandId: string,
+  ): Promise<WorkerSessionCommandPreview> {
+    return sessionCommands.previewSessionCommand(
+      this.engine,
+      await this.session(sessionId),
+      sessionId,
+      command,
+      commandId,
+    )
+  }
+
+  async queueSessionCommand(
+    session: WorkerSession,
+    command: RpcSessionCommand,
+    commandId?: string,
+    expectedRevision?: number,
+  ): Promise<WorkerSession> {
+    return this.sessionRows.exclusive(() =>
+      sessionCommands.queueLiveCommand(
+        this.engine,
+        this.sessionRows,
+        session,
+        command,
+        commandId,
+        expectedRevision,
+      ),
+    )
+  }
+
+  async queueListen(event: ListenEventInput): Promise<void> {
+    const existing = (await this.engine.outbox.all()).find(
+      (entry) =>
+        entry.kind === "listen.append" && listenEventId(entry.event) === listenEventId(event),
+    )
+    if (existing !== undefined) {
+      if (
+        existing.kind === "listen.append" &&
+        canonicalJson(existing.event) === canonicalJson(event)
+      ) {
+        return
+      }
+      throw new Error(`listen ID ${listenEventId(event)} already belongs to different content`)
+    }
+    await this.enqueue({
+      id: nextOutboxId(),
+      createdAt: new Date().toISOString(),
+      attempts: 0,
+      kind: "listen.append",
+      event,
+    })
+  }
+
+  async outbox(): Promise<readonly WorkerOutboxEntry[]> {
+    // ULIDs sort in creation order, so a queue drains in the order the person acted.
+    return [...(await this.engine.outbox.all())].sort((left, right) =>
+      left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+    )
+  }
+
+  async enqueue(entry: WorkerOutboxEntry): Promise<WorkerOutboxEntry> {
+    return this.engine.outbox.upsert(entry)
+  }
+
+  async recordAttempt(id: string, error: string): Promise<void> {
+    const existing = await this.engine.outbox.findById(id)
+    if (existing === undefined) return
+    await this.engine.outbox.upsert({
+      ...existing,
+      attempts: existing.attempts + 1,
+      lastError: error,
+    })
+  }
+
+  async dequeue(id: string): Promise<boolean> {
+    return this.engine.outbox.delete(id)
+  }
+
+  async settleOutbox(id: string, action: WorkerSettlementAction): Promise<WorkerSettlementResult> {
+    const request = this.settlementMutation.then(() => settleOutbox(this, id, action))
+    this.settlementMutation = request.then(
+      () => undefined,
+      () => undefined,
+    )
+    return request
+  }
+
+  async close(): Promise<void> {
+    await this.engine.close()
+  }
+}
+
+function mintDeviceId(): string {
+  const bytes = new Uint8Array(16)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
+}

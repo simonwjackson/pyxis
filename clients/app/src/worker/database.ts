@@ -5,23 +5,23 @@
 /// half a database is worse than one that refetches.
 
 import { Option } from "effect"
-import { monotonicFactory } from "ulid"
 import type { RpcSessionCommand } from "../../../../contracts/generated/pyxis"
 import { type ListenEventInput, listenEventId } from "../rpc/client"
+import * as albumRows from "./album-rows"
+import { canonicalJson } from "./canonical-json"
 import {
   type OfflineMedia,
   type OfflinePin,
   SCHEMA_ROW_ID,
-  SESSION_CHANGED_DURING_CONFIRMATION,
   SETTINGS_ROW_ID,
   type StoredWorkerSession,
   WORKER_MIGRATIONS,
   WORKER_SCHEMA_VERSION,
   type WorkerAlbum,
-  type WorkerCollection,
-  type WorkerCollections,
+  type WorkerCoreGrant,
   type WorkerDatabase,
   type WorkerEngine,
+  type WorkerLibrarySnapshot,
   type WorkerMigrations,
   type WorkerOpenReason,
   type WorkerOpenReport,
@@ -33,14 +33,29 @@ import {
   type WorkerSettlementAction,
   type WorkerSettlementResult,
 } from "./contract"
+import * as coreBinding from "./core-binding"
+import { createMemoryEngine } from "./memory-engine"
+import { nextOutboxId } from "./outbox-id"
 import { hasRetiredSessionIntent } from "./retired-session-intent"
-import { applySessionCommand, normalizeSessionModes } from "./session-local"
+import * as sessionCommands from "./session-commands"
+import {
+  authority,
+  disarmedTimer,
+  latestTimerAuthority,
+  publicSession,
+  replayPending,
+  type TimerAuthority,
+  withTimer,
+} from "./session-commands"
+import { absenceProvesGone, listingCore, listingOf, sameListing } from "./session-listing"
+import { normalizeSessionModes } from "./session-local"
 import { SessionRows } from "./session-rows"
 import { settleOutbox } from "./sync-settlement"
 
-const nextOutboxId = monotonicFactory()
+export { createMemoryEngine }
 
 export interface OpenOptions {
+  readonly destination?: coreBinding.Destination
   readonly engine: WorkerEngine
   readonly version?: number
   readonly migrations?: WorkerMigrations
@@ -101,12 +116,16 @@ export async function openWorkerDatabase(options: OpenOptions): Promise<WorkerDa
       }
       const memory = createMemoryEngine()
       await memory.meta.upsert({ id: SCHEMA_ROW_ID, version })
-      return new LocalWorkerDatabase(memory, {
-        reason: "reset",
-        ...(fromVersion === undefined ? {} : { fromVersion }),
-        version,
-        ephemeral: true,
-      })
+      return new LocalWorkerDatabase(
+        memory,
+        {
+          reason: "reset",
+          ...(fromVersion === undefined ? {} : { fromVersion }),
+          version,
+          ephemeral: true,
+        },
+        options.destination,
+      )
     }
   }
 
@@ -115,7 +134,7 @@ export async function openWorkerDatabase(options: OpenOptions): Promise<WorkerDa
     ...(fromVersion === undefined ? {} : { fromVersion }),
     version,
   }
-  return new LocalWorkerDatabase(engine, report)
+  return new LocalWorkerDatabase(engine, report, options.destination)
 }
 
 async function migrate(
@@ -192,59 +211,6 @@ async function clearCollections(engine: WorkerEngine): Promise<void> {
   }
 }
 
-type TimerAuthority = NonNullable<StoredWorkerSession["timerAuthority"]>
-function publicSession({
-  timerAuthority: _private,
-  ...session
-}: StoredWorkerSession): WorkerSession {
-  return session
-}
-function authority(session: WorkerSession): TimerAuthority {
-  return {
-    revision: session.revision,
-    ...(session.sleepTimer ? { sleepTimer: session.sleepTimer } : {}),
-  }
-}
-function latestTimerAuthority(
-  previous: TimerAuthority | undefined,
-  session: WorkerSession,
-): TimerAuthority {
-  return previous && previous.revision > session.revision ? previous : authority(session)
-}
-function withTimer(session: WorkerSession, timer: WorkerSession["sleepTimer"]): WorkerSession {
-  const { sleepTimer: _old, ...rest } = session
-  return timer ? { ...rest, sleepTimer: timer } : rest
-}
-
-type PendingSessionCommand = Extract<WorkerOutboxEntry, { kind: "session.command" }>
-function disarmedTimer(entry: PendingSessionCommand): string | undefined {
-  return entry.command._tag === "transport.stop"
-    ? (entry.command.payload.sleepTimerId ?? entry.clearedSleepTimerId)
-    : undefined
-}
-
-// An outbox entry already passed validation when it was created. Replay playback intent,
-// but never use an old Stop to consume a replacement timer (or stop its playback).
-function replayPending(
-  session: WorkerSession,
-  entry: PendingSessionCommand,
-  now?: string,
-): WorkerSession {
-  const { command } = entry
-  if (
-    command._tag === "transport.stop" &&
-    command.payload.sleepTimerId !== undefined &&
-    command.payload.sleepTimerId !== session.sleepTimer?.id
-  )
-    return session
-  const next = applySessionCommand(session, command, now)
-  return command._tag === "transport.stop" &&
-    session.sleepTimer &&
-    disarmedTimer(entry) !== session.sleepTimer.id
-    ? withTimer(next, session.sleepTimer)
-    : next
-}
-
 class LocalWorkerDatabase implements WorkerDatabase {
   private settingsMutation: Promise<void> = Promise.resolve()
   private settlementMutation: Promise<void> = Promise.resolve()
@@ -253,6 +219,7 @@ class LocalWorkerDatabase implements WorkerDatabase {
   constructor(
     private readonly engine: WorkerEngine,
     readonly report: WorkerOpenReport,
+    private readonly destination?: coreBinding.Destination,
   ) {
     this.sessionRows = new SessionRows(engine)
   }
@@ -317,6 +284,9 @@ class LocalWorkerDatabase implements WorkerDatabase {
       }
       // A realtime cursor is scoped to the old account and cannot cross the boundary.
       const {
+        coreOrigin: _origin,
+        federatedAccount: _binding,
+        albumBaseline: _baseline,
         resumeToken: _resumeToken,
         sessionListToken: _sessionListToken,
         syncNotices: _syncNotices,
@@ -342,129 +312,46 @@ class LocalWorkerDatabase implements WorkerDatabase {
     return this.engine.albums.findById(id)
   }
 
-  async applyRemoteAlbums(albums: readonly WorkerAlbum[]): Promise<number> {
-    const applied = await this.engine.batch(async (engine) => {
-      const existing = await engine.albums.all()
-      const localById = new Map(existing.map((album) => [album.id, album]))
-      const remoteIds = new Set(albums.map((album) => album.id))
-      const changed: WorkerAlbum[] = []
-      let count = 0
-
-      for (const album of albums) {
-        const local = localById.get(album.id)
-        if (local !== undefined && album.revision <= local.revision) continue
-        // Preserve sequential duplicate-ID handling: a later older row cannot undo an
-        // earlier newer row, while equal-revision duplicates keep their original order.
-        const current = await engine.albums.findById(album.id)
-        changed.push(
-          current !== undefined && current.revision > album.revision
-            ? current
-            : await engine.albums.upsert(album),
-        )
-        count += 1
-      }
-      for (const local of existing) {
-        if (remoteIds.has(local.id)) continue
-        await engine.albums.delete(local.id)
-        count += 1
-      }
-      return { count, changed }
-    })
-    // The outer worker Web Lock still spans both batches. Commit albums first: a rejected
-    // album file must not unpin the old library. Separate relationship files can still fail
-    // afterward, so repair retained truth on retries even when revisions are unchanged.
-    await this.engine.batch(async (engine) => {
-      for (const album of applied.changed) await this.reconcileOfflineAlbumTracks(engine, album)
-      await this.reconcileOfflineAlbums(engine)
-    })
-    return applied.count
+  applyRemoteAlbums(
+    albums: readonly WorkerAlbum[],
+    retired?: WorkerLibrarySnapshot["retired"],
+  ): Promise<number> {
+    return albumRows.applyRemoteAlbums(this.engine, albums, retired)
   }
 
-  async replaceAlbums(albums: readonly WorkerAlbum[]): Promise<void> {
-    const incoming = new Map(albums.map((album) => [album.id, album]))
-    const existing = await this.engine.albums.all()
-    for (const album of existing) {
-      if (!incoming.has(album.id)) await this.removeAlbum(album.id)
-    }
-    for (const album of albums) await this.replaceAlbum(album)
-  }
-
-  private async reconcileOfflineAlbums(engine: WorkerCollections): Promise<void> {
-    const [albums, pins, media] = await Promise.all([
-      engine.albums.all(),
-      engine.offlinePins.all(),
-      engine.offlineMedia.all(),
-    ])
-    const tracksByAlbum = new Map(
-      albums.map((album) => [album.id, new Set(album.tracks.map((track) => track.id))]),
+  async applyLibrarySnapshot(snapshot: WorkerLibrarySnapshot): Promise<number> {
+    return coreBinding.applyLibrarySnapshot(this.engine, await this.settings(), snapshot, (patch) =>
+      this.writeSettings(patch),
     )
-    for (const pin of pins) {
-      if (tracksByAlbum.has(pin.albumId)) continue
-      if (pin.pinned === false && pin.lastError === undefined) continue
-      const { lastError: _lastError, ...withoutError } = pin
-      await engine.offlinePins.upsert({
-        ...withoutError,
-        generation: pin.generation + (pin.pinned === false ? 0 : 1),
-        pinned: false,
-      })
-    }
-    for (const entry of media) {
-      const albumIds = entry.albumIds.filter((id) => tracksByAlbum.get(id)?.has(entry.trackId))
-      if (albumIds.length !== entry.albumIds.length) {
-        await engine.offlineMedia.upsert({ ...entry, albumIds })
-      }
-    }
   }
 
-  private async reconcileOfflineAlbumTracks(
-    engine: WorkerCollections,
-    album: WorkerAlbum,
-  ): Promise<void> {
-    const trackIds = new Set(album.tracks.map((track) => track.id))
-    for (const media of await engine.offlineMedia.all()) {
-      if (!media.albumIds.includes(album.id) || trackIds.has(media.trackId)) continue
-      await engine.offlineMedia.upsert({
-        ...media,
-        albumIds: media.albumIds.filter((albumId) => albumId !== album.id),
-      })
-    }
+  rebindCore(grant: WorkerCoreGrant): Promise<WorkerSettings> {
+    const request = this.settingsMutation
+      .catch(() => undefined)
+      .then(async () =>
+        coreBinding.rebindSettings(this.engine, await this.settings(), grant, this.destination),
+      )
+    this.settingsMutation = request.then(
+      () => undefined,
+      () => undefined,
+    )
+    return request
   }
 
-  async putAlbum(album: WorkerAlbum): Promise<WorkerAlbum> {
-    const existing = await this.engine.albums.findById(album.id)
-    // Local and remote writes arrive on independent channels with no ordering between
-    // them, so the revision decides rather than arrival.
-    if (existing !== undefined && existing.revision > album.revision) return existing
-    const stored = await this.engine.albums.upsert(album)
-    await this.reconcileOfflineAlbumTracks(this.engine, stored)
-    return stored
+  replaceAlbums(albums: readonly WorkerAlbum[]): Promise<void> {
+    return albumRows.replaceAlbums(this.engine, albums)
   }
 
-  async replaceAlbum(album: WorkerAlbum): Promise<WorkerAlbum> {
-    const stored = await this.engine.albums.upsert(album)
-    await this.reconcileOfflineAlbumTracks(this.engine, stored)
-    return stored
+  putAlbum(album: WorkerAlbum): Promise<WorkerAlbum> {
+    return albumRows.putAlbum(this.engine, album)
   }
 
-  async removeAlbum(id: string): Promise<boolean> {
-    const removed = await this.engine.albums.delete(id)
-    const pin = await this.engine.offlinePins.findById(id)
-    if (pin !== undefined) {
-      const { lastError: _lastError, ...withoutError } = pin
-      await this.engine.offlinePins.upsert({
-        ...withoutError,
-        generation: pin.generation + 1,
-        pinned: false,
-      })
-    }
-    for (const media of await this.engine.offlineMedia.all()) {
-      if (!media.albumIds.includes(id)) continue
-      await this.engine.offlineMedia.upsert({
-        ...media,
-        albumIds: media.albumIds.filter((albumId) => albumId !== id),
-      })
-    }
-    return removed
+  replaceAlbum(album: WorkerAlbum): Promise<WorkerAlbum> {
+    return albumRows.replaceAlbum(this.engine, album)
+  }
+
+  removeAlbum(id: string): Promise<boolean> {
+    return albumRows.removeAlbum(this.engine, id)
   }
 
   async sessions(): Promise<readonly WorkerSession[]> {
@@ -494,13 +381,18 @@ class LocalWorkerDatabase implements WorkerDatabase {
   async applyRemoteSessions(
     sessions: readonly WorkerSession[],
     fence: string,
+    hostedElsewhere: ReadonlySet<string> = new Set(),
   ): Promise<number | "superseded"> {
     return this.sessionRows.exclusive(async () => {
       if (!fence || fence !== (await this.sessionListToken())) return "superseded"
-      return this.applyList(sessions)
+      return this.applyList(sessions, hostedElsewhere)
     })
   }
-  private async applyList(sessions: readonly WorkerSession[]): Promise<number> {
+  private async applyList(
+    sessions: readonly WorkerSession[],
+    elsewhere: ReadonlySet<string>,
+  ): Promise<number> {
+    const core = listingCore((await this.settings()).coreOrigin)
     const [outbox, existing] = await Promise.all([this.engine.outbox.all(), this.sessionRows.all()])
     const queued = new Set(
       outbox
@@ -533,8 +425,20 @@ class LocalWorkerDatabase implements WorkerDatabase {
       await this.storeLiveSession(session, false)
       count += 1
     }
+    // Every listed row records who listed it and whether that core hosts it, also when its
+    // body did not change (a rebind, a view that became a local session). Rows with queued
+    // intent are left as they are, as above; a later pull records them.
+    for (const session of sessions) {
+      if (queued.has(session.id)) continue
+      const listing = listingOf(core, elsewhere, session.id)
+      const row = await this.engine.sessions.findById(session.id)
+      if (row !== undefined && !sameListing(row.listing, listing)) {
+        await this.engine.sessions.upsert({ ...row, listing })
+      }
+    }
+    // Absence proves a session gone only for a row this core listed and hosts (D83).
     for (const local of existing) {
-      if (remoteIds.has(local.id)) continue
+      if (remoteIds.has(local.id) || !absenceProvesGone(local, core)) continue
       await this.engine.sessions.delete(local.id)
       count += 1
     }
@@ -596,12 +500,11 @@ class LocalWorkerDatabase implements WorkerDatabase {
     return { status: "applied", session: await this.storeLiveSession(session, false) }
   }
 
-  private async storeSession(
+  private storeSession(
     session: WorkerSession,
     timerAuthority: TimerAuthority,
   ): Promise<WorkerSession> {
-    await this.engine.sessions.upsert({ ...session, timerAuthority })
-    return session
+    return sessionCommands.storeSession(this.engine, session, timerAuthority)
   }
 
   putSession(session: WorkerSession): Promise<WorkerSession> {
@@ -679,6 +582,9 @@ class LocalWorkerDatabase implements WorkerDatabase {
       return this.sessionRows.retire(id)
     })
   }
+  sessionRetired(id: string): Promise<boolean> {
+    return this.sessionRows.retired(id)
+  }
 
   async offlinePins(): Promise<readonly OfflinePin[]> {
     return this.engine.offlinePins.all()
@@ -726,51 +632,13 @@ class LocalWorkerDatabase implements WorkerDatabase {
     command: RpcSessionCommand,
     commandId: string,
   ): Promise<WorkerSessionCommandPreview> {
-    const current = await this.session(sessionId)
-    if (current === undefined) throw new Error("session is not in the local store")
-    const commandIdLength = [...commandId].length
-    if (commandIdLength === 0 || commandIdLength > 128) {
-      throw new Error("command ID must contain 1 to 128 characters")
-    }
-    const fingerprint = canonicalJson(command)
-    const receiptKey = `${sessionId}:${commandId}`
-    const receipt = await this.engine.commandReceipts.findById(receiptKey)
-    if (receipt !== undefined) {
-      if (receipt.sessionId === sessionId && receipt.fingerprint === fingerprint) {
-        return { session: current, replayed: true }
-      }
-      throw new Error(`command ID ${commandId} already belongs to a different session command`)
-    }
-    const outbox = await this.engine.outbox.all()
-    const existing = outbox.find(
-      (entry) =>
-        entry.kind === "session.command" &&
-        entry.sessionId === sessionId &&
-        entry.commandId === commandId,
+    return sessionCommands.previewSessionCommand(
+      this.engine,
+      await this.session(sessionId),
+      sessionId,
+      command,
+      commandId,
     )
-    if (existing !== undefined) {
-      if (
-        existing.kind !== "session.command" ||
-        existing.sessionId !== sessionId ||
-        canonicalJson(existing.command) !== fingerprint
-      ) {
-        throw new Error(`command ID ${commandId} already belongs to a different session command`)
-      }
-      const resultIsStored = sessionResultMatches(existing.resultFingerprint, current)
-      const supersededLocally = outbox.some(
-        (entry) =>
-          entry.kind === "session.command" &&
-          entry.sessionId === sessionId &&
-          entry.id > existing.id,
-      )
-      if (resultIsStored || supersededLocally) {
-        return { session: current, replayed: true }
-      }
-    }
-    // Validation is deliberately before renderer effects. A stale cursor or transport
-    // command must fail without first stopping or starting real audio.
-    applySessionCommand(current, command)
-    return { session: current, replayed: false }
   }
 
   async queueSessionCommand(
@@ -780,93 +648,15 @@ class LocalWorkerDatabase implements WorkerDatabase {
     expectedRevision?: number,
   ): Promise<WorkerSession> {
     return this.sessionRows.exclusive(() =>
-      this.queueLiveCommand(session, command, commandId, expectedRevision),
+      sessionCommands.queueLiveCommand(
+        this.engine,
+        this.sessionRows,
+        session,
+        command,
+        commandId,
+        expectedRevision,
+      ),
     )
-  }
-  private async queueLiveCommand(
-    session: WorkerSession,
-    command: RpcSessionCommand,
-    commandId?: string,
-    expectedRevision?: number,
-  ): Promise<WorkerSession> {
-    if (await this.sessionRows.retired(session.id)) throw new Error("session is retired")
-    const row = await this.engine.sessions.findById(session.id)
-    const current = row ? normalizeSessionModes(publicSession(row)) : session
-    const timerAuthority = row?.timerAuthority ?? authority(current)
-    if (expectedRevision !== undefined && current.revision !== expectedRevision) {
-      throw new Error(SESSION_CHANGED_DURING_CONFIRMATION)
-    }
-    const id = nextOutboxId()
-    const idempotencyKey = commandId ?? id
-    const commandIdLength = [...idempotencyKey].length
-    if (commandIdLength === 0 || commandIdLength > 128) {
-      throw new Error("command ID must contain 1 to 128 characters")
-    }
-    const fingerprint = canonicalJson(command)
-    const receiptKey = `${session.id}:${idempotencyKey}`
-    const receipt = await this.engine.commandReceipts.findById(receiptKey)
-    if (receipt !== undefined) {
-      if (receipt.sessionId === session.id && receipt.fingerprint === fingerprint) return current
-      throw new Error(`command ID ${idempotencyKey} already belongs to a different session command`)
-    }
-    const outbox = await this.engine.outbox.all()
-    const existing = outbox.find(
-      (entry) =>
-        entry.kind === "session.command" &&
-        entry.sessionId === session.id &&
-        entry.commandId === idempotencyKey,
-    )
-    if (existing !== undefined) {
-      if (
-        existing.kind === "session.command" &&
-        existing.sessionId === session.id &&
-        canonicalJson(existing.command) === fingerprint
-      ) {
-        const resultIsStored = sessionResultMatches(existing.resultFingerprint, current)
-        const supersededLocally = outbox.some(
-          (entry) =>
-            entry.kind === "session.command" &&
-            entry.sessionId === session.id &&
-            entry.id > existing.id,
-        )
-        const legacyResultProbablyStored =
-          existing.resultFingerprint === undefined && current.revision > existing.baseRevision
-        const repaired =
-          resultIsStored || supersededLocally || legacyResultProbablyStored
-            ? current
-            : replayPending(current, existing)
-        const stored = await this.storeSession(repaired, timerAuthority)
-        await this.engine.commandReceipts.upsert({
-          id: receiptKey,
-          sessionId: session.id,
-          fingerprint,
-        })
-        return stored
-      }
-      throw new Error(`command ID ${idempotencyKey} already belongs to a different session command`)
-    }
-    const updated = applySessionCommand(current, command)
-    await this.enqueue({
-      id,
-      createdAt: new Date().toISOString(),
-      attempts: 0,
-      kind: "session.command",
-      sessionId: session.id,
-      commandId: idempotencyKey,
-      baseRevision: current.revision,
-      ...(command._tag === "transport.stop" && current.sleepTimer
-        ? { clearedSleepTimerId: current.sleepTimer.id }
-        : {}),
-      resultFingerprint: canonicalJson(updated),
-      command,
-    })
-    const stored = await this.storeSession(updated, timerAuthority)
-    await this.engine.commandReceipts.upsert({
-      id: receiptKey,
-      sessionId: session.id,
-      fingerprint,
-    })
-    return stored
   }
 
   async queueListen(event: ListenEventInput): Promise<void> {
@@ -931,96 +721,8 @@ class LocalWorkerDatabase implements WorkerDatabase {
   }
 }
 
-function canonicalJson(value: unknown): string {
-  const canonical = (input: unknown): unknown => {
-    if (Array.isArray(input)) return input.map(canonical)
-    if (typeof input !== "object" || input === null) return input
-    return Object.fromEntries(
-      Object.entries(input)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, entry]) => [key, canonical(entry)]),
-    )
-  }
-  return JSON.stringify(canonical(value))
-}
-
 function mintDeviceId(): string {
   const bytes = new Uint8Array(16)
   crypto.getRandomValues(bytes)
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
-}
-
-/// In-memory engine.
-///
-/// Used by tests, and by any environment without IndexedDB. The database's own rules are
-/// identical either way, which is what makes those tests meaningful.
-export function createMemoryEngine(): WorkerEngine {
-  return {
-    meta: new MemoryCollection(),
-    settings: new MemoryCollection(),
-    albums: new MemoryCollection(),
-    sessions: new MemoryCollection(),
-    retiredSessions: new MemoryCollection(),
-    offlinePins: new MemoryCollection(),
-    offlineMedia: new MemoryCollection(),
-    commandReceipts: new MemoryCollection(),
-    outbox: new MemoryCollection(),
-    // There is no persistence to coalesce. Like a failed multi-file durable batch,
-    // a failed in-memory operation may leave a prefix for the caller to reconcile.
-    batch: async function (operation) {
-      return operation(this)
-    },
-    close: async () => undefined,
-  }
-}
-
-class MemoryCollection<T extends { readonly id: string }> implements WorkerCollection<T> {
-  private readonly rows = new Map<string, T>()
-
-  async findById(id: string): Promise<T | undefined> {
-    return this.rows.get(id)
-  }
-
-  async all(): Promise<readonly T[]> {
-    return [...this.rows.values()]
-  }
-
-  async upsert(row: T): Promise<T> {
-    this.rows.set(row.id, row)
-    return row
-  }
-
-  async delete(id: string): Promise<boolean> {
-    return this.rows.delete(id)
-  }
-}
-
-// Current-v2 receipts can be interrupted after the optimistic snapshot but before the
-// durable receipt. New mode defaults must not make that exact snapshot look unapplied.
-function sessionResultMatches(fingerprint: string | undefined, current: WorkerSession): boolean {
-  if (fingerprint === undefined) return false
-  if (fingerprint === canonicalJson(current)) return true
-  const withDefaults = (value: unknown): unknown => {
-    if (
-      typeof value !== "object" ||
-      value === null ||
-      !("queue" in value) ||
-      !Array.isArray(value.queue)
-    )
-      return value
-    // A core timer update does not invalidate the persisted playback result.
-    const { sleepTimer: _timer, ...playback } = { sleepTimer: undefined, ...value }
-    return {
-      ...playback,
-      repeat: "repeat" in value ? value.repeat : "off",
-      shuffle: "shuffle" in value ? value.shuffle : false,
-      queueOrder: "queueOrder" in value ? value.queueOrder : value.queue.map((_, index) => index),
-    }
-  }
-  try {
-    const saved: unknown = JSON.parse(fingerprint)
-    return canonicalJson(withDefaults(saved)) === canonicalJson(withDefaults(current))
-  } catch {
-    return false
-  }
 }

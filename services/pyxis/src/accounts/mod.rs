@@ -4,15 +4,14 @@
 //! an unpaired device may claim it without configuration. The instant a second account
 //! exists, auto-adoption stops and new devices need a short-lived pairing code.
 
+pub mod continuation;
 pub mod pairing;
 pub mod settings;
 pub mod tokens;
 
 use std::collections::BTreeSet;
 
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use ulid::Ulid;
 
 use crate::db::schema;
 use crate::db::store::{AccountId, Store, StoreError};
@@ -167,14 +166,25 @@ pub struct Accounts {
     store: Store,
     settings_mutation: std::sync::Arc<std::sync::Mutex<()>>,
     pairings: PairingRegistry,
+    /// Basis capture for the account settings register (D54, D57).
+    replica: crate::replica::Replica,
 }
 
 impl Accounts {
     pub fn open(store: Store) -> Result<Self, AccountError> {
+        Self::open_with_replica(store.clone(), crate::replica::Replica::new(store))
+    }
+
+    /// Share one replica (and its lock) with the library and the matcher.
+    pub fn open_with_replica(
+        store: Store,
+        replica: crate::replica::Replica,
+    ) -> Result<Self, AccountError> {
         let accounts = Accounts {
             store,
             settings_mutation: Default::default(),
             pairings: PairingRegistry::standard(),
+            replica,
         };
         accounts.ensure_default()?;
         Ok(accounts)
@@ -202,6 +212,11 @@ impl Accounts {
         if accounts.len() != 1 {
             return Ok(ClaimOutcome::PairingRequired);
         }
+        // A federated account may hold a peer's history; never hand it to the first caller
+        // (D49), also when federation is switched off later.
+        if crate::federation::guard::is_marked(self.store.state_dir(), &accounts[0].id) {
+            return Ok(ClaimOutcome::PairingRequired);
+        }
         Ok(ClaimOutcome::Ready(self.issue_device(&accounts[0], name)?))
     }
 
@@ -215,7 +230,7 @@ impl Accounts {
         }
 
         let account = Account {
-            id: Ulid::new().to_string(),
+            id: crate::ambient::ulid().to_string(),
             name: name.to_string(),
             is_default: false,
             created_at: now(),
@@ -269,7 +284,7 @@ impl Accounts {
     ) -> Result<ApiTokenGrant, AccountError> {
         let scopes = validate_scopes(scopes)?;
         let issued = issue(TokenKind::Api);
-        let id = Ulid::new().to_string();
+        let id = crate::ambient::ulid().to_string();
         let timestamp = now();
         let record = ApiTokenRecord {
             id: id.clone(),
@@ -363,7 +378,7 @@ impl Accounts {
 
     fn issue_device(&self, account: &Account, name: &str) -> Result<AuthGrant, AccountError> {
         let issued = issue(TokenKind::Device);
-        let id = Ulid::new().to_string();
+        let id = crate::ambient::ulid().to_string();
         let timestamp = now();
         let record = DeviceRecord {
             id: id.clone(),
@@ -375,8 +390,7 @@ impl Accounts {
             updated_by: id.clone(),
             updated_at: timestamp,
         };
-        self.store
-            .put(schema::DEVICES, &AccountId::new(&account.id), &id, &record)?;
+        self.store_new_device(account, &record)?;
 
         Ok(AuthGrant {
             account: account.clone(),
@@ -401,7 +415,7 @@ fn validate_scopes(scopes: &[String]) -> Result<Vec<String>, AccountError> {
 }
 
 fn now() -> String {
-    Utc::now().to_rfc3339()
+    crate::ambient::now().to_rfc3339()
 }
 
 #[cfg(test)]
@@ -425,6 +439,16 @@ mod tests {
             panic!("fresh store should auto-adopt");
         };
         assert_eq!(grant.account.id, DEFAULT_ACCOUNT_ID);
+    }
+
+    #[test]
+    fn a_federated_only_account_is_never_auto_adopted() {
+        let (dir, accounts) = accounts();
+        crate::federation::guard::mark(dir.path(), DEFAULT_ACCOUNT_ID).expect("mark");
+        assert_eq!(
+            accounts.claim_device("stranger").expect("claim"),
+            ClaimOutcome::PairingRequired
+        );
     }
 
     #[test]

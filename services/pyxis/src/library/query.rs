@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use chrono::DateTime;
 use miniz_oxide::{deflate::compress_to_vec, inflate::decompress_to_vec_with_limit};
 
 use super::{Album, Library, LibraryError};
@@ -72,7 +72,7 @@ impl Library {
             return Err(LibraryError::InvalidQuery("limit must be 1..100"));
         }
         let scope = serde_json::json!([account.as_str(), shelf_id]).to_string();
-        let now = Utc::now().timestamp();
+        let now = crate::ambient::now().timestamp();
         if let Some(cursor) = query.cursor {
             if query.text.is_some()
                 || query.artist.is_some()

@@ -108,17 +108,59 @@ fn normalize(value: &str) -> String {
     result
 }
 
+const GUEST_MARKERS: [&str; 3] = [" featuring ", " feat ", " ft "];
+
+fn primary_credit(normalized: &str) -> &str {
+    GUEST_MARKERS
+        .into_iter()
+        .filter_map(|marker| normalized.find(marker))
+        .min()
+        .map_or(normalized, |index| &normalized[..index])
+}
+
 fn normalize_artist(value: &str) -> String {
     let normalized = normalize(value);
-    let primary = [" featuring ", " feat ", " ft "]
-        .into_iter()
-        .filter_map(|separator| normalized.find(separator))
-        .min()
-        .map_or(normalized.as_str(), |index| &normalized[..index]);
+    let primary = primary_credit(&normalized);
     primary
         .strip_prefix("the ")
         .unwrap_or(primary)
         .replace(" and ", " ")
+}
+
+// The scorer ignores guest credits. Preserve list boundaries before punctuation
+// normalization, and compare whole guest names rather than a bag of words.
+pub(crate) fn guest_artists(artist: &str) -> BTreeSet<String> {
+    let normalized = normalize(artist);
+    let primary = primary_credit(&normalized);
+    if primary == normalized {
+        return BTreeSet::new();
+    }
+    let mut skip = primary.split_whitespace().count() + 1;
+    let mut guests = BTreeSet::new();
+    for part in artist.split([',', ';', '&']) {
+        let part = normalize(part);
+        let words: Vec<_> = part.split_whitespace().collect();
+        let start = skip.min(words.len());
+        skip -= start;
+        let separator = |word: &&str| {
+            *word == "and" || GUEST_MARKERS.iter().any(|marker| marker.trim() == *word)
+        };
+        for name in words[start..].split(separator) {
+            if !name.is_empty() {
+                guests.insert(name.join(" "));
+            }
+        }
+    }
+    if guests.is_empty() {
+        guests.insert(normalized[primary.len()..].trim().to_owned());
+    }
+    guests
+}
+
+pub(crate) fn same_normalized_metadata(left: &MatchItem, right: &MatchItem) -> bool {
+    normalize_artist(&left.artist) == normalize_artist(&right.artist)
+        && normalize(&left.title) == normalize(&right.title)
+        && left.album.as_deref().map(normalize) == right.album.as_deref().map(normalize)
 }
 
 fn variants(value: &str) -> BTreeSet<&'static str> {

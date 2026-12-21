@@ -2,6 +2,7 @@
 
 pub mod cache;
 mod output_tokens;
+mod peer;
 pub mod proxy;
 pub(crate) use output_tokens::OutputStreamGrant;
 pub use output_tokens::OutputStreamTokens;
@@ -30,7 +31,8 @@ use crate::plugins::host::PluginHost;
 use crate::rpc::contract::RpcFailure;
 
 use cache::StreamCache;
-use proxy::{fetch_to_cache, ProxyError, RemoteStreamDescriptor, MAX_STREAM_BYTES};
+use peer::PeerOutcome;
+use proxy::{fetch_to_cache, FetchError, ProxyError, RemoteStreamDescriptor, MAX_STREAM_BYTES};
 
 #[derive(Clone)]
 pub struct StreamService {
@@ -67,104 +69,27 @@ pub async fn stream(
     headers: HeaderMap,
 ) -> Response {
     let (account_id, expected_candidate_id, preferred_formats, selected_format) =
-        if let Some(grant) = query.output_token.as_deref().and_then(|token| {
-            state
-                .output_stream_tokens
-                .authorize(token, &track_id, Utc::now().timestamp())
-        }) {
-            (
-                AccountId::new(grant.account_id),
-                Some(grant.candidate_id),
-                grant.preferred_formats,
-                grant.selected_format,
-            )
-        } else {
-            let Some(bearer) = bearer_token(&headers).map(str::to_owned) else {
-                return failure(
-                    StatusCode::UNAUTHORIZED,
-                    RpcFailure::permanent("auth.required", "stream requires a bearer token"),
-                );
-            };
-            let accounts = state.accounts.clone();
-            let auth =
-                match tokio::task::spawn_blocking(move || accounts.authenticate(&bearer)).await {
-                    Ok(Ok(Some(auth))) if auth.allows(SCOPE_ACCOUNT_READ) => auth,
-                    Ok(Ok(Some(_))) => {
-                        return failure(
-                            StatusCode::FORBIDDEN,
-                            RpcFailure::permanent(
-                                "auth.insufficientScope",
-                                "stream requires account:read",
-                            ),
-                        );
-                    }
-                    Ok(Ok(None)) => {
-                        return failure(
-                            StatusCode::UNAUTHORIZED,
-                            RpcFailure::permanent(
-                                "auth.invalidToken",
-                                "bearer token is invalid or revoked",
-                            ),
-                        );
-                    }
-                    Ok(Err(error)) => {
-                        return failure(
-                            StatusCode::SERVICE_UNAVAILABLE,
-                            RpcFailure::retryable("auth.unavailable", error.to_string()),
-                        );
-                    }
-                    Err(error) => {
-                        return failure(
-                            StatusCode::SERVICE_UNAVAILABLE,
-                            RpcFailure::retryable("auth.unavailable", error.to_string()),
-                        );
-                    }
-                };
-            (auth.account_id, None, Vec::new(), None)
+        match stream_grant(&state, &track_id, &query, &headers).await {
+            Ok(grant) => grant,
+            Err(response) => return response,
         };
 
-    let media = state.media.clone();
-    let plugins = state.plugins.clone();
-    let live = plugins.live_ids();
-    let resolution_account_id = account_id.clone();
-    let track_for_resolution = track_id.clone();
-    let candidate_for_resolution = expected_candidate_id.clone();
-    let resolved = tokio::task::spawn_blocking(move || match candidate_for_resolution {
-        Some(candidate_id) => media.resolve_id(
-            &resolution_account_id,
-            &track_for_resolution,
-            &candidate_id,
-            &live,
-        ),
-        None => media.resolve(&resolution_account_id, &track_for_resolution, &live),
-    })
-    .await;
-    let candidate = match resolved {
-        Ok(Ok(ResolveOutcome::Ready(candidate))) => candidate,
-        Ok(Ok(ResolveOutcome::Unavailable)) => {
-            return failure(
-                StatusCode::NOT_FOUND,
-                RpcFailure::permanent(
-                    "stream.unavailable",
-                    format!("track '{track_id}' has no available media candidate"),
-                ),
-            );
-        }
-        Ok(Err(error)) => {
-            return failure(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                RpcFailure::retryable("media.unavailable", error.to_string()),
-            );
-        }
-        Err(error) => {
-            return failure(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                RpcFailure::retryable("media.unavailable", error.to_string()),
-            );
-        }
+    let candidate = match resolve_or_respond(
+        &state,
+        &account_id,
+        &track_id,
+        expected_candidate_id.as_deref(),
+        selected_format.as_deref(),
+        headers.get(header::RANGE),
+    )
+    .await
+    {
+        Ok(candidate) => candidate,
+        Err(response) => return response,
     };
 
-    let candidate_id = candidate.id.clone();
+    let mut candidate_id = candidate.id.clone();
+    let chosen = candidate.clone();
     let cache_key = match &selected_format {
         Some(format) => format!("{}:selected:{format}", candidate.id),
         None if preferred_formats.is_empty() => candidate.id.clone(),
@@ -187,102 +112,67 @@ pub async fn stream(
             plugin_id,
             external_id,
         } => {
-            let mut descriptor = match resolve_plugin_stream(
-                plugins.clone(),
-                state.plugin_credentials.clone(),
-                account_id.clone(),
-                plugin_id.clone(),
-                external_id.clone(),
-                preferred_formats.clone(),
+            // D113: with no local copy, a better peer version goes before the provider.
+            let better = peer::better_than(&state, &account_id, &track_id, &chosen).await;
+            if let PeerOutcome::Served(response) = peer::serve(
+                &state,
+                &account_id,
+                better,
+                selected_format.as_deref(),
+                headers.get(header::RANGE),
             )
             .await
             {
-                Ok(descriptor) => descriptor,
-                Err(error) => return failure(StatusCode::BAD_GATEWAY, error),
-            };
-            if !format_matches_selected(descriptor.format.as_deref(), selected_format.as_deref()) {
-                return failure(
-                    StatusCode::BAD_GATEWAY,
-                    RpcFailure::retryable(
-                        "plugin.streamFormat",
-                        "source did not honor the output ticket's selected format",
-                    ),
-                );
+                return response;
             }
-            let mut fetched = fetch_to_cache(
-                &state.stream.cache,
-                &cache_key,
-                &descriptor,
-                &state.stream.client,
+            let tried = provider_file(
+                &state,
+                ProviderRequest {
+                    account_id: account_id.clone(),
+                    plugin_id,
+                    external_id,
+                    preferred_formats: preferred_formats.clone(),
+                    selected_format: selected_format.clone(),
+                    cache_key,
+                    stored_format: candidate.format.clone(),
+                },
             )
             .await;
-
-            // Provider media URLs expire, but sessions persist only track identity. A
-            // credential-style status gets one fresh resolution; every other failure is
-            // returned immediately, and a second expiry is not retried again.
-            if matches!(fetched, Err(ProxyError::Status(401 | 403 | 410))) {
-                descriptor = match resolve_plugin_stream(
-                    plugins.clone(),
-                    state.plugin_credentials.clone(),
-                    account_id.clone(),
-                    plugin_id.clone(),
-                    external_id.clone(),
-                    preferred_formats.clone(),
+            match tried {
+                Ok(found) => found,
+                // Bytes had started: return the failure as before (D88).
+                Err(failed) if failed.started => return failed.response,
+                Err(failed) => match local_after_failure(
+                    &state,
+                    &account_id,
+                    &track_id,
+                    chosen,
+                    selected_format.as_deref(),
                 )
                 .await
                 {
-                    Ok(descriptor) => descriptor,
-                    Err(error) => return failure(StatusCode::BAD_GATEWAY, error),
-                };
-                if !format_matches_selected(
-                    descriptor.format.as_deref(),
-                    selected_format.as_deref(),
-                ) {
-                    return failure(
-                        StatusCode::BAD_GATEWAY,
-                        RpcFailure::retryable(
-                            "plugin.streamFormat",
-                            "source did not honor the output ticket's selected format",
-                        ),
-                    );
-                }
-                fetched = fetch_to_cache(
-                    &state.stream.cache,
-                    &cache_key,
-                    &descriptor,
-                    &state.stream.client,
-                )
-                .await;
-            }
-
-            let path = match fetched {
-                Ok(path) => path,
-                Err(ProxyError::Status(401 | 403 | 410)) => {
-                    match fetch_via_plugin(
-                        &state.stream.cache,
-                        &cache_key,
-                        plugins,
-                        state.plugin_credentials.clone(),
-                        PluginStreamRequest {
-                            account_id: account_id.clone(),
-                            plugin_id,
-                            external_id,
-                            preferred_formats: preferred_formats.clone(),
-                        },
-                    )
-                    .await
-                    {
-                        Ok(path) => path,
-                        Err(error) => return failure(StatusCode::BAD_GATEWAY, error),
+                    Some((id, path, format)) => {
+                        candidate_id = id;
+                        (path, format)
                     }
-                }
-                Err(error) => return proxy_failure(error),
-            };
-            let format = descriptor
-                .format
-                .clone()
-                .or_else(|| candidate.format.clone());
-            (path, format)
+                    // No local copy either: a member's copy, the end of the chain (D113).
+                    None => {
+                        let offered = peer::offer(&state, &account_id, &track_id, None).await;
+                        return match peer::serve(
+                            &state,
+                            &account_id,
+                            offered,
+                            selected_format.as_deref(),
+                            headers.get(header::RANGE),
+                        )
+                        .await
+                        {
+                            PeerOutcome::Served(response) => response,
+                            _ => failed.response,
+                        };
+                    }
+                },
+            }
         }
     };
 
@@ -293,6 +183,260 @@ pub async fn stream(
         headers.get(header::RANGE),
     )
     .await
+}
+
+/// Why the provider path produced no file: the response it would send, and whether any
+/// upstream audio byte had arrived. Only a failure before the first byte falls back (D88).
+struct ProviderFailure {
+    response: Response,
+    started: bool,
+}
+
+impl ProviderFailure {
+    fn before(response: Response) -> Self {
+        ProviderFailure {
+            response,
+            started: false,
+        }
+    }
+}
+
+fn format_refused() -> Response {
+    failure(
+        StatusCode::BAD_GATEWAY,
+        RpcFailure::retryable(
+            "plugin.streamFormat",
+            "source did not honor the output ticket's selected format",
+        ),
+    )
+}
+
+struct ProviderRequest {
+    account_id: AccountId,
+    plugin_id: String,
+    external_id: String,
+    preferred_formats: Vec<String>,
+    selected_format: Option<String>,
+    cache_key: String,
+    stored_format: Option<String>,
+}
+
+/// The cached file of a provider candidate: resolve its stream through the plugin and fetch
+/// it whole. Every wait is the plugin call timeout or the byte client's own limits.
+async fn provider_file(
+    state: &AppState,
+    request: ProviderRequest,
+) -> Result<(std::path::PathBuf, Option<String>), ProviderFailure> {
+    let ProviderRequest {
+        account_id,
+        plugin_id,
+        external_id,
+        preferred_formats,
+        selected_format,
+        cache_key,
+        stored_format,
+    } = request;
+    let plugins = state.plugins.clone();
+    let resolve = || {
+        resolve_plugin_stream(
+            plugins.clone(),
+            state.plugin_credentials.clone(),
+            account_id.clone(),
+            plugin_id.clone(),
+            external_id.clone(),
+            preferred_formats.clone(),
+        )
+    };
+    let mut descriptor = resolve()
+        .await
+        .map_err(|error| ProviderFailure::before(failure(StatusCode::BAD_GATEWAY, error)))?;
+    if !format_matches_selected(descriptor.format.as_deref(), selected_format.as_deref()) {
+        return Err(ProviderFailure::before(format_refused()));
+    }
+    let fetch = |descriptor: RemoteStreamDescriptor| {
+        let (cache, client, key) = (&state.stream.cache, &state.stream.client, &cache_key);
+        async move { fetch_to_cache(cache, key, &descriptor, client).await }
+    };
+    let mut fetched = fetch(descriptor.clone()).await;
+
+    // Provider media URLs expire, but sessions persist only track identity. A
+    // credential-style status gets one fresh resolution; every other failure is
+    // returned immediately, and a second expiry is not retried again.
+    if matches!(&fetched, Err(e) if matches!(e.error, ProxyError::Status(401 | 403 | 410))) {
+        descriptor = resolve()
+            .await
+            .map_err(|error| ProviderFailure::before(failure(StatusCode::BAD_GATEWAY, error)))?;
+        if !format_matches_selected(descriptor.format.as_deref(), selected_format.as_deref()) {
+            return Err(ProviderFailure::before(format_refused()));
+        }
+        fetched = fetch(descriptor.clone()).await;
+    }
+
+    let path = match fetched {
+        Ok(path) => path,
+        Err(FetchError {
+            error: ProxyError::Status(401 | 403 | 410),
+            started,
+        }) => fetch_via_plugin(
+            &state.stream.cache,
+            &cache_key,
+            plugins,
+            state.plugin_credentials.clone(),
+            PluginStreamRequest {
+                account_id,
+                plugin_id,
+                external_id,
+                preferred_formats,
+            },
+        )
+        .await
+        .map_err(|error| ProviderFailure {
+            response: failure(StatusCode::BAD_GATEWAY, error),
+            started,
+        })?,
+        Err(FetchError { error, started }) => {
+            return Err(ProviderFailure {
+                response: proxy_failure(error),
+                started,
+            })
+        }
+    };
+    let format = descriptor.format.clone().or(stored_format);
+    Ok((path, format))
+}
+
+/// D88, quality first with the local copy on failure: when the provider candidate failed
+/// before its first byte, the same request serves the best verified local candidate of the
+/// track, if one exists and suits an output ticket's selected format. Returns its id, path
+/// and format.
+async fn local_after_failure(
+    state: &AppState,
+    account_id: &AccountId,
+    track_id: &str,
+    chosen: crate::media::ResolvedCandidate,
+    selected_format: Option<&str>,
+) -> Option<(String, std::path::PathBuf, Option<String>)> {
+    let media = state.media.clone();
+    let (account, track) = (account_id.clone(), track_id.to_string());
+    let local =
+        tokio::task::spawn_blocking(move || media.fallback_local(&account, &track, &chosen))
+            .await
+            .ok()?
+            .ok()??;
+    if !format_matches_selected(local.format.as_deref(), selected_format) {
+        return None;
+    }
+    let ResolvedLocation::Local { absolute_path, .. } = local.location else {
+        return None;
+    };
+    tracing::info!(%track_id, candidate = %local.id, "provider stream failed; serving the local copy");
+    Some((local.id, absolute_path, local.format))
+}
+
+/// The candidate `/stream` plays: the expected one of an output ticket, or the best one.
+/// When nothing here plays the track, a member's verified copy may (D113); its response,
+/// or the unavailable one, is returned as the error.
+async fn resolve_or_respond(
+    state: &AppState,
+    account_id: &AccountId,
+    track_id: &str,
+    expected: Option<&str>,
+    selected_format: Option<&str>,
+    range: Option<&HeaderValue>,
+) -> Result<crate::media::ResolvedCandidate, Response> {
+    let media = state.media.clone();
+    let live = state.plugins.live_ids();
+    let (account, track, wanted) = (
+        account_id.clone(),
+        track_id.to_string(),
+        expected.map(str::to_owned),
+    );
+    let resolved = tokio::task::spawn_blocking(move || match wanted {
+        Some(candidate_id) => media.resolve_id(&account, &track, &candidate_id, &live),
+        None => media.resolve(&account, &track, &live),
+    })
+    .await;
+    match resolved {
+        Ok(Ok(ResolveOutcome::Ready(candidate))) => Ok(candidate),
+        Ok(Ok(ResolveOutcome::Unavailable)) => {
+            let offered = peer::offer(state, account_id, track_id, expected).await;
+            match peer::serve(state, account_id, offered, selected_format, range).await {
+                PeerOutcome::Served(response) | PeerOutcome::Failed(response) => Err(response),
+                PeerOutcome::NoOffer => Err(failure(
+                    StatusCode::NOT_FOUND,
+                    RpcFailure::permanent(
+                        "stream.unavailable",
+                        format!("track '{track_id}' has no available media candidate"),
+                    ),
+                )),
+            }
+        }
+        Ok(Err(error)) => Err(failure(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            RpcFailure::retryable("media.unavailable", error.to_string()),
+        )),
+        Err(error) => Err(failure(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            RpcFailure::retryable("media.unavailable", error.to_string()),
+        )),
+    }
+}
+
+/// Who may read this stream, and for which candidate and formats: an output ticket, or a
+/// bearer with `account:read`.
+async fn stream_grant(
+    state: &AppState,
+    track_id: &str,
+    query: &StreamQuery,
+    headers: &HeaderMap,
+) -> Result<(AccountId, Option<String>, Vec<String>, Option<String>), Response> {
+    if let Some(grant) = query.output_token.as_deref().and_then(|token| {
+        state
+            .output_stream_tokens
+            .authorize(token, track_id, Utc::now().timestamp())
+    }) {
+        return Ok((
+            AccountId::new(grant.account_id),
+            Some(grant.candidate_id),
+            grant.preferred_formats,
+            grant.selected_format,
+        ));
+    }
+    let Some(bearer) = bearer_token(headers).map(str::to_owned) else {
+        return Err(failure(
+            StatusCode::UNAUTHORIZED,
+            RpcFailure::permanent("auth.required", "stream requires a bearer token"),
+        ));
+    };
+    let accounts = state.accounts.clone();
+    let auth = match tokio::task::spawn_blocking(move || accounts.authenticate(&bearer)).await {
+        Ok(Ok(Some(auth))) if auth.allows(SCOPE_ACCOUNT_READ) => auth,
+        Ok(Ok(Some(_))) => {
+            return Err(failure(
+                StatusCode::FORBIDDEN,
+                RpcFailure::permanent("auth.insufficientScope", "stream requires account:read"),
+            ));
+        }
+        Ok(Ok(None)) => {
+            return Err(failure(
+                StatusCode::UNAUTHORIZED,
+                RpcFailure::permanent("auth.invalidToken", "bearer token is invalid or revoked"),
+            ));
+        }
+        Ok(Err(error)) => {
+            return Err(failure(
+                StatusCode::SERVICE_UNAVAILABLE,
+                RpcFailure::retryable("auth.unavailable", error.to_string()),
+            ));
+        }
+        Err(error) => {
+            return Err(failure(
+                StatusCode::SERVICE_UNAVAILABLE,
+                RpcFailure::retryable("auth.unavailable", error.to_string()),
+            ));
+        }
+    };
+    Ok((auth.account_id, None, Vec::new(), None))
 }
 
 async fn resolve_plugin_stream(

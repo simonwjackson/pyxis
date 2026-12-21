@@ -4,11 +4,14 @@ import type { RpcLibraryAlbum, RpcSession } from "../../../../contracts/generate
 import { RpcError, type WorkerRpc } from "../rpc/client"
 import type {
   WorkerDatabase,
+  WorkerLibrarySnapshot,
   WorkerOutboxEntry,
   WorkerOutboxVerdict,
   WorkerSettlementAction,
   WorkerSettlementResult,
 } from "./contract"
+import { verifyBinding } from "./core-binding"
+import { listenRejection, pullLibrary } from "./library-sync"
 import { submitListens } from "./listen-sync"
 import { hasRetiredSessionIntent, RETIRED_SESSION_INTENT_BLOCKER } from "./retired-session-intent"
 
@@ -37,9 +40,31 @@ export async function sync(
   rpc: WorkerRpc,
   scope: SyncScope = "all",
 ): Promise<SyncReport> {
+  // Verify before even reserving a session list. Full sync reuses the proof (D131).
+  const expected = (await database.settings()).federatedAccount
+  let verified: WorkerLibrarySnapshot | undefined
+  if (expected !== undefined) {
+    try {
+      verified = await pullLibrary(rpc)
+      verifyBinding(expected, verified)
+    } catch (cause) {
+      const error = rpcFailure(cause)
+      return {
+        pulled: 0,
+        pushed: 0,
+        dropped: [],
+        deferred: (await database.outbox()).length,
+        offline: error.retryable,
+        authRequired: error.auth,
+        albumPullFailed: scope === "all",
+        sessionPullFailed: true,
+        ...(error.retryable || error.auth ? {} : { failure: error.message }),
+      }
+    }
+  }
   const skippedAlbums: DomainPull<RemoteAlbums> = { count: 0, offline: false, authRequired: false }
   const [albums, sessions] = await Promise.all([
-    scope === "all" ? pullAlbums(database, rpc) : skippedAlbums,
+    scope === "all" ? pullAlbums(database, rpc, verified) : skippedAlbums,
     pullSessions(database, rpc),
   ])
   const failure = [albums.failure, sessions.failure]
@@ -82,18 +107,19 @@ interface DomainPull<T> {
 async function pullAlbums(
   database: WorkerDatabase,
   rpc: WorkerRpc,
+  verified?: WorkerLibrarySnapshot,
 ): Promise<DomainPull<RemoteAlbums>> {
-  let remote: readonly RpcLibraryAlbum[]
+  let snapshot: WorkerLibrarySnapshot
   try {
-    remote = await rpc.listAlbums()
+    snapshot = verified ?? (await pullLibrary(rpc))
   } catch (cause) {
     return pullFailure(cause)
   }
   return {
-    count: await database.applyRemoteAlbums(remote),
+    count: await database.applyLibrarySnapshot(snapshot),
     offline: false,
     authRequired: false,
-    remote: new Map(remote.map((row) => [row.id, row])),
+    remote: new Map(snapshot.albums.map((row) => [row.id, row])),
   }
 }
 
@@ -108,7 +134,7 @@ async function pullSessions(
   } catch (cause) {
     return pullFailure(cause)
   }
-  const count = await database.applyRemoteSessions(remote, fence)
+  const count = await database.applyRemoteSessions(remote, fence, await peerViews(rpc, remote))
   // Do not drain pending commands against a list we discarded.
   if (count === "superseded") return { count: 0, offline: false, authRequired: false }
   return {
@@ -116,6 +142,23 @@ async function pullSessions(
     offline: false,
     authRequired: false,
     remote: new Map(remote.map((row) => [row.id, row])),
+  }
+}
+
+/// The listed sessions the core shows as views of other cores (D83). A core from before
+/// stage 3 answers `request.unknownOperation` and hosts every session it lists. When the
+/// views cannot be read, every listed session counts as hosted elsewhere for this pull, so
+/// the pull removes no cached row.
+async function peerViews(
+  rpc: WorkerRpc,
+  listed: readonly RpcSession[],
+): Promise<ReadonlySet<string>> {
+  if (rpc.listPeerSessions === undefined) return new Set()
+  try {
+    return new Set((await rpc.listPeerSessions()).map((view) => view.session.id))
+  } catch (cause) {
+    if (rpcFailure(cause).code === "request.unknownOperation") return new Set()
+    return new Set(listed.map((session) => session.id))
   }
 }
 
@@ -162,17 +205,25 @@ async function drain(
     }
   }
 
+  // Sessions whose commands wait for proof of retirement. Their later commands wait too,
+  // in order; other sessions' commands still drain.
+  const waiting = new Set<string>()
   for (const entry of entries) {
     if (entry.kind !== "session.command" || authRequired) continue
+    if (waiting.has(entry.sessionId)) continue
     let result: WorkerSettlementResult
     if (hasRetiredSessionIntent(entry)) {
       result = { outcome: "deferred", reason: "storage", failure: RETIRED_SESSION_INTENT_BLOCKER }
     } else if (entry.settlement !== undefined) {
-      result = await settle(database, entry.id, resumeAction(entry, sessions))
+      result = await settle(database, entry.id, await resumeAction(database, entry, sessions))
     } else if (sessions !== undefined) {
       result = await pushSessionCommand(database, rpc, entry, sessions)
     } else continue
     collect(entry.id, result)
+    if (result.outcome === "deferred" && WAITING.has(result.failure ?? "")) {
+      waiting.add(entry.sessionId)
+      continue
+    }
     if (result.outcome === "deferred") break
   }
 
@@ -198,14 +249,10 @@ async function drain(
         await settle(database, id, { _tag: "Settle", verdict: { _tag: "ListenAccepted" } }),
       )
     }
+    const queued = new Map(pending.map((entry) => [entry.id, entry.event]))
     for (const rejection of submission.rejected) {
-      collect(
-        rejection.id,
-        await settle(database, rejection.id, {
-          _tag: "Settle",
-          verdict: { _tag: "Rejected", reason: rejection.reason },
-        }),
-      )
+      const action = await listenRejection(rpc, queued.get(rejection.id), rejection)
+      collect(rejection.id, await settle(database, rejection.id, action))
     }
     for (const id of submission.deferred) {
       collect(
@@ -237,8 +284,7 @@ async function pushSessionCommand(
   sessions: RemoteSessions,
 ): Promise<WorkerSettlementResult> {
   const remote = sessions.get(entry.sessionId)
-  if (remote === undefined)
-    return settle(database, entry.id, { _tag: "Settle", verdict: { _tag: "Removed" } })
+  if (remote === undefined) return settleAbsent(database, entry)
   try {
     // Repair interrupted local receipts before removing their only replay evidence.
     const local = (await database.session(entry.sessionId)) ?? remote
@@ -250,16 +296,22 @@ async function pushSessionCommand(
   try {
     updated = await rpc.runSessionCommand(entry.sessionId, entry.command, entry.commandId)
   } catch (cause) {
+    // Another core hosts the session (a client rebound to this core). The command waits
+    // for that core; only its removal from the account rejects it (`session.hostRemoved`).
+    if (rpcFailure(cause).code === HOSTED_ELSEWHERE_CODE) {
+      return settle(database, entry.id, {
+        _tag: "Defer",
+        cause: "storage",
+        reason: HOSTED_ELSEWHERE,
+      })
+    }
     return settle(
       database,
       entry.id,
       rejectedOrDeferred(cause, { _tag: "Session", session: remote }),
     )
   }
-  if (updated === undefined) {
-    sessions.delete(entry.sessionId)
-    return settle(database, entry.id, { _tag: "Settle", verdict: { _tag: "Removed" } })
-  }
+  if (updated === undefined) return settleAbsent(database, entry)
   sessions.set(updated.id, updated)
   return settle(database, entry.id, {
     _tag: "Settle",
@@ -267,18 +319,56 @@ async function pushSessionCommand(
   })
 }
 
-function resumeAction(
+/// A resumed verdict finishes with the latest list only as context. A session missing
+/// from that list is `Removed` only with a retirement marker; otherwise the recorded
+/// verdict stands on its own.
+async function resumeAction(
+  database: WorkerDatabase,
   entry: WorkerOutboxEntry,
   sessions: RemoteSessions | undefined,
-): WorkerSettlementAction {
-  if (entry.kind === "session.command" && sessions !== undefined) {
-    const session = sessions.get(entry.sessionId)
-    return {
-      _tag: "Resume",
-      latest: session === undefined ? { _tag: "Removed" } : { _tag: "Session", session },
-    }
+): Promise<WorkerSettlementAction> {
+  if (entry.kind !== "session.command") return { _tag: "Resume" }
+  let retired: boolean
+  try {
+    retired = await database.sessionRetired(entry.sessionId)
+  } catch (cause) {
+    return { _tag: "Defer", cause: "storage", reason: message(cause) }
   }
-  return { _tag: "Resume" }
+  if (retired) return { _tag: "Resume", latest: { _tag: "Removed" } }
+  const session = sessions?.get(entry.sessionId)
+  return session === undefined
+    ? { _tag: "Resume" }
+    : { _tag: "Resume", latest: { _tag: "Session", session } }
+}
+
+/// The core did not list or did not know the session. A stale core, or another core,
+/// proves nothing (D66): only the explicit retirement marker settles it as `Removed`.
+export const UNCONFIRMED_REMOVAL =
+  "the core does not list this session and no retirement was received; its commands stay queued"
+
+/// The core lists the session as hosted by another core of the account.
+export const HOSTED_ELSEWHERE =
+  "another core hosts this session; its commands stay queued until that core answers or is removed from the account"
+const HOSTED_ELSEWHERE_CODE = "session.hostedElsewhere"
+/// Deferrals that hold one session's commands while other sessions drain.
+const WAITING = new Set([UNCONFIRMED_REMOVAL, HOSTED_ELSEWHERE])
+
+async function settleAbsent(
+  database: WorkerDatabase,
+  entry: Extract<WorkerOutboxEntry, { kind: "session.command" }>,
+): Promise<WorkerSettlementResult> {
+  let retired: boolean
+  try {
+    retired = await database.sessionRetired(entry.sessionId)
+  } catch (cause) {
+    return settle(database, entry.id, { _tag: "Defer", cause: "storage", reason: message(cause) })
+  }
+  if (retired) return settle(database, entry.id, { _tag: "Settle", verdict: { _tag: "Removed" } })
+  return settle(database, entry.id, {
+    _tag: "Defer",
+    cause: "storage",
+    reason: UNCONFIRMED_REMOVAL,
+  })
 }
 
 function rejectedOrDeferred(

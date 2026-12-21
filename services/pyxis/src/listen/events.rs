@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat};
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
 
@@ -91,6 +91,10 @@ impl ListenLog {
         }
     }
 
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
+    }
+
     pub fn append_batch(
         &self,
         account: &AccountId,
@@ -136,6 +140,44 @@ impl ListenLog {
             accepted,
             duplicates: total - accepted,
         })
+    }
+
+    /// The journal events of one account that `actor` did not write, in id order. Federation
+    /// export reads this with its projector as `actor`: only listens this core accepted
+    /// from its own principals become its records (D101).
+    pub fn events_not_written_by(
+        &self,
+        account: &AccountId,
+        actor: &str,
+    ) -> Result<Vec<JournalEvent>, ListenError> {
+        let mut rows = self
+            .store
+            .list::<JournalRecord>(schema::LISTEN_EVENTS, account)?;
+        rows.retain(|row| row.updated_by != actor);
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(rows.iter().filter_map(event_of).collect())
+    }
+
+    /// Every journal event of one account, in id order.
+    pub fn all_events(&self, account: &AccountId) -> Result<Vec<JournalEvent>, ListenError> {
+        let mut rows = self
+            .store
+            .list::<JournalRecord>(schema::LISTEN_EVENTS, account)?;
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(rows.iter().filter_map(event_of).collect())
+    }
+
+    /// One event of one account by its public id.
+    pub fn event(
+        &self,
+        account: &AccountId,
+        id: &str,
+    ) -> Result<Option<JournalEvent>, ListenError> {
+        Ok(self
+            .store
+            .get::<JournalRecord>(schema::LISTEN_EVENTS, account, id)?
+            .as_ref()
+            .and_then(event_of))
     }
 
     pub fn history(
@@ -185,6 +227,7 @@ impl ListenLog {
         } else {
             None
         };
+        let chosen = self.chosen(account)?;
         let mut events = Vec::new();
         for record in self
             .store
@@ -199,7 +242,7 @@ impl ListenLog {
             {
                 continue;
             }
-            if let Some(event) = event_of(&record) {
+            if let Some(event) = Self::shown(&chosen, &record) {
                 if kinds.is_none_or(|k| k.contains(&JournalKind::from(&event))) {
                     events.push((time, record.id, event));
                 }
@@ -260,8 +303,22 @@ fn record(event: JournalEvent, actor: &str) -> Result<JournalRecord, ListenError
     }
     row.updated_by = actor.into();
     row.revision = 1;
-    row.updated_at = Utc::now().to_rfc3339_opts(SecondsFormat::Nanos, true);
+    row.updated_at = crate::ambient::now().to_rfc3339_opts(SecondsFormat::Nanos, true);
     Ok(row)
+}
+
+/// The checks `append_events` applies to one event: ULID id and RFC 3339 times.
+pub fn check_event(event: &JournalEvent) -> Result<(), ListenError> {
+    record(event.clone(), "check").map(|_| ())
+}
+
+/// The public id of an event.
+pub(crate) fn id_of(event: &JournalEvent) -> &str {
+    match event {
+        JournalEvent::TrackPlayed(e) => &e.id,
+        JournalEvent::StationSession(e) => &e.id,
+        JournalEvent::Capture(e) => &e.id,
+    }
 }
 
 /// The library commits this write in the same transaction as the album add.
@@ -273,10 +330,10 @@ pub(crate) fn capture_write(
 ) -> Result<StoreWrite, StoreError> {
     let row = record(
         JournalEvent::Capture(ListenCaptureInput {
-            id: Ulid::new().to_string(),
+            id: crate::ambient::ulid().to_string(),
             album_id: album_id.into(),
             device_id: device_id.map(str::to_owned),
-            captured_at: Utc::now().to_rfc3339(),
+            captured_at: crate::ambient::now().to_rfc3339(),
             entry_context: context,
         }),
         actor,
@@ -285,7 +342,7 @@ pub(crate) fn capture_write(
     Store::write(schema::LISTEN_EVENTS, &row.id, &row)
 }
 
-fn event_of(row: &JournalRecord) -> Option<JournalEvent> {
+pub(crate) fn event_of(row: &JournalRecord) -> Option<JournalEvent> {
     Some(match row.kind.as_str() {
         "trackPlayed" => JournalEvent::TrackPlayed(TrackListenInput {
             id: row.id.clone(),
@@ -336,7 +393,7 @@ mod property_tests {
             let account = AccountId::new("account-a");
             let events: Vec<_> = (0..count)
                 .map(|index| TrackListenInput {
-                    id: Ulid::new().to_string(),
+                    id: crate::ambient::ulid().to_string(),
                     track_id: format!("track-{index}"),
                     album_id: Some("album-a".into()),
                     device_id: "device-a".into(),

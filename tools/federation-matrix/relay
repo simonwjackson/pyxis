@@ -1,0 +1,21 @@
+#!/usr/bin/env nix
+#! nix shell nixpkgs#bash nixpkgs#coreutils nixpkgs#util-linux nixpkgs#passt nixpkgs#ffmpeg-headless nixpkgs#bun --command bash
+# shellcheck shell=bash
+# One pairing and sync pass in the default n0 relay mode, with no direct path between the
+# two cores (each in its own pasta namespace; no UDP forwarded in). Needs the internet.
+#
+#   tools/federation-matrix/relay <pyxis> <root> <evidence.json>
+set -euo pipefail
+
+if [ "$#" -lt 3 ]; then
+  sed -n '4,7p' "$0" >&2
+  exit 2
+fi
+pyxis=$(realpath "$1")
+root=$(realpath -m "$2")
+evidence=$(realpath -m "$3")
+here=$(cd "$(dirname "$0")" && pwd)
+umask 077
+mkdir -p "$root" "$(dirname "$evidence")"
+exec bun run "$here/src/relay/main.ts" --pyxis "$pyxis" --ffmpeg-dir "$(dirname "$(command -v ffmpeg)")" \
+  --root "$root" --out "$evidence"

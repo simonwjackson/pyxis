@@ -5,12 +5,11 @@ import {
   OFFLINE_MEDIA_CACHE,
   OFFLINE_STAGING_CACHE,
   readMapping,
-  STREAM_AUTH_CACHE,
-  STREAM_FENCE_CACHE,
   streamMappingUrl,
 } from "../worker/offline-cache"
 import { offlineStreamResponse } from "./offline-response"
 import { isShellAsset, navigationShellResponse, SHELL_CACHE_PREFIX, shellCacheName } from "./shell"
+import { type StreamCredentials, StreamFence } from "./stream-fence"
 
 interface ExtendableEventLike extends Event {
   waitUntil(promise: Promise<unknown>): void
@@ -47,23 +46,19 @@ const worker = self as unknown as ServiceWorkerScopeLike
 const BUILT_ASSETS = JSON.parse("__PYXIS_ASSET_MANIFEST__") as readonly string[]
 const SHELL_CACHE = shellCacheName(BUILT_ASSETS)
 const SHELL_ASSETS = new Set(BUILT_ASSETS)
-interface StreamCredentials {
-  readonly token: string
-  readonly accountId: string
-  readonly deviceId: string
-  readonly streamEpoch: number
-}
-
-interface StreamState {
-  readonly streamEpoch: number
-  readonly transactionId?: string
-  readonly token?: string
-  readonly accountId?: string
-  readonly deviceId?: string
-}
-
 const STREAM_STATE_URL = new URL("/__pyxis/stream-auth/current", worker.location.origin).href
-let streamState: StreamState | undefined
+const streamFence = new StreamFence(
+  {
+    open: async (name) => {
+      const cache = await caches.open(name)
+      return {
+        match: async (url) => (await cache.match(url)) ?? undefined,
+        put: (url, response) => cache.put(url, response),
+      }
+    },
+  },
+  STREAM_STATE_URL,
+)
 let streamStateChain: Promise<void> = Promise.resolve()
 
 async function install(): Promise<void> {
@@ -129,82 +124,6 @@ async function shellResponse(request: Request): Promise<Response> {
   return fetch(request)
 }
 
-async function decodeStreamState(response: Response | undefined): Promise<StreamState | undefined> {
-  if (response === undefined) return undefined
-  const value: unknown = await response.json()
-  if (!isRecord(value) || !Number.isSafeInteger(value.streamEpoch)) {
-    throw new Error("stream credential state is corrupt")
-  }
-  return {
-    streamEpoch: Number(value.streamEpoch),
-    ...(typeof value.transactionId === "string" ? { transactionId: value.transactionId } : {}),
-    ...(typeof value.token === "string" ? { token: value.token } : {}),
-    ...(typeof value.accountId === "string" ? { accountId: value.accountId } : {}),
-    ...(typeof value.deviceId === "string" ? { deviceId: value.deviceId } : {}),
-  }
-}
-
-async function loadStreamState(): Promise<StreamState> {
-  if (streamState !== undefined) return streamState
-  const [fenceCache, authCache] = await Promise.all([
-    caches.open(STREAM_FENCE_CACHE),
-    caches.open(STREAM_AUTH_CACHE),
-  ])
-  const [fence, authorized] = await Promise.all([
-    decodeStreamState((await fenceCache.match(STREAM_STATE_URL)) ?? undefined),
-    decodeStreamState((await authCache.match(STREAM_STATE_URL)) ?? undefined),
-  ])
-  if (fence === undefined && authorized === undefined) {
-    streamState = { streamEpoch: 0 }
-  } else if (fence === undefined) {
-    throw new Error("stream credential fence is missing")
-  } else if (authorized !== undefined && authorized.streamEpoch === fence.streamEpoch) {
-    streamState = authorized
-  } else {
-    streamState = fence
-  }
-  if (streamState === undefined) throw new Error("stream credential fence is unavailable")
-  return streamState
-}
-
-async function saveStreamState(state: StreamState): Promise<void> {
-  const response = (value: StreamState) =>
-    new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } })
-  const fence = {
-    streamEpoch: state.streamEpoch,
-    ...(state.transactionId === undefined ? {} : { transactionId: state.transactionId }),
-  }
-  await (await caches.open(STREAM_FENCE_CACHE)).put(STREAM_STATE_URL, response(fence))
-  // Fence in memory as soon as the authoritative write lands. If the credential-cache
-  // write fails, old credentials must not remain usable in this live worker.
-  streamState = {
-    streamEpoch: state.streamEpoch,
-    ...(state.transactionId === undefined ? {} : { transactionId: state.transactionId }),
-  }
-  await (await caches.open(STREAM_AUTH_CACHE)).put(STREAM_STATE_URL, response(state))
-  streamState = state
-}
-
-async function credentialsFor(request: Request): Promise<StreamCredentials | undefined> {
-  const url = new URL(request.url)
-  const accountId = url.searchParams.get("pyxisAccount")
-  const deviceId = url.searchParams.get("pyxisDevice")
-  const streamEpoch = Number(url.searchParams.get("pyxisEpoch"))
-  if (accountId === null || deviceId === null || !Number.isSafeInteger(streamEpoch)) {
-    return undefined
-  }
-  const state = await loadStreamState()
-  if (
-    state.streamEpoch !== streamEpoch ||
-    state.token === undefined ||
-    state.accountId !== accountId ||
-    state.deviceId !== deviceId
-  ) {
-    return undefined
-  }
-  return { token: state.token, accountId, deviceId, streamEpoch }
-}
-
 function streamRequest(
   request: Request,
   credentials: StreamCredentials,
@@ -214,13 +133,20 @@ function streamRequest(
   headers.set(ACCOUNT_ID_HEADER, credentials.accountId)
   headers.set(DEVICE_ID_HEADER, credentials.deviceId)
   if (includeAuthorization) headers.set("authorization", `Bearer ${credentials.token}`)
-  // Media-element requests are no-cors guarded. Construct a fresh same-origin request so
-  // Authorization and cache identity headers are legal and the original Range survives.
-  return new Request(request.url, {
+  // Media-element requests are no-cors guarded. Construct a fresh request so Authorization
+  // and cache identity headers are legal and the original Range survives. After a rebind
+  // (D59) the network request goes to the surviving core named by the credentials.
+  const url = new URL(request.url)
+  const target =
+    includeAuthorization && credentials.origin !== undefined
+      ? new URL(url.pathname + url.search, credentials.origin)
+      : url
+  const sameOrigin = target.origin === worker.location.origin
+  return new Request(target.href, {
     method: "GET",
     headers,
-    mode: "same-origin",
-    credentials: "same-origin",
+    mode: sameOrigin ? "same-origin" : "cors",
+    credentials: sameOrigin ? "same-origin" : "omit",
     redirect: "follow",
   })
 }
@@ -234,112 +160,32 @@ worker.addEventListener("activate", (event) => event.waitUntil(activate()))
 worker.addEventListener("message", (event) => {
   const operation = streamStateChain.then(async () => {
     const message = event.data
-    let reply: Record<string, unknown> = { authorized: false }
+    // Only a window client may move the fence.
+    let reply: Record<string, unknown> =
+      event.source?.id === undefined ? { authorized: false } : await streamFence.handle(message)
     if (
-      event.source?.id !== undefined &&
+      reply.authorized === true &&
       isRecord(message) &&
-      message._tag === "pyxis.stream.fence.read"
-    ) {
-      try {
-        const current = await loadStreamState()
-        reply = {
-          streamEpoch: current.streamEpoch,
-          ...(current.transactionId === undefined ? {} : { transactionId: current.transactionId }),
-        }
-      } catch {
-        // Fail closed: the caller refuses to guess an epoch.
-      }
-    } else if (
-      event.source?.id !== undefined &&
-      isRecord(message) &&
-      message._tag === "pyxis.stream.revoke" &&
-      Number.isSafeInteger(message.streamEpoch) &&
-      typeof message.transactionId === "string"
-    ) {
-      try {
-        const current = await loadStreamState()
-        const streamEpoch = Number(message.streamEpoch)
-        if (streamEpoch > current.streamEpoch) {
-          await saveStreamState({ streamEpoch, transactionId: message.transactionId })
-          reply = { revoked: true }
-        } else if (
-          streamEpoch === current.streamEpoch &&
-          current.transactionId === message.transactionId
-        ) {
-          reply = { revoked: true }
-        }
-      } catch {
-        // The account switch is refused when revocation cannot be persisted.
-      }
-    } else if (
-      event.source?.id !== undefined &&
-      isRecord(message) &&
-      message._tag === "pyxis.stream.rollback" &&
-      Number.isSafeInteger(message.fromEpoch) &&
-      Number.isSafeInteger(message.streamEpoch) &&
-      typeof message.transactionId === "string" &&
-      typeof message.token === "string" &&
+      typeof message.trackId === "string" &&
       typeof message.accountId === "string" &&
       typeof message.deviceId === "string"
     ) {
       try {
-        const current = await loadStreamState()
-        if (
-          current.streamEpoch === Number(message.fromEpoch) &&
-          current.transactionId === message.transactionId
-        ) {
-          await saveStreamState({
-            streamEpoch: Number(message.streamEpoch),
-            token: message.token,
-            accountId: message.accountId,
-            deviceId: message.deviceId,
-          })
-          reply = { rolledBack: true }
-        }
+        const mapping = await readMapping(
+          (await (
+            await caches.open(OFFLINE_MAP_CACHE)
+          ).match(
+            streamMappingUrl(
+              worker.location.origin,
+              message.accountId,
+              message.deviceId,
+              message.trackId,
+            ),
+          )) ?? undefined,
+        )
+        if (mapping !== undefined) reply = { authorized: true, ...mapping }
       } catch {
-        // The caller surfaces rollback failure with the original account-switch error.
-      }
-    } else if (
-      event.source?.id !== undefined &&
-      isRecord(message) &&
-      message._tag === "pyxis.stream.authorize" &&
-      typeof message.token === "string" &&
-      typeof message.accountId === "string" &&
-      typeof message.deviceId === "string" &&
-      typeof message.trackId === "string" &&
-      Number.isSafeInteger(message.streamEpoch)
-    ) {
-      const credentials: StreamCredentials = {
-        token: message.token,
-        accountId: message.accountId,
-        deviceId: message.deviceId,
-        streamEpoch: Number(message.streamEpoch),
-      }
-      try {
-        const current = await loadStreamState()
-        if (credentials.streamEpoch >= current.streamEpoch) {
-          await saveStreamState(credentials)
-          reply = { authorized: true }
-          try {
-            const mapping = await readMapping(
-              (await (
-                await caches.open(OFFLINE_MAP_CACHE)
-              ).match(
-                streamMappingUrl(
-                  worker.location.origin,
-                  credentials.accountId,
-                  credentials.deviceId,
-                  message.trackId,
-                ),
-              )) ?? undefined,
-            )
-            if (mapping !== undefined) reply = { authorized: true, ...mapping }
-          } catch {
-            // Online streaming still works without an offline candidate lease.
-          }
-        }
-      } catch {
-        // The page falls back to its authenticated fetch/object URL path.
+        // Online streaming still works without an offline candidate lease.
       }
     }
     event.ports[0]?.postMessage(reply)
@@ -357,7 +203,7 @@ worker.addEventListener("fetch", (event) => {
   ) {
     event.respondWith(
       (async () => {
-        const credentials = await credentialsFor(event.request)
+        const credentials = await streamFence.credentialsFor(event.request.url)
         const cacheRequest =
           credentials === undefined
             ? event.request

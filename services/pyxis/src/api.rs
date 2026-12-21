@@ -40,6 +40,10 @@ use crate::stream::{self, OutputStreamTokens, StreamService};
 
 pub(crate) const MAX_RPC_BODY_BYTES: usize = 1024 * 1024;
 
+/// Where the federation engine appears once it opens (`Federation::slot`).
+pub type EngineSlot =
+    std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::federation::engine::Engine>>>;
+
 #[derive(Clone)]
 pub struct AppState {
     pub(crate) accounts: Accounts,
@@ -59,6 +63,8 @@ pub struct AppState {
     pub(crate) stations: Stations,
     pub(crate) stream: StreamService,
     pub(crate) allowed_origins: AllowedOrigins,
+    /// The federation engine once it opens; empty with federation off (D41).
+    pub(crate) federation: EngineSlot,
 }
 
 impl AppState {
@@ -82,14 +88,19 @@ impl AppState {
         lan_base_url: Option<String>,
     ) -> anyhow::Result<Self> {
         let stream = StreamService::open(store.state_dir())?;
-        let accounts = Accounts::open(store.clone())?;
-        let library = Library::open(store.clone());
-        let listen = ListenLog::open(store.clone());
-        let matcher = Matcher::open(store.clone());
+        // One replica lock for every register writer: library, settings and overrides.
+        let replica = crate::replica::Replica::new(store.clone());
+        let accounts = Accounts::open_with_replica(store.clone(), replica.clone())?;
         let media = Media::open(store.clone())?;
+        let library = Library::open_with_replica(replica.clone(), store.clone())
+            .with_playback(media.clone(), plugins.clone());
+        let listen = ListenLog::open(store.clone());
+        let matcher = Matcher::open_with_replica(store.clone(), replica);
         let plugin_credentials = CredentialVault::open(store.clone())?;
         let output_stream_tokens = plugin_credentials.output_stream_tokens();
         let sessions = Sessions::open(store.clone());
+        // Finish federated session intents before anything can serve (D60).
+        sessions.recover().context("recover federated sessions")?;
         let fidelity_upgrader = FidelityUpgrader::new(
             FidelityUpgradeDependencies {
                 store: store.clone(),
@@ -137,6 +148,7 @@ impl AppState {
             stations,
             stream,
             allowed_origins: AllowedOrigins::default(),
+            federation: Default::default(),
         })
     }
 
@@ -144,6 +156,12 @@ impl AppState {
     /// passes the operator's setting; the default allows none.
     pub fn with_allowed_origins(mut self, allowed_origins: AllowedOrigins) -> Self {
         self.allowed_origins = allowed_origins;
+        self
+    }
+
+    /// Let RPC read and settle federated conflicts once the engine opens.
+    pub fn with_federation(mut self, slot: EngineSlot) -> Self {
+        self.federation = slot;
         self
     }
 }

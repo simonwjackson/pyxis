@@ -1,0 +1,398 @@
+use super::*;
+use crate::federation::identity::NodeKey;
+use crate::federation::membership::{admission, DOMAIN as MEMBERSHIP};
+use crate::federation::records::Log;
+use crate::federation::state::Bytes;
+
+fn key() -> (tempfile::TempDir, Writer) {
+    let dir = tempfile::tempdir().unwrap();
+    let key = NodeKey::load_or_create(dir.path()).unwrap();
+    (dir, Writer::new(key, Lane::open([])))
+}
+
+fn export(value: &str) -> Export {
+    Export {
+        key: "claim".into(),
+        value: value.as_bytes().to_vec(),
+        basis: Basis::OwnLatest,
+    }
+}
+
+fn values(binding: &Binding) -> Vec<String> {
+    let records = binding.log.by_key("sessions", "claim");
+    let mut out: Vec<String> = authorized_heads(binding, &records)
+        .iter()
+        .map(|r| String::from_utf8(r.value.clone()).unwrap())
+        .collect();
+    out.sort();
+    out
+}
+
+/// Core A founds the account and admits B. B writes a value on a key while A has not
+/// seen it; A then writes its own values on that key with `OwnLatest`.
+#[test]
+fn an_own_latest_export_never_replaces_another_authors_concurrent_head() {
+    let (_a_dir, a) = key();
+    let (_b_dir, b) = key();
+    let nonce = Bytes::<32>::random();
+    let account = AccountKey::derive(&a.id(), &nonce.0);
+    let mut log = Log::default();
+    let founder = admission("a", 1, vec![], &log);
+    log.write(
+        &a,
+        account,
+        MEMBERSHIP,
+        &a.id().to_string(),
+        founder.encode(),
+        &Basis::Independent,
+    );
+    let peer = admission("b", 1, vec![], &log);
+    log.write(
+        &a,
+        account,
+        MEMBERSHIP,
+        &b.id().to_string(),
+        peer.encode(),
+        &Basis::Independent,
+    );
+    let mut binding = Binding::new("default", account, nonce, a.id());
+    binding.log = log;
+    binding.refresh();
+
+    let mut b_log = Log::default();
+    let competing = b_log.write(
+        &b,
+        account,
+        "sessions",
+        "claim",
+        b"b".to_vec(),
+        &Basis::OwnLatest,
+    );
+    assert_eq!(binding.log.append(competing), Appended::Stored);
+
+    assert!(!carried(&binding, &a.id(), "sessions", &export("a1")));
+    binding.log.write(
+        &a,
+        account,
+        "sessions",
+        "claim",
+        b"a1".to_vec(),
+        &Basis::OwnLatest,
+    );
+    assert_eq!(values(&binding), ["a1", "b"], "both claims stay heads");
+    assert!(carried(&binding, &a.id(), "sessions", &export("a1")));
+    // B's equal value is not what A wrote last, so it does not carry A's export.
+    assert!(!carried(&binding, &a.id(), "sessions", &export("b")));
+
+    binding.log.write(
+        &a,
+        account,
+        "sessions",
+        "claim",
+        b"a2".to_vec(),
+        &Basis::OwnLatest,
+    );
+    assert_eq!(
+        values(&binding),
+        ["a2", "b"],
+        "A's newer value replaces only A's own"
+    );
+}
+
+/// From campaign seed 2779 (generator 3): B is removed below a session summary it wrote
+/// after its removal's cut, then pairs again. Its own latest record of that key is
+/// post-removal, so it carries nothing: B must write the summary again, or no member ever
+/// sees B's session although B is a member again (D105, as D101 for the other bases).
+#[test]
+fn an_own_latest_record_cut_by_a_removal_carries_nothing() {
+    let (_a_dir, a) = key();
+    let (_b_dir, b) = key();
+    let nonce = Bytes::<32>::random();
+    let account = AccountKey::derive(&a.id(), &nonce.0);
+    let mut log = Log::default();
+    let founder = admission("a", 1, vec![], &log);
+    log.write(
+        &a,
+        account,
+        MEMBERSHIP,
+        &a.id().to_string(),
+        founder.encode(),
+        &Basis::Independent,
+    );
+    let peer = admission("b", 1, vec![], &log);
+    log.write(
+        &a,
+        account,
+        MEMBERSHIP,
+        &b.id().to_string(),
+        peer.encode(),
+        &Basis::Independent,
+    );
+    let mut binding = Binding::new("default", account, nonce, a.id());
+    binding.log = log;
+    binding.refresh();
+
+    let mut b_log = Log::default();
+    let summary = b_log.write(
+        &b,
+        account,
+        "sessions",
+        "claim",
+        b"v".to_vec(),
+        &Basis::OwnLatest,
+    );
+    assert_eq!(binding.log.append(summary.clone()), Appended::Stored);
+    assert!(carried(&binding, &b.id(), "sessions", &export("v")));
+
+    // A removes B below that summary, then pairs B again with a fresh `since`.
+    let cut = crate::federation::membership::removal(&b.id(), &Log::default(), 0);
+    let removed = binding.log.write(
+        &a,
+        account,
+        MEMBERSHIP,
+        &b.id().to_string(),
+        cut.encode(),
+        &Basis::Independent,
+    );
+    binding.refresh();
+    assert!(!binding.roster.is_member(&b.id()));
+    let mut since = crate::federation::membership::Roster::fresh_since(&binding.log, &b.id());
+    since.raise(Lane::ZERO, 2);
+    let again = admission("b", since, vec![], &binding.log);
+    binding.log.write(
+        &a,
+        account,
+        MEMBERSHIP,
+        &b.id().to_string(),
+        again.encode(),
+        &Basis::Supersedes(vec![removed.version.clone()]),
+    );
+    binding.refresh();
+    assert!(binding.roster.is_member(&b.id()));
+    assert!(!binding.roster.allows(&summary));
+    assert!(
+        !carried(&binding, &b.id(), "sessions", &export("v")),
+        "a post-removal record carries nothing"
+    );
+}
+
+struct On;
+
+impl crate::settings::EnvSource for On {
+    fn get(&self, key: &str) -> Option<String> {
+        (key == "PYXIS_FEDERATION").then(|| "on".into())
+    }
+}
+
+/// A state directory with its node key, and a writer of that key.
+fn core_dir() -> (tempfile::TempDir, Writer) {
+    let dir = tempfile::tempdir().unwrap();
+    let key = NodeKey::load_or_create(&dir.path().join("federation")).unwrap();
+    (dir, Writer::new(key, Lane::open([])))
+}
+
+/// A core on a real store and state directory, opened from a state written beforehand.
+fn engine_from(dir: &std::path::Path, state: State) -> Engine {
+    state.save(&dir.join("federation")).unwrap();
+    let config = FederationConfig::from_env(&On).unwrap().unwrap();
+    let store = Store::open(dir).unwrap();
+    Engine::open(config, store, |_| Vec::new(), None).unwrap()
+}
+
+/// The fork guard (D121): two signed records at one (author, lane, seq), as a cloned key
+/// or a buggy writer makes them. The summaries match in length, yet each side learns the
+/// other record from the tip digest, keeps both, lists the pair, and passes the pair on to
+/// a member that saw neither side of the fork.
+#[test]
+fn a_fork_at_one_position_is_kept_and_listed_by_every_member() {
+    let ((dir_b, b), (dir_c, c), (dir_a, a)) = (core_dir(), core_dir(), core_dir());
+    let nonce = Bytes::<32>::random();
+    let account = AccountKey::derive(&a.id(), &nonce.0);
+    let mut log = Log::default();
+    for (subject, label) in [(a.id(), "a"), (b.id(), "b"), (c.id(), "c")] {
+        let value = admission(label, 1, vec![], &log).encode();
+        let subject = subject.to_string();
+        log.write(
+            &a,
+            account,
+            MEMBERSHIP,
+            &subject,
+            value,
+            &Basis::Independent,
+        );
+    }
+    let base = log.clone();
+    let mut left = log.clone();
+    let mut right = log;
+    let one = left.write(
+        &a,
+        account,
+        "listen",
+        "one",
+        b"1".to_vec(),
+        &Basis::Independent,
+    );
+    let other = right.write(
+        &a,
+        account,
+        "listen",
+        "two",
+        b"2".to_vec(),
+        &Basis::Independent,
+    );
+    assert_eq!((one.log(), one.seq), (other.log(), other.seq));
+    let state = |log: Log| {
+        let mut binding = Binding::new("default", account, nonce, a.id());
+        binding.log = log;
+        binding.refresh();
+        State {
+            bindings: vec![binding],
+            ..State::default()
+        }
+    };
+    let x = engine_from(dir_b.path(), state(left));
+    let y = engine_from(dir_c.path(), state(right));
+    let z = engine_from(dir_a.path(), state(base));
+    let summary = |e: &Engine| {
+        e.read(|s| {
+            let b = s.binding(&account).unwrap();
+            (b.log.held(), b.log.tips())
+        })
+    };
+    let offer = |from: &Engine, to: &Engine| {
+        let (held, tips) = summary(to);
+        from.read(|s| {
+            let b = s.binding(&account).unwrap();
+            let mut out = b.fork_pairs();
+            out.extend(b.log.above(&held, &tips, 512));
+            out
+        })
+    };
+    assert_eq!(
+        summary(&x).0,
+        summary(&y).0,
+        "equal lengths, different tips"
+    );
+    // x and y exchange one round.
+    let to_y = offer(&x, &y);
+    let to_x = offer(&y, &x);
+    assert_eq!(
+        (to_y.clone(), to_x.clone()),
+        (vec![one.clone()], vec![other.clone()])
+    );
+    x.import(&account, to_x).unwrap();
+    y.import(&account, to_y).unwrap();
+    for (engine, kept) in [(&x, &one), (&y, &other)] {
+        let listed = engine.conflicts(&account);
+        let forks = listed["equivocations"].as_array().unwrap();
+        assert_eq!(forks.len(), 1, "{listed}");
+        let digests: Vec<&Value> = forks[0]["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| &r["digest"])
+            .collect();
+        assert_eq!(
+            digests,
+            [
+                &json!(kept.digest()),
+                &json!(if kept == &one { &other } else { &one }.digest())
+            ]
+        );
+        assert_eq!(forks[0]["seq"], one.seq);
+        // The log keeps its own record; nothing was dropped or signed again.
+        engine.read(|s| {
+            assert_eq!(
+                s.binding(&account).unwrap().log.get(&one.log(), one.seq),
+                Some(kept)
+            )
+        });
+    }
+    // A member that holds neither record gets the pair from x and lists it too.
+    z.import(&account, offer(&x, &z)).unwrap();
+    let listed = z.conflicts(&account);
+    assert_eq!(
+        listed["equivocations"].as_array().unwrap().len(),
+        1,
+        "{listed}"
+    );
+    // A second round adds nothing and writes no state.
+    let before = std::fs::read(dir_b.path().join("federation/state.json")).unwrap();
+    let imported = x.import(&account, offer(&y, &x)).unwrap();
+    assert_eq!(imported.stored, 0);
+    assert_eq!(
+        std::fs::read(dir_b.path().join("federation/state.json")).unwrap(),
+        before
+    );
+}
+
+/// A host restored from an older copy of its disk writes its summary again on a fresh lane
+/// while the summary it forgot comes back from a peer. Its two own heads are concurrent;
+/// the next export supersedes both, so the single writer never stays listed against
+/// itself (D122).
+#[test]
+fn a_restored_writer_supersedes_its_own_forgotten_head() {
+    let (_dir, a) = key();
+    let nonce = Bytes::<32>::random();
+    let account = AccountKey::derive(&a.id(), &nonce.0);
+    let mut log = Log::default();
+    let founder = admission("a", 1, vec![], &log).encode();
+    log.write(
+        &a,
+        account,
+        MEMBERSHIP,
+        &a.id().to_string(),
+        founder,
+        &Basis::Independent,
+    );
+    log.write(
+        &a,
+        account,
+        "sessions",
+        "claim",
+        b"s0".to_vec(),
+        &Basis::OwnLatest,
+    );
+    let copy = log.clone();
+    let forgotten = log.write(
+        &a,
+        account,
+        "sessions",
+        "claim",
+        b"s1".to_vec(),
+        &Basis::OwnLatest,
+    );
+    let restarted = Writer::new(
+        a.node().clone(),
+        Lane::open(copy.lanes(&a.id()).into_keys()),
+    );
+    let mut binding = Binding::new("default", account, nonce, a.id());
+    binding.log = copy;
+    binding.refresh();
+    binding.log.write(
+        &restarted,
+        account,
+        "sessions",
+        "claim",
+        b"s2".to_vec(),
+        &Basis::OwnLatest,
+    );
+    assert!(carried(&binding, &a.id(), "sessions", &export("s2")));
+    assert_eq!(binding.log.append(forgotten), Appended::Stored);
+    assert_eq!(
+        values(&binding),
+        ["s1", "s2"],
+        "both starts' claims are heads"
+    );
+    assert!(!carried(&binding, &a.id(), "sessions", &export("s2")));
+    binding.log.write(
+        &restarted,
+        account,
+        "sessions",
+        "claim",
+        b"s2".to_vec(),
+        &Basis::OwnLatest,
+    );
+    assert_eq!(values(&binding), ["s2"]);
+    assert!(carried(&binding, &a.id(), "sessions", &export("s2")));
+}

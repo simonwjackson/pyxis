@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  backgroundDiscovery,
   browseAvahi,
   createSsdpDiscovery,
   discoverMdnsLocations,
@@ -10,6 +11,19 @@ import {
 } from "./ssdp"
 
 describe("Sonos SSDP network policy", () => {
+  test("a refresh replaces address hints and an empty scan keeps the last hints", async () => {
+    const first = ["http://192.168.1.10:1400/xml/device_description.xml"]
+    const moved = ["http://192.168.1.11:1400/xml/device_description.xml"]
+    const scans = [first, moved]
+    const discovery = backgroundDiscovery({ discover: async () => scans.shift() ?? [] })
+    expect(await discovery.discover(10)).toEqual(first)
+    expect(await discovery.discover(10)).toEqual(first)
+    await Bun.sleep(0)
+    expect(await discovery.discover(10)).toEqual(moved)
+    await Bun.sleep(0)
+    expect(await discovery.discover(10)).toEqual(moved)
+  })
+
   test("accepts private HTTP description locations only", () => {
     expect(sonosLocation("http://192.168.1.20:1400/xml/device_description.xml")?.hostname).toBe(
       "192.168.1.20",
