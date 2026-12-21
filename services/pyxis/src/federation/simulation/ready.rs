@@ -124,7 +124,10 @@ impl World {
             .collect();
         let acked: Vec<String> = self.oracle.listens[a]
             .iter()
-            .filter(|(_, acks)| acks.iter().any(|ack| ack.core == c))
+            .filter(|(_, acks)| {
+                acks.iter()
+                    .any(|ack| ack.core == c && !self.lost(c, ack.step))
+            })
             .map(|(id, _)| id.clone())
             .collect();
         let gone_keys: BTreeSet<String> = gone_held

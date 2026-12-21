@@ -103,8 +103,7 @@ everything provider-shaped lives at the edge behind a plugin protocol.
     from an older disk no longer writes at positions its peers hold, and no longer
     reissues a tag dot. Over seeds 0–9999 and 30000–31999 (U81) seeds 537, 1597, 2046,
     6533, 7385, 30540 and 31330 pass; no `editSurvivesOrListed` failure is left. Seed 31367
-    now fails on readiness only (a listen acknowledged after the restore, said ready while
-    held nowhere else): open. Seed 31276 (crashes and a corrupted holder, no restore) fails
+    now counts the listen lost before readiness as limit C (D133). Seed 31276 (crashes and a corrupted holder, no restore) fails
     `permittedMediaReachesMembers`; it passed on 4cc0ffd, inferred to be the open media
     group below, reached because each start draws its lane from the seeded randomness and
     shifts that core's later draws.
@@ -532,6 +531,7 @@ Settled. Do not re-open without the user asking.
 | D130 | Amends D54: only the running federation engine enables replica capture, per durable local account binding. No capture or origin writes while off or before binding. | An unbound account keeps the ordinary store path. First export reads existing rows (D92). Edits made while off after earlier federation have no captured basis; do not turn federation off to simulate a partition. |
 | D131 | D59 requires the authenticated destination snapshot to match the stored federated account before rebind and each bound sync, including sessions. Missing proof refuses the operation. | Session-only sync of a federated account pays for a snapshot. Full sync reuses it. A worker must learn its binding before it can switch. |
 | D132 | Send missing records on intact lanes before repeated mismatched tips within the round limit. Known fork pairs still travel separately (D121). | A mismatched tip never advances and could take the only slot forever. A continuous backlog can delay discovering a new fork. |
+| D133 | Readiness checks acknowledgements outside rollback intervals, using the same `lost` predicate as listen convergence. Convergence still counts a listen erased everywhere as `C.writeOnlyOnALostDisk`. | Seed 31367 shrinks to a listen **before** restore. Refusing retirement cannot recover a write already erased. A later acknowledgement still counts. |
 
 ---
 

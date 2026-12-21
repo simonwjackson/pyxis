@@ -486,3 +486,34 @@ pub(super) fn all() -> Vec<(&'static str, Plan)> {
         ),
     ]
 }
+
+#[test]
+fn rollback_before_readiness_still_counts_the_lost_listen() {
+    use Step::*;
+    let outcome = super::run::run(
+        &plan(
+            31367,
+            5,
+            vec![
+                Crash { core: 0, after: 3 },
+                Snapshot { core: 1 },
+                Listen {
+                    client: 2,
+                    kind: ListenKind::Distinct,
+                },
+                RestoreStale { core: 1 },
+                Gossip,
+                Readiness {
+                    core: 0,
+                    account: 1,
+                },
+            ],
+        ),
+        false,
+    );
+    assert!(
+        outcome.limits.contains_key("C.writeOnlyOnALostDisk"),
+        "{outcome:?}"
+    );
+    assert!(!outcome.failed(), "{outcome:?}");
+}
