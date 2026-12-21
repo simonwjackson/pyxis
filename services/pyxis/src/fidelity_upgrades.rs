@@ -15,6 +15,7 @@ use ulid::Ulid;
 use crate::db::schema;
 use crate::db::store::{AccountId, Store, StoreError};
 use crate::library::{Album, Library, LibraryError, Track};
+use crate::matching::score::{guest_artists, same_normalized_metadata};
 use crate::matching::{Decision, MatchItem, Matcher};
 use crate::media::probe::{AudioProbe, ProbeError};
 use crate::media::{
@@ -395,6 +396,10 @@ impl FidelityUpgrader {
                 .then_with(|| left.queue_length.cmp(&right.queue_length))
         });
         let (best, best_score) = accepted.remove(0);
+        let best_item = candidate_match_item(&best);
+        let best_guests = guest_artists(&best.artist);
+        let mut guests_diff = false;
+        let mut normalized_diff = false;
         let mut tied = 1;
         let mut artist_diff = false;
         let mut title_diff = false;
@@ -409,8 +414,17 @@ impl FidelityUpgrader {
             title_diff |= candidate.title != best.title;
             album_diff |= candidate.album != best.album;
             duration_diff |= candidate.duration_ms != best.duration_ms;
+            guests_diff |= guest_artists(&candidate.artist) != best_guests;
+            normalized_diff |=
+                !same_normalized_metadata(&best_item, &candidate_match_item(&candidate));
         }
         if artist_diff || title_diff || album_diff || duration_diff {
+            let resolved = !duration_diff && !guests_diff && !normalized_diff;
+            let rule = if resolved {
+                "normalized_identity"
+            } else {
+                "unresolved"
+            };
             // Describe the entire tie without recording peer data or path-derived strings.
             tracing::info!(
                 track_id = %target.track.id,
@@ -420,9 +434,13 @@ impl FidelityUpgrader {
                 title_diff,
                 album_diff,
                 duration_diff,
+                guests_diff,
+                rule = %rule,
                 "match.ambiguous"
             );
-            return Ok(Selection::Rejected("match.ambiguous".into()));
+            if !resolved {
+                return Ok(Selection::Rejected("match.ambiguous".into()));
+            }
         }
         Ok(Selection::Ready(best))
     }

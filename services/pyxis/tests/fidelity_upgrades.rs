@@ -364,3 +364,50 @@ fn identical_top_copies_are_not_blocked_by_a_lower_scoring_album() {
         UpgradeRun::Upgraded { .. }
     ));
 }
+
+#[test]
+fn normalized_tie_selects_lossless_with_the_same_guest_set() {
+    let candidates = concat!(
+        "a|Boards of Canada ft. Eva, A-B|Ready Lets Go|Geogaddi|59000|mp3|false|320|44100|99|true|0\n",
+        "b|BOARDS OF CANADA featuring A B & EVA|Ready, Lets Go!|GEOGADDI|59000|flac|true|900|44100|13|false|2"
+    );
+    let (dir, _store, _media, upgrader, _log, _track_id) = setup(candidates);
+    let trace = dir.path().join("trace");
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(std::fs::File::create(&trace).unwrap())
+        .finish();
+    let result = tracing::subscriber::with_default(subscriber, || upgrader.run_once(Utc::now()));
+    assert!(matches!(result.unwrap(), UpgradeRun::Upgraded { .. }));
+    let report = std::fs::read_to_string(trace).unwrap();
+    assert!(report.contains("guests_diff=false"));
+    assert!(report.contains("rule=normalized_identity"));
+}
+
+#[test]
+fn a_different_or_missing_guest_anywhere_in_the_tie_blocks_download() {
+    for credit in [" feat. Bob", "", " ft. Alice & Bob"] {
+        let candidates = format!(
+            "a|Boards of Canada feat. Alice|Ready Lets Go|Geogaddi|59000|flac|true|900|44100|13|true|0\n\
+             b|Boards of Canada ft. ALICE|Ready Lets Go|Geogaddi|59000|flac|true|900|44100|13|true|0\n\
+             c|Boards of Canada{credit}|Ready Lets Go|Geogaddi|59000|mp3|false|320|44100|13|true|0"
+        );
+        let (_dir, _store, _media, upgrader, log, _track_id) = setup(&candidates);
+        let result = upgrader.run_once(Utc::now()).unwrap();
+        assert!(matches!(result, UpgradeRun::Rejected { code, .. } if code == "match.ambiguous"));
+        assert!(!std::fs::read_to_string(log)
+            .unwrap()
+            .contains("upgrade.download|"));
+    }
+}
+
+#[test]
+fn equal_scores_for_unrelated_albums_stay_ambiguous() {
+    let candidates = concat!(
+        "a|Boards of Canada|Ready Lets Go|XXX|59000|flac|true|900|44100|13|true|0\n",
+        "b|Boards of Canada|Ready Lets Go|YYY|59000|flac|true|900|44100|13|true|0"
+    );
+    let (_dir, _store, _media, upgrader, _log, _track_id) = setup(candidates);
+    let result = upgrader.run_once(Utc::now()).unwrap();
+    assert!(matches!(result, UpgradeRun::Rejected { code, .. } if code == "match.ambiguous"));
+}
