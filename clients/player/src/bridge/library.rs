@@ -32,6 +32,7 @@ pub fn populate(
     albums: Rows<wire::Album>,
     shelves: Rows<wire::Shelf>,
     events: Rows<wire::Event>,
+    bridge: super::Bridge, client: crate::core::Client,
 ) -> Arc<Vec<wire::Album>> {
     let ui = app.global::<Core>();
     let albums = match albums {
@@ -43,6 +44,7 @@ pub fn populate(
             return Arc::default();
         }
     };
+    let covers=super::covers::Covers::new(albums.clone(),bridge,client);
     ui.set_albums_total(albums.len() as i32);
     ui.set_added(model(albums.iter().take(8).map(album)));
     let mut counts = HashMap::new();
@@ -85,6 +87,7 @@ pub fn populate(
     };
     let window = app.as_weak();
     let items = albums.clone();
+    let grid=covers.clone();
     ui.on_filter_albums(move |id, tag| {
         let Some(app) = window.upgrade() else { return };
         let ui = app.global::<Core>();
@@ -100,11 +103,13 @@ pub fn populate(
         );
         ui.set_albums_feed(feed(rows.row_count()));
         ui.set_albums(rows);
+        grid.refresh(&app);
     });
     let filter = app.global::<crate::LibraryView>();
     ui.invoke_filter_albums(filter.get_shelf(), filter.get_tag());
     let window = app.as_weak();
     let items = albums.clone();
+    let artist=covers.clone();
     ui.on_open_artist(move |name| {
         let Some(app) = window.upgrade() else { return };
         let ui = app.global::<Core>();
@@ -116,6 +121,7 @@ pub fn populate(
         );
         ui.set_artist_feed(feed(rows.row_count()));
         ui.set_artist_albums(rows);
+        artist.refresh(&app);
     });
     let window = app.as_weak();
     let items = albums.clone();
@@ -136,6 +142,7 @@ pub fn populate(
         );
         ui.set_album_tracks(rows);
         ui.set_album_feed(feed(item.tracks.len()));
+        covers.refresh(&app);
     });
     albums
 }

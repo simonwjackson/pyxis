@@ -75,8 +75,8 @@ impl<T> Response<T> {
 
 #[derive(Clone)]
 pub struct Client {
-    http: reqwest::Client,
-    url: Url,
+    pub(super) http: reqwest::Client,
+    pub(super) url: Url,
     pub(super) token: Option<String>,
 }
 

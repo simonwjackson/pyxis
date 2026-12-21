@@ -1,3 +1,4 @@
+mod artwork;
 mod client;
 mod device;
 pub mod wire;

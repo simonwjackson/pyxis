@@ -48,6 +48,7 @@ pub struct Album {
     pub tracks: Vec<Track>,
     pub year: Option<u32>,
     pub added_at: String,
+    pub artwork_url: Option<String>,
 }
 
 #[derive(Deserialize)]

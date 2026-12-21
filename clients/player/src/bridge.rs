@@ -10,6 +10,7 @@ use tokio::runtime::{Handle, Runtime};
 use tokio::sync::Mutex;
 
 mod library;
+mod covers;
 
 #[derive(Clone)]
 struct Bridge {
@@ -141,7 +142,7 @@ impl Bridge {
                 if matches!(albums, Err(Error::AuthRequired)) {
                     return problem(app, Error::AuthRequired, false);
                 }
-                let library = library::populate(app, albums, shelves, events);
+                let library = library::populate(app, albums, shelves, events, active.clone(), client.clone());
                 active.search(app, client, library);
             });
         });
