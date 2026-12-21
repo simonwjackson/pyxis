@@ -26,6 +26,7 @@ import { QueueItem } from "state.slint";
 import { Tracks } from "tracks.slint";
 import { Track } from "types.slint";
 import { LibraryView } from "library.slint";
+import { Found } from "search-fixtures.slint";
 export { Nav, Player, Mock, Library, Album, Avail, QueueItem, Tracks, Track, LibraryView }
 
 export component AppWindow inherits Window {
@@ -42,6 +43,11 @@ export component AppWindow inherits Window {
     in-out property <string> scenario <=> Mock.scenario;
     in-out property <length> scroll <=> Nav.scroll;
     in-out property <string> menu <=> Nav.menu;
+    in-out property <string> panel <=> Nav.panel;
+    in-out property <string> libtab <=> LibraryView.tab;
+    in-out property <bool> reorder <=> Player.reordering;
+    in-out property <string> query <=> Found.query;
+    in-out property <string> back <=> Nav.back;
 
     property <NavMode> nav: Plan.nav(self.width, self.height);
     property <BarMode> bar: Plan.bar(self.width, self.height);

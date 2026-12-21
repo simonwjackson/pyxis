@@ -15,7 +15,7 @@ src="$here/ui/"
 dest="${1:-simon@aka:pyxis-ui/ui/}"
 
 sync_ui() {
-	rsync -a --delete --exclude 'art/' --exclude 'art-local/' "$src" "$dest"
+	rsync -a --inplace --delete --exclude 'art/' --exclude 'art-local/' "$src" "$dest"
 }
 
 sync_art() {

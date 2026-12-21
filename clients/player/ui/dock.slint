@@ -85,18 +85,16 @@ component MiniPlayer inherits Rectangle {
             pp := TouchArea { enabled: Player.active; clicked => { Player.toggle(); } }
         }
     }
-    // Progress: a hairline along the top edge, in the tint.
+    // Progress: along the dock's top edge, full width, in the tint.
     Rectangle {
-        x: Theme.s4;
+        x: 0;
         y: 0;
-        width: parent.width - 2 * Theme.s4;
+        width: parent.width;
         height: 2px;
-        border-radius: 1px;
         background: Theme.bone.with-alpha(0.12);
         Rectangle {
             x: 0;
             width: parent.width * (Player.active ? Player.progress : 0);
-            border-radius: 1px;
             background: root.tint;
         }
     }
@@ -108,15 +106,18 @@ component Tab inherits Rectangle {
     in property <bool> selected;
     callback clicked;
     ta := TouchArea { clicked => { root.clicked(); } }
+    // Pill and label as one block, centred in the cell's height.
     VerticalLayout {
         alignment: center;
         spacing: 4px;
+        padding-top: 6px;
+        padding-bottom: 6px;
         HorizontalLayout {
             alignment: center;
             Rectangle {
                 width: 56px;
-                height: 32px;
-                border-radius: 16px;
+                height: 30px;
+                border-radius: 15px;
                 background: root.selected ? Theme.bone.with-alpha(0.14) : (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.bone.with-alpha(0.08) : transparent;
                 animate background { duration: 150ms; }
                 Icon { name: root.icon; size: 24px; weight: root.selected ? 2px : 1.75px; color: root.selected ? Theme.bone : Theme.ash; }
@@ -140,7 +141,6 @@ export component Dock inherits Rectangle {
     property <color> tint: Player.active ? Player.album.tint : Theme.panel;
     // One surface: the panel tone with the sounding album's tint mixed in.
     background: Theme.panel.mix(root.tint, 0.88);
-    Rectangle { y: 0; height: 1px; background: Theme.bone.with-alpha(0.06); }
     if root.show-mini: MiniPlayer { y: 0; height: root.mini-h; }
     // Five equal cells across the full width.
     property <length> cell: root.width / Dests.all.length;

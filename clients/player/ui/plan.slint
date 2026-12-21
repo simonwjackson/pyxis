@@ -14,12 +14,12 @@ export global Plan {
     out property <length> sidebar-w: 248px;
     out property <length> rail-w: 76px;
     out property <length> top-h: 52px;
-    out property <length> bottom-h: 64px;
+    out property <length> bottom-h: 68px;
 
     // A phone-shaped window draws under the status bar and the gesture area; these are
     // the room it leaves them. Guesses for asama until measured.
-    out property <length> status-h: 44px;
-    out property <length> gesture-h: 24px;
+    out property <length> status-h: 0px;
+    out property <length> gesture-h: 8px;
     // Set by the window from `inset-top`, so pages can pad below the status bar.
     in-out property <length> top-inset: 0;
     // Hover feedback only where a pointer is likely; a phone-shaped window is touch.
