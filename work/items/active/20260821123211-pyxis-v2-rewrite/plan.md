@@ -360,6 +360,9 @@ The Slint player in `clients/player` reverses D33 for one native client. Numbere
 | PD2 | The player is both a session host that renders audio and a remote that controls other hosts, including Sonos | User decision. Cost: it needs a real audio engine before it can replace the phone's previous player |
 | PD3 | Audio decodes with symphonia and plays through cpal | User decision over GStreamer and libmpv: pure Rust, small. Cost: no Opus decoder without libopus, and buffering, seeking and gapless playback are our code |
 | PD4 | Online first: browsing and playback need a reachable core; offline pins and downloads come in the next release | User decision. Cost: no music on asama when unzen is unreachable until the second release |
+| PD5 | Opus decodes through libopus from the first release, beside symphonia | User decision. Every YouTube Music format plays without asking the core to transcode or pick another. Cost: one C library in an otherwise pure-Rust audio path |
+| PD6 | The player ships as a Flatpak (asama's install path) and as an AppImage for other people | User decision. Other people means the app can never assume Simon's core or tailnet. Cost: two packaging formats, sandbox permissions for PipeWire, D-Bus and the network, and aarch64 plus x86_64 builds |
+| PD7 | On launch the player opens this device's own session; sessions playing elsewhere show as one tap to control | User decision. The resume rule matches the worker's lean-back helpers (D35). Cost: music already playing on Sonos is one tap away, not the first screen |
 
 ## Context & Research
 
