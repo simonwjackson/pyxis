@@ -10,7 +10,7 @@ pub fn clear(ui: &Core<'_>) {
     ui.on_open_album(|_| {});
     ui.on_open_artist(|_| {});
     ui.on_filter_albums(|_, _| {});
-    ui.on_visible_albums(|_,_|{});
+    ui.on_visible_albums(|_, _| {});
     ui.set_album(Default::default());
     ui.set_album_tracks(Default::default());
     ui.set_album_seconds(0);
@@ -33,7 +33,8 @@ pub fn populate(
     albums: Rows<wire::Album>,
     shelves: Rows<wire::Shelf>,
     events: Rows<wire::Event>,
-    bridge: super::Bridge, client: crate::core::Client,
+    bridge: super::Bridge,
+    client: crate::core::Client,
 ) -> Arc<Vec<wire::Album>> {
     let ui = app.global::<Core>();
     let albums = match albums {
@@ -45,7 +46,7 @@ pub fn populate(
             return Arc::default();
         }
     };
-    let covers=super::covers::Covers::new(albums.clone(),bridge,client);
+    let covers = super::covers::Covers::new(albums.clone(), bridge, client);
     ui.set_albums_total(albums.len() as i32);
     ui.set_added(model(albums.iter().take(8).map(album)));
     let mut counts = HashMap::new();
@@ -88,7 +89,7 @@ pub fn populate(
     };
     let window = app.as_weak();
     let items = albums.clone();
-    let grid=covers.clone();
+    let grid = covers.clone();
     ui.on_filter_albums(move |id, tag| {
         let Some(app) = window.upgrade() else { return };
         let ui = app.global::<Core>();
@@ -106,14 +107,18 @@ pub fn populate(
         ui.set_albums(rows);
         grid.refresh(&app);
     });
-    let viewport=covers.clone();
-    let window=app.as_weak();
-    ui.on_visible_albums(move|first,count|{if let Some(app)=window.upgrade(){viewport.update(&app,first.max(0) as usize,count.max(0) as usize);}});
+    let viewport = covers.clone();
+    let window = app.as_weak();
+    ui.on_visible_albums(move |first, count| {
+        if let Some(app) = window.upgrade() {
+            viewport.update(&app, first.max(0) as usize, count.max(0) as usize);
+        }
+    });
     let filter = app.global::<crate::LibraryView>();
     ui.invoke_filter_albums(filter.get_shelf(), filter.get_tag());
     let window = app.as_weak();
     let items = albums.clone();
-    let artist=covers.clone();
+    let artist = covers.clone();
     ui.on_open_artist(move |name| {
         let Some(app) = window.upgrade() else { return };
         let ui = app.global::<Core>();

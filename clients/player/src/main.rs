@@ -4,6 +4,7 @@ mod audio;
 mod bridge;
 mod core;
 mod fixtures;
+mod playback;
 mod taps;
 
 slint::include_modules!();

@@ -1,0 +1,134 @@
+use super::Bridge;
+use crate::{
+    adapters::{album, availability, clock, model},
+    core::{
+        session::{Session, Transport},
+        wire::Album,
+        Client,
+    },
+    playback::{self, find, Control, Update},
+    AppWindow, Core, Player, QueueItem,
+};
+use slint::{ComponentHandle, Model};
+use std::sync::Arc;
+use tokio::sync::mpsc;
+
+pub(super) fn stop(bridge: &Bridge) {
+    if let Some(task) = bridge.playback.lock().unwrap().take() {
+        task.abort();
+    }
+}
+pub(super) fn install(app: &AppWindow, view: Bridge, client: Client, albums: Arc<Vec<Album>>) {
+    let player = app.global::<Player>();
+    let (tx, rx) = mpsc::unbounded_channel();
+    let send = move |action| {
+        let _ = tx.send(action);
+    };
+    let play = send.clone();
+    player.on_play_tracks(move |album, _, i| {
+        play(Control::Album(album.id.to_string(), i.max(0) as usize))
+    });
+    let play = send.clone();
+    player.on_play_album(move |album| play(Control::Album(album.id.to_string(), 0)));
+    let play = send.clone();
+    player.on_play_album_id(move |id| play(Control::Album(id.to_string(), 0)));
+    let play = send.clone();
+    player.on_toggle_play(move || play(Control::Toggle));
+    let play = send.clone();
+    player.on_next(move || play(Control::Next));
+    let play = send.clone();
+    player.on_prev(move || play(Control::Previous));
+    let play = send.clone();
+    player.on_seek(move |fraction| play(Control::Seek(fraction)));
+    let play = send.clone();
+    player.on_play_queue_item(move |i| play(Control::Jump(i.max(0) as usize)));
+    player.on_queue_move(move |from, to| {
+        send(Control::Move(from.max(0) as usize, to.max(0) as usize))
+    });
+    let ui = view.clone();
+    let task = view.runtime.spawn(async move {
+        let result = playback::run(client, albums.clone(), rx, |event| {
+            let data = albums.clone();
+            ui.post(move |app| {
+                let player = app.global::<Player>();
+                match event {
+                    Update::Position(ms) => player.set_position_ms(ms as i32),
+                    Update::Problem(message) => player.set_playback_error(message.into()),
+                    Update::Session(session) => show(app, &data, &session),
+                }
+            });
+        })
+        .await;
+        if result.is_err() {
+            ui.post(|app| {
+                let p = app.global::<Player>();
+                p.set_playing(false);
+                p.set_playback_error(
+                    "Could not open this device’s session. Refresh to try again.".into(),
+                );
+            });
+        }
+    });
+    *view.playback.lock().unwrap() = Some(task);
+}
+fn show(app: &AppWindow, albums: &[Album], session: &Session) {
+    let p = app.global::<Player>();
+    let Some((a, t)) = session.current().and_then(|id| find(albums, id)) else {
+        p.set_active(false);
+        return;
+    };
+    let ui = app.global::<Core>();
+    let cover = |a: &Album| {
+        let open = ui.get_album();
+        if open.id == a.id.as_str() && open.has_art {
+            return open;
+        }
+        ui.get_albums()
+            .iter()
+            .chain(ui.get_added().iter())
+            .find(|row| row.id == a.id.as_str())
+            .unwrap_or_else(|| album(a))
+    };
+    let current = cover(a);
+    let next = session
+        .queue
+        .iter()
+        .skip(session.cursor.unwrap_or_default() + 1)
+        .filter_map(|id| {
+            let (album, track) = find(albums, id)?;
+            let (avail, place) = availability(&track.playable_format);
+            Some(QueueItem {
+                title: track.title.as_str().into(),
+                artist: track.artist.as_str().into(),
+                duration: clock(track.duration_ms),
+                art: if album.id == a.id {
+                    current.art.clone()
+                } else {
+                    Default::default()
+                },
+                tint: current.tint,
+                avail,
+                r#where: place,
+            })
+        });
+    p.set_up_next(model(next));
+    p.set_host("This device".into());
+    p.set_host_is_this(true);
+    p.set_host_icon("phone".into());
+    p.set_bookmarked(false);
+    p.set_context(current.title.clone());
+    p.set_album(current);
+    p.set_title(t.title.as_str().into());
+    p.set_track_n(t.track_number.unwrap_or_else(|| {
+        a.tracks
+            .iter()
+            .position(|row| row.id == t.id)
+            .unwrap_or_default() as u32
+            + 1
+    }) as i32);
+    p.set_where(availability(&t.playable_format).1);
+    p.set_duration_ms(t.duration_ms.or(session.duration_ms).unwrap_or_default() as i32);
+    p.set_playing(session.transport == Transport::Playing);
+    p.set_position_ms(session.position_ms as i32);
+    p.set_active(true);
+}

@@ -6,6 +6,7 @@ use std::{env, fs, io::ErrorKind, os::unix::fs::PermissionsExt, path::PathBuf};
 struct Saved {
     address: String,
     token: Option<String>,
+    device_id: Option<String>,
 }
 
 pub struct Device(PathBuf);
@@ -53,25 +54,33 @@ impl Device {
 
     pub async fn connect(&self, address: &str, code: Option<&str>) -> Result<Client, Error> {
         let address = address.trim().to_owned();
-        let token = self
-            .read()?
-            .filter(|s| s.address == address)
-            .and_then(|s| s.token);
-        let mut client = Client::new(&address, token)?;
+        let saved = self.read()?.filter(|s| s.address == address);
+        let mut client = Client::new(&address, saved.as_ref().and_then(|s| s.token.clone()))?;
+        client.device_id = saved.and_then(|s| s.device_id);
         if client.token.is_none() {
             self.save(&Saved {
                 address: address.clone(),
                 token: None,
+                device_id: None,
             })?;
         }
         client.sign_in(code).await?;
         self.save(&Saved {
             address,
             token: client.token.clone(),
+            device_id: client.device_id.clone(),
         })?;
         Ok(client)
     }
 
+    pub(super) fn identify(&self, client: &Client, id: String) -> Result<(), Error> {
+        let mut saved = self.read()?.ok_or(Error::Storage)?;
+        if saved.token != client.token {
+            return Err(Error::AuthRequired);
+        }
+        saved.device_id = Some(id);
+        self.save(&saved)
+    }
     pub fn forget(&self) -> Result<(), Error> {
         match fs::remove_file(&self.0) {
             Ok(()) => Ok(()),

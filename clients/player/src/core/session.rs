@@ -1,0 +1,140 @@
+use super::{Client, Device, Error};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub id: String,
+    pub host_device_id: String,
+    pub queue: Vec<String>,
+    pub cursor: Option<usize>,
+    pub transport: Transport,
+    pub position_ms: u32,
+    pub duration_ms: Option<u32>,
+}
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Transport {
+    Playing,
+    Stopped,
+    Paused,
+    Ended,
+}
+#[derive(Serialize)]
+#[serde(tag = "_tag", content = "payload", rename_all_fields = "camelCase")]
+pub enum Command {
+    #[serde(rename = "queue.clear")]
+    Clear {},
+    #[serde(rename = "queue.add")]
+    Add {
+        track_ids: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        index: Option<usize>,
+    },
+    #[serde(rename = "queue.remove")]
+    Remove { index: usize },
+    #[serde(rename = "cursor.jump")]
+    Jump { index: usize },
+    #[serde(rename = "transport.play")]
+    Play {},
+    #[serde(rename = "transport.pause")]
+    Pause {},
+    #[serde(rename = "transport.trackEnded")]
+    End {},
+    #[serde(rename = "position.report")]
+    Report {
+        position_ms: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u32>,
+    },
+    #[serde(rename = "transport.seek")]
+    Seek { position_ms: u32 },
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Run<'a> {
+    session_id: &'a str,
+    command_id: String,
+    command: Command,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Event {
+    pub id: String,
+    pub device_id: String,
+    pub album_id: String,
+    pub track_id: String,
+    pub listened_at: String,
+    pub played_ms: u32,
+    pub completed: bool,
+    pub context: &'static str,
+}
+impl Session {
+    pub fn current(&self) -> Option<&str> {
+        self.queue.get(self.cursor?).map(String::as_str)
+    }
+    pub async fn run(&mut self, client: &Client, command: Command) -> Result<(), Error> {
+        let data = Run {
+            session_id: &self.id,
+            command_id: Uuid::new_v4().to_string(),
+            command,
+        };
+        let mut result = client.call("session.command.run", &data).await;
+        if matches!(result, Err(Error::Timeout | Error::Unreachable)) {
+            result = client.call("session.command.run", &data).await;
+        }
+        *self = result?;
+        Ok(())
+    }
+}
+impl Client {
+    pub async fn own_session(&self) -> Result<Option<Session>, Error> {
+        let Some(device) = self.device_id.as_ref() else {
+            return Ok(None);
+        };
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct List {
+            include_unreachable: bool,
+        }
+        let list: Vec<Session> = self
+            .call(
+                "session.list",
+                List {
+                    include_unreachable: true,
+                },
+            )
+            .await?;
+        Ok(list.into_iter().find(|s| s.host_device_id == *device))
+    }
+    pub async fn host(&mut self) -> Result<Session, Error> {
+        #[derive(Serialize)]
+        struct Create {
+            name: &'static str,
+        }
+        let session: Session = self
+            .call(
+                "session.create",
+                Create {
+                    name: "Pyxis player",
+                },
+            )
+            .await?;
+        if self.device_id.is_none() {
+            // Slice 1 stored only the bearer. The core returns our device id on session creation.
+            Device::local()?.identify(self, session.host_device_id.clone())?;
+            self.device_id = Some(session.host_device_id.clone());
+        }
+        Ok(session)
+    }
+    pub async fn listen(&self, event: &Event) -> Result<(), Error> {
+        #[derive(Serialize)]
+        struct Append<'a> {
+            events: [&'a Event; 1],
+        }
+        self.call::<serde::de::IgnoredAny>("listen.events.append", Append { events: [event] })
+            .await?;
+        Ok(())
+    }
+}

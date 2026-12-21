@@ -39,6 +39,11 @@ struct Response<T> {
 #[serde(tag = "status", content = "value", rename_all = "camelCase")]
 enum Outcome<T> {
     Ready(T),
+    Applied(T),
+    NotHost,
+    NotDevice,
+    UnknownSession,
+    Conflict(Failure),
     Unavailable(Failure),
     Rejected(Failure),
     Invalid(Failure),
@@ -56,19 +61,21 @@ impl<T> Response<T> {
             return Err(Error::Defect);
         }
         match self.outcome {
-            Outcome::Ready(value) => Ok(value),
+            Outcome::NotHost | Outcome::NotDevice | Outcome::UnknownSession => Err(Error::Rejected),
+            Outcome::Ready(value) | Outcome::Applied(value) => Ok(value),
             Outcome::PairingRequired => Err(Error::PairingRequired),
             Outcome::InvalidCode => Err(Error::InvalidCode),
             Outcome::Expired => Err(Error::ExpiredCode),
             Outcome::NoSources => Err(Error::NoSources),
-            Outcome::Rejected(f) | Outcome::Invalid(f) | Outcome::Unavailable(f) => {
-                Err(match f.code.as_str() {
-                    "auth.required" | "auth.invalidToken" => Error::AuthRequired,
-                    "contract.mismatch" => Error::Defect,
-                    _ if f.retryable => Error::Unreachable,
-                    _ => Error::Rejected,
-                })
-            }
+            Outcome::Conflict(f)
+            | Outcome::Rejected(f)
+            | Outcome::Invalid(f)
+            | Outcome::Unavailable(f) => Err(match f.code.as_str() {
+                "auth.required" | "auth.invalidToken" => Error::AuthRequired,
+                "contract.mismatch" => Error::Defect,
+                _ if f.retryable => Error::Unreachable,
+                _ => Error::Rejected,
+            }),
         }
     }
 }
@@ -78,6 +85,7 @@ pub struct Client {
     pub(super) http: reqwest::Client,
     pub(super) url: Url,
     pub(super) token: Option<String>,
+    pub(super) device_id: Option<String>,
 }
 
 impl Client {
@@ -103,10 +111,15 @@ impl Client {
             .redirect(Policy::none())
             .build()
             .map_err(|_| Error::Defect)?;
-        Ok(Self { http, url, token })
+        Ok(Self {
+            http,
+            url,
+            token,
+            device_id: None,
+        })
     }
 
-    async fn call<T: DeserializeOwned>(
+    pub(super) async fn call<T: DeserializeOwned>(
         &self,
         tag: &'static str,
         payload: impl Serialize,
@@ -156,6 +169,7 @@ impl Client {
             };
             let grant: Grant = self.call(tag, Claim { name: NAME, code }).await?;
             self.token = Some(grant.bearer_token);
+            self.device_id = Some(grant.device.id);
         }
         Ok(())
     }

@@ -14,6 +14,7 @@ pub(super) struct Claim<'a> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Grant {
+    pub device: Identity,
     pub bearer_token: String,
 }
 
@@ -191,4 +192,9 @@ pub struct Stations {
 pub struct Station {
     pub name: String,
     pub source_plugin_id: String,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Identity {
+    pub id: String,
 }

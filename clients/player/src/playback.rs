@@ -1,0 +1,326 @@
+use crate::{
+    audio::{Audio, Status},
+    core::{
+        session::{Command::*, Event, Session, Transport},
+        wire::{Album, Track},
+        Client, Error,
+    },
+};
+use std::{sync::Arc, time::Duration};
+use tokio::sync::mpsc::UnboundedReceiver;
+use uuid::Uuid;
+
+pub enum Control {
+    Album(String, usize),
+    Toggle,
+    Seek(f32),
+    Next,
+    Previous,
+    Jump(usize),
+    Move(usize, usize),
+}
+pub enum Update {
+    Session(Session),
+    Position(u32),
+    Problem(String),
+}
+
+pub fn find<'a>(albums: &'a [Album], id: &str) -> Option<(&'a Album, &'a Track)> {
+    albums
+        .iter()
+        .find_map(|a| a.tracks.iter().find(|t| t.id == id).map(|t| (a, t)))
+}
+fn target(cursor: usize, len: usize, offset: usize) -> Option<usize> {
+    cursor
+        .checked_add(1)?
+        .checked_add(offset)
+        .filter(|i| *i < len)
+}
+fn previous(cursor: usize, position: u32) -> usize {
+    if position > 3000 {
+        cursor
+    } else {
+        cursor.saturating_sub(1)
+    }
+}
+
+struct Host<F> {
+    client: Client,
+    albums: Arc<Vec<Album>>,
+    session: Session,
+    audio: Option<Audio>,
+    played: u32,
+    notify: F,
+    failed: usize,
+}
+impl<F: Fn(Update)> Host<F> {
+    fn start(&mut self) {
+        self.audio = None;
+        if self.session.transport == Transport::Playing {
+            if let Some(id) = self.session.current() {
+                self.audio = Some(Audio::start(
+                    self.client.stream(id),
+                    self.session.position_ms,
+                    1.,
+                    false,
+                ));
+            }
+        }
+        (self.notify)(Update::Session(self.session.clone()));
+    }
+    fn close(&mut self, completed: bool) {
+        let elapsed = self.audio.take().map_or(0, |a| a.elapsed());
+        let played_ms = std::mem::take(&mut self.played).saturating_add(elapsed);
+        let Some(id) = self.session.current() else {
+            return;
+        };
+        if played_ms == 0 {
+            return;
+        }
+        let Some((album, _)) = find(&self.albums, id) else {
+            return;
+        };
+        let event = Event {
+            id: Uuid::new_v4().to_string(),
+            device_id: self.session.host_device_id.clone(),
+            album_id: album.id.clone(),
+            track_id: id.into(),
+            listened_at: chrono::Utc::now().to_rfc3339(),
+            played_ms,
+            completed,
+            context: "album",
+        };
+        let rpc = self.client.clone();
+        tokio::spawn(async move {
+            for delay in [0, 1, 3] {
+                tokio::time::sleep(Duration::from_secs(delay)).await;
+                if !matches!(
+                    rpc.listen(&event).await,
+                    Err(Error::Unreachable | Error::Timeout)
+                ) {
+                    break;
+                }
+            }
+        });
+    }
+    fn duration(&self) -> Option<u32> {
+        self.session
+            .duration_ms
+            .or_else(|| find(&self.albums, self.session.current()?)?.1.duration_ms)
+    }
+    fn position(&self) -> u32 {
+        self.audio
+            .as_ref()
+            .map_or(self.session.position_ms, Audio::position)
+            .min(self.duration().unwrap_or(u32::MAX))
+    }
+    async fn report(&mut self) -> Result<(), Error> {
+        self.session
+            .run(
+                &self.client,
+                Report {
+                    position_ms: self.position(),
+                    duration_ms: self.duration(),
+                },
+            )
+            .await
+    }
+    async fn jump(&mut self, index: usize) -> Result<(), Error> {
+        self.close(false);
+        self.session.run(&self.client, Jump { index }).await?;
+        self.session.run(&self.client, Play {}).await?;
+        self.start();
+        Ok(())
+    }
+    async fn control(&mut self, action: Control) -> Result<(), Error> {
+        let cursor = self.session.cursor.unwrap_or_default();
+        let len = self.session.queue.len();
+        self.failed = 0;
+        match action {
+            Control::Album(id, index) => {
+                let album = self
+                    .albums
+                    .iter()
+                    .find(|a| a.id == id)
+                    .ok_or(Error::Rejected)?;
+                if index >= album.tracks.len() {
+                    return Err(Error::Rejected);
+                }
+                let track_ids = album.tracks.iter().map(|t| t.id.clone()).collect();
+                self.close(false);
+                if len > 0 {
+                    self.session.run(&self.client, Clear {}).await?;
+                }
+                self.session
+                    .run(
+                        &self.client,
+                        Add {
+                            track_ids,
+                            index: None,
+                        },
+                    )
+                    .await?;
+                self.jump(index).await?;
+            }
+            Control::Next | Control::Jump(_) => {
+                let off = if let Control::Jump(i) = action { i } else { 0 };
+                if let Some(index) = target(cursor, len, off) {
+                    self.jump(index).await?;
+                } else if self.session.transport == Transport::Playing {
+                    self.advance(false).await?;
+                }
+            }
+            Control::Previous => self.jump(previous(cursor, self.position())).await?,
+            Control::Toggle => {
+                if self.session.transport == Transport::Playing {
+                    if let Some(audio) = &self.audio {
+                        audio.pause(true);
+                    }
+                    self.report().await?;
+                    self.session.run(&self.client, Pause {}).await?;
+                } else {
+                    self.session.run(&self.client, Play {}).await?;
+                    if let Some(audio) = &self.audio {
+                        audio.pause(false);
+                    } else {
+                        self.start();
+                    }
+                }
+                (self.notify)(Update::Session(self.session.clone()));
+            }
+            Control::Seek(fraction) => {
+                let duration = self.duration().filter(|d| *d > 0).ok_or(Error::Rejected)?;
+                let position_ms =
+                    ((fraction.clamp(0., 1.) * duration as f32) as u32).min(duration - 1);
+                self.report().await?;
+                self.session.run(&self.client, Seek { position_ms }).await?;
+                if let Some(audio) = self.audio.take() {
+                    self.played = self.played.saturating_add(audio.elapsed());
+                }
+                self.start();
+            }
+            Control::Move(from, to) => {
+                let (Some(from), Some(to)) = (target(cursor, len, from), target(cursor, len, to))
+                else {
+                    return Ok(());
+                };
+                let id = self.session.queue[from].clone();
+                self.session
+                    .run(&self.client, Remove { index: from })
+                    .await?;
+                self.session
+                    .run(
+                        &self.client,
+                        Add {
+                            track_ids: vec![id],
+                            index: Some(to),
+                        },
+                    )
+                    .await?;
+                (self.notify)(Update::Session(self.session.clone()));
+            }
+        }
+        Ok(())
+    }
+    async fn advance(&mut self, complete: bool) -> Result<(), Error> {
+        self.close(complete);
+        self.session.run(&self.client, End {}).await?;
+        self.start();
+        Ok(())
+    }
+    async fn tick(&mut self) -> Result<(), Error> {
+        let Some(audio) = self.audio.as_ref() else {
+            return Ok(());
+        };
+        if self.session.transport != Transport::Playing {
+            return Ok(());
+        }
+        match audio.status() {
+            Status::Running => {
+                let pos = self.position();
+                (self.notify)(Update::Position(pos));
+                if pos.saturating_sub(self.session.position_ms) >= 2000 {
+                    self.report().await?;
+                }
+            }
+            Status::Finished => {
+                self.failed = 0;
+                self.advance(true).await?;
+            }
+            Status::Failed => {
+                self.failed += 1;
+                let title = self
+                    .session
+                    .current()
+                    .and_then(|id| find(&self.albums, id))
+                    .map(|(_, t)| t.title.as_str())
+                    .unwrap_or("this track");
+                (self.notify)(Update::Problem(format!("Could not play {title}.")));
+                if self.failed >= self.session.queue.len() {
+                    self.close(false);
+                    self.session.run(&self.client, Pause {}).await?;
+                    self.start();
+                } else if let Some(index) = target(
+                    self.session.cursor.unwrap_or_default(),
+                    self.session.queue.len(),
+                    0,
+                ) {
+                    self.jump(index).await?;
+                } else {
+                    self.advance(false).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub async fn run(
+    mut client: Client,
+    albums: Arc<Vec<Album>>,
+    mut input: UnboundedReceiver<Control>,
+    notify: impl Fn(Update),
+) -> Result<(), Error> {
+    let (session, first) = match client.own_session().await? {
+        Some(session) => (session, None),
+        None => {
+            let Some(action) = input.recv().await else {
+                return Ok(());
+            };
+            (client.host().await?, Some(action))
+        }
+    };
+    let mut host = Host {
+        client,
+        albums,
+        session,
+        audio: None,
+        played: 0,
+        notify,
+        failed: 0,
+    };
+    if let Some(action) = first {
+        host.control(action).await?;
+    } else {
+        host.start();
+    }
+    let mut tick = tokio::time::interval(Duration::from_millis(125));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        let result = tokio::select! {
+            action=input.recv()=>match action{Some(a)=>host.control(a).await,None=>break},
+            _=tick.tick()=>host.tick().await,
+        };
+        if result.is_err() {
+            (host.notify)(Update::Problem(
+                "Could not update this device’s session.".into(),
+            ));
+            if let Some(s) = host.client.own_session().await? {
+                host.session = s;
+                host.start();
+            }
+        }
+    }
+    host.close(false);
+    Ok(())
+}

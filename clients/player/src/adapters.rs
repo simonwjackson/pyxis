@@ -43,7 +43,7 @@ pub fn failed(error: Error) -> Feed {
     }
 }
 
-fn clock(ms: Option<u32>) -> SharedString {
+pub fn clock(ms: Option<u32>) -> SharedString {
     let Some(ms) = ms else {
         return SharedString::default();
     };
@@ -71,7 +71,7 @@ pub fn album(value: &wire::Album) -> Album {
     }
 }
 
-fn availability(value: &Option<wire::Format>) -> (Avail, SharedString) {
+pub fn availability(value: &Option<wire::Format>) -> (Avail, SharedString) {
     use wire::Format::*;
     // The first v4 builds did not report playableFormat. Resolve these tracks at fetch time.
     let Some(value) = value else {

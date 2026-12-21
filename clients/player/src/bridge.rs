@@ -9,8 +9,9 @@ use std::sync::{
 use tokio::runtime::{Handle, Runtime};
 use tokio::sync::Mutex;
 
-mod library;
 mod covers;
+mod library;
+mod player;
 
 #[derive(Clone)]
 struct Bridge {
@@ -19,6 +20,7 @@ struct Bridge {
     generation: Arc<AtomicUsize>,
     search_sequence: Arc<AtomicUsize>,
     device_lock: Arc<Mutex<()>>,
+    playback: Arc<std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
     epoch: usize,
 }
 
@@ -46,6 +48,7 @@ impl Bridge {
     }
 
     fn connect(&self, address: String, code: Option<String>) {
+        player::stop(self);
         let Some(app) = self.window.upgrade() else {
             return;
         };
@@ -73,6 +76,7 @@ impl Bridge {
     }
 
     fn forget(&self) {
+        player::stop(self);
         let session = self.next();
         self.runtime.spawn(async move {
             let _guard = session.device_lock.lock().await;
@@ -89,6 +93,7 @@ impl Bridge {
                 ui.on_refresh(|| {});
                 clear_search(&ui);
                 library::clear(&ui);
+                app.global::<Player>().set_active(false);
                 let filter = app.global::<crate::LibraryView>();
                 filter.set_shelf("".into());
                 filter.set_tag("".into());
@@ -102,7 +107,9 @@ impl Bridge {
         let rpc = client.clone();
         ui.on_refresh(move || {
             if let Some(app) = session.window.upgrade() {
-                session.next().ready(&app, rpc.clone());
+                let next = session.next();
+                player::stop(&session);
+                next.ready(&app, rpc.clone());
             }
         });
         ui.set_albums_feed(loading());
@@ -142,7 +149,9 @@ impl Bridge {
                 if matches!(albums, Err(Error::AuthRequired)) {
                     return problem(app, Error::AuthRequired, false);
                 }
-                let library = library::populate(app, albums, shelves, events, active.clone(), client.clone());
+                let library =
+                    library::populate(app, albums, shelves, events, active.clone(), client.clone());
+                player::install(app, active.clone(), client.clone(), library.clone());
                 active.search(app, client, library);
             });
         });
@@ -242,6 +251,7 @@ pub fn install(app: &AppWindow, runtime: &Runtime, preview: bool) {
         generation: Default::default(),
         search_sequence: Default::default(),
         device_lock: Default::default(),
+        playback: Default::default(),
         epoch: 0,
     };
     let connect = bridge.clone();
