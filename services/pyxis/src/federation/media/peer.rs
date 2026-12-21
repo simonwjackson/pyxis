@@ -115,7 +115,7 @@ impl Engine {
             .into_iter()
             .filter(|p| members.contains(p))
         {
-            match fetch(
+            let source = match fetch(
                 &self,
                 dialer.as_ref(),
                 peer,
@@ -126,7 +126,7 @@ impl Engine {
             )
             .await
             {
-                Ok(Fetched::Complete { .. }) => {}
+                Ok(Fetched::Complete { source, .. }) => source,
                 Ok(Fetched::Rejected(reason)) => {
                     mirror.reject(peer, &offer.manifest.version, reason);
                     last = reason.to_string();
@@ -140,10 +140,12 @@ impl Engine {
                     last = error;
                     continue;
                 }
-            }
+            };
             if !verified_async(partial.clone(), digest.clone(), offer.manifest.bytes).await {
                 let _ = std::fs::remove_file(&partial);
-                mirror.reject(peer, &offer.manifest.version, "digest");
+                if let Some(source) = source {
+                    mirror.reject(source, &offer.manifest.version, "digest");
+                }
                 mirror.note_peer_corrupt();
                 last = "the bytes do not match the signed digest".into();
                 continue;

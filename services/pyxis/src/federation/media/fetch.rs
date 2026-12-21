@@ -25,7 +25,7 @@ use super::space::out_of_space;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Fetched {
     /// Every byte of the manifest's length is in the partial; `got` arrived now.
-    Complete { got: u64 },
+    Complete { got: u64, source: Option<NodeId> },
     /// Some bytes arrived; the budget ended or the stream stopped early.
     Paused { got: u64 },
     /// The holder refused; nothing was written.
@@ -162,7 +162,12 @@ pub(crate) async fn fetch<D: Dialer>(
             if extra > 0 {
                 break Fetched::Rejected("overlong");
             }
-            break Fetched::Complete { got };
+            // Only blame a holder for a bad digest if it sent the whole file.
+            // A resumed prefix could have been damaged locally or sent by another peer.
+            break Fetched::Complete {
+                got,
+                source: (got == total).then_some(peer),
+            };
         }
         if got >= budget {
             break Fetched::Paused { got };

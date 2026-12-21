@@ -181,7 +181,7 @@ pub(crate) async fn pass<D: Dialer>(
             )
             .await
             {
-                Ok(Fetched::Complete { got }) => {
+                Ok(Fetched::Complete { got, source }) => {
                     budget = budget.saturating_sub(got);
                     finish(
                         engine,
@@ -189,7 +189,7 @@ pub(crate) async fn pass<D: Dialer>(
                         local,
                         want.offer.clone(),
                         want.partial.clone(),
-                        Some(*peer),
+                        source,
                     )
                     .await;
                     break;
