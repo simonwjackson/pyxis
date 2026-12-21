@@ -58,9 +58,6 @@ export component Icon {
     in property <color> color: #EEE9E0;
     in property <length> size: 20px;
     in property <length> weight: 1.75px;
-    // Fill the glyph's closed shapes too (home, the search lens, the station's centre);
-    // line-only glyphs stay strokes.
-    in property <bool> filled: false;
     // Fixed width; the height follows the layout cell and the glyph centres in it, so an
     // icon lines up with its text in any row without its own y.
     width: self.size;
@@ -76,7 +73,7 @@ export component Icon {
         viewbox-width: 24;
         viewbox-height: 24;
         commands: Glyphs.path(root.name);
-        fill: Glyphs.solid(root.name) || root.name == "next" || root.name == "prev" || root.filled ? root.color : transparent;
+        fill: Glyphs.solid(root.name) || root.name == "next" || root.name == "prev" ? root.color : transparent;
         stroke: root.color;
         stroke-width: Glyphs.solid(root.name) ? 0px : root.weight;
         stroke-line-cap: round;

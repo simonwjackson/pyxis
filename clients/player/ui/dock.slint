@@ -6,17 +6,7 @@ import { Icon } from "icons.slint";
 import { Cover } from "components.slint";
 import { Plan } from "plan.slint";
 import { Nav, Player } from "state.slint";
-import { Dests } from "nav.slint";
-
-// Which selected-tab design the dock draws. Simon picks one; the pick is this line.
-//   current: the pill behind the icon (as approved in the mock-up)
-//   bar:     no container; bone icon and label, a short tinted bar over the cell
-//   filled:  the icon fills in, a small tinted dot under the label
-//   region:  a soft tinted region with real proportions behind icon and label
-// Every style but `current` also draws the cleaner dock surface below.
-export global DockLook {
-    in-out property <string> style: "current";
-}
+import { Dests, SelectMark } from "nav.slint";
 
 component MiniPlayer inherits Rectangle {
     property <color> tint: Player.active ? Player.album.tint : Theme.smoke;
@@ -110,36 +100,17 @@ component MiniPlayer inherits Rectangle {
     }
 }
 
+// A tab: no container. The selected one goes bone, with the short album-coloured mark
+// along the cell's top edge, as every nav shape marks its selection.
 component Tab inherits Rectangle {
     in property <string> label;
     in property <string> icon;
     in property <bool> selected;
-    // The sounding album's colour, for the selected mark.
-    in property <color> tint;
     callback clicked;
-    property <string> style: DockLook.style;
-    property <bool> press: ta.pressed || (Plan.pointer && ta.has-hover);
+    property <bool> hot: ta.pressed || (Plan.pointer && ta.has-hover);
     ta := TouchArea { clicked => { root.clicked(); } }
-    // region: a soft tinted field, inset so it reads as a shape, not a squeezed pill.
-    if root.style == "region": Rectangle {
-        x: 6px;
-        y: 5px;
-        width: parent.width - 12px;
-        height: parent.height - 10px;
-        border-radius: 14px;
-        background: root.selected ? root.tint.with-alpha(0.16) : root.press ? Theme.bone.with-alpha(0.06) : transparent;
-        animate background { duration: 150ms; }
-    }
-    // bar: a short mark in the album's colour along the cell's top edge.
-    if root.style == "bar" && root.selected: Rectangle {
-        x: (parent.width - 20px) / 2;
-        y: 0;
-        width: 20px;
-        height: 3px;
-        border-radius: 1.5px;
-        background: root.tint;
-    }
-    if root.style != "current": VerticalLayout {
+    if root.selected: SelectMark { x: (parent.width - self.width) / 2; y: 0; }
+    VerticalLayout {
         alignment: center;
         spacing: 4px;
         padding-top: 4px;
@@ -150,8 +121,7 @@ component Tab inherits Rectangle {
                 name: root.icon;
                 size: 24px;
                 weight: root.selected ? 2px : 1.75px;
-                filled: root.style == "filled" && root.selected;
-                color: root.selected || root.press ? Theme.bone : Theme.ash;
+                color: root.selected || root.hot ? Theme.bone : Theme.ash;
             }
         }
         Text {
@@ -159,42 +129,6 @@ component Tab inherits Rectangle {
             font-size: Theme.t-xs;
             // Same weight both ways, so the label never jumps; colour carries the state.
             font-weight: 600;
-            color: root.selected ? Theme.bone : Theme.ash;
-            horizontal-alignment: center;
-        }
-        // filled: a small dot in the album's colour under the label.
-        HorizontalLayout {
-            alignment: center;
-            height: root.style == "filled" ? 4px : 0;
-            Rectangle {
-                width: 4px;
-                height: 4px;
-                border-radius: 2px;
-                background: root.style == "filled" && root.selected ? root.tint : transparent;
-            }
-        }
-    }
-    // current: pill and label as one block, centred in the cell's height.
-    if root.style == "current": VerticalLayout {
-        alignment: center;
-        spacing: 4px;
-        padding-top: 6px;
-        padding-bottom: 6px;
-        HorizontalLayout {
-            alignment: center;
-            Rectangle {
-                width: 56px;
-                height: 30px;
-                border-radius: 15px;
-                background: root.selected ? Theme.bone.with-alpha(0.14) : (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.bone.with-alpha(0.08) : transparent;
-                animate background { duration: 150ms; }
-                Icon { name: root.icon; size: 24px; weight: root.selected ? 2px : 1.75px; color: root.selected ? Theme.bone : Theme.ash; }
-            }
-        }
-        Text {
-            text: root.label;
-            font-size: Theme.t-xs;
-            font-weight: root.selected ? 700 : 500;
             color: root.selected ? Theme.bone : Theme.ash;
             horizontal-alignment: center;
         }
@@ -207,17 +141,15 @@ export component Dock inherits Rectangle {
     in property <length> inset-bottom;
     in property <bool> show-mini: true;
     property <color> tint: Player.active ? Player.album.tint : Theme.panel;
-    property <bool> clean: DockLook.style != "current";
-    // current: one surface, the panel tone with the sounding album's tint mixed in.
-    // The others: a neutral panel, the album's light only behind the mini-player, and a
-    // hairline between the player and the tabs.
-    background: root.clean ? Theme.panel : Theme.panel.mix(root.tint, 0.88);
-    if root.clean && root.show-mini: Rectangle {
+    // A neutral panel; the album's light only behind the mini-player, and a hairline
+    // between the player and the tabs.
+    background: Theme.panel;
+    if Player.active && root.show-mini: Rectangle {
         y: 0;
         height: root.mini-h;
-        background: @linear-gradient(180deg, root.tint.with-alpha(Player.active ? 0.16 : 0) 0%, root.tint.with-alpha(Player.active ? 0.06 : 0) 100%);
+        background: @linear-gradient(180deg, root.tint.with-alpha(0.16) 0%, root.tint.with-alpha(0.06) 100%);
     }
-    if root.clean && root.show-mini: Rectangle {
+    if root.show-mini: Rectangle {
         y: root.mini-h;
         height: 1px;
         background: Theme.bone.with-alpha(0.07);
@@ -232,7 +164,6 @@ export component Dock inherits Rectangle {
         height: root.tabs-h;
         label: d.label;
         icon: d.icon;
-        tint: Player.active ? Player.album.tint.brighter(0.1) : Theme.bone;
         selected: Dests.current(Nav.screen) == d.id;
         clicked => { Nav.go(d.id); }
     }

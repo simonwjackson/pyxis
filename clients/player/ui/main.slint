@@ -10,7 +10,7 @@ import { Plan, NavMode, BarMode } from "plan.slint";
 import { Nav, Player } from "state.slint";
 import { Mock } from "fixtures.slint";
 import { Sidebar, Rail, TopTabs } from "nav.slint";
-import { Dock, DockLook } from "dock.slint";
+import { Dock } from "dock.slint";
 import { NowPlayingBar, BarMenu } from "bar.slint";
 import { HomeScreen } from "home.slint";
 import { AlbumScreen, AlbumMenu } from "album.slint";
@@ -57,7 +57,6 @@ export component AppWindow inherits Window {
     in-out property <string> connection-message <=> Core.connection-message;
     in-out property <string> core-address <=> Core.core-address;
     in-out property <string> playback-error <=> Player.playback-error;
-    in-out property <string> dock-style <=> DockLook.style;
     in-out property <[Session]> sessions <=> Core.sessions;
     in-out property <string> controlled-session-id <=> Core.controlled-session-id;
     in-out property <string> session-message <=> Core.session-message;
