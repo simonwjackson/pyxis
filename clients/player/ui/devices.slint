@@ -15,6 +15,8 @@ component SessionCard inherits Rectangle {
     // Set by the screen from its width, so the card never reads its own.
     in property <bool> narrow;
     property <bool> real: !Data.fx;
+    // A speaker reports unreachable whenever nothing drives it; it can still take music.
+    property <bool> usable: root.s.reachable || root.s.output;
     // A core sends transport in lowercase; the card names it in sentence case.
     property <string> transport: root.s.transport == "playing" ? "Playing" : root.s.transport == "paused" ? "Paused" : root.s.transport == "idle" ? "Idle" : root.s.transport;
     property <bool> busy: root.real && Core.session-busy;
@@ -27,12 +29,12 @@ component SessionCard inherits Rectangle {
     }
     border-radius: 14px;
     property <color> tint: root.current ? Player.album.tint : root.s.tint;
-    background: root.current ? root.tint.with-alpha(0.14) : (ta.pressed || (Plan.pointer && ta.has-hover)) && root.s.reachable ? Theme.raised : Theme.panel;
+    background: root.current ? root.tint.with-alpha(0.14) : (ta.pressed || (Plan.pointer && ta.has-hover)) && root.usable ? Theme.raised : Theme.panel;
     border-width: root.current ? 1px : 0;
     border-color: root.tint.with-alpha(0.5);
     height: lay.preferred-height;
     ta := TouchArea {
-        enabled: root.s.reachable && !root.current && !root.busy;
+        enabled: root.usable && !root.current && !root.busy;
         clicked => { root.control(); }
     }
     lay := VerticalLayout {
@@ -44,18 +46,18 @@ component SessionCard inherits Rectangle {
                 width: 44px;
                 height: 44px;
                 border-radius: 22px;
-                background: root.s.reachable ? Theme.raised-hi : transparent;
-                border-width: root.s.reachable ? 0 : 1.5px;
+                background: root.usable ? Theme.raised-hi : transparent;
+                border-width: root.usable ? 0 : 1.5px;
                 border-color: Theme.smoke;
-                Icon { name: root.s.icon; size: 22px; color: root.current ? root.tint : root.s.reachable ? Theme.bone : Theme.smoke; }
+                Icon { name: root.s.icon; size: 22px; color: root.current ? root.tint : root.usable ? Theme.bone : Theme.smoke; }
             }
             VerticalLayout {
                 alignment: center;
                 spacing: 2px;
                 horizontal-stretch: 1;
-                Text { text: root.s.name; font-size: Theme.t-lg; font-weight: 700; color: root.s.reachable ? Theme.bone : Theme.ash; overflow: elide; }
+                Text { text: root.s.name; font-size: Theme.t-lg; font-weight: 700; color: root.usable ? Theme.bone : Theme.ash; overflow: elide; }
                 Text {
-                    text: root.s.reachable ? root.s.kind : root.s.kind + ", offline. " + root.s.last-seen;
+                    text: root.s.reachable ? root.s.kind : root.s.output ? "Speaker idle" : root.s.kind + ", offline. " + root.s.last-seen;
                     font-size: Theme.t-sm;
                     color: Theme.ash;
                     overflow: elide;
@@ -70,7 +72,7 @@ component SessionCard inherits Rectangle {
         }
         if root.s.title != "" || root.current: HorizontalLayout {
             spacing: 12px;
-            opacity: root.s.reachable ? 1 : 0.55;
+            opacity: root.usable ? 1 : 0.55;
             Rectangle {
                 width: 48px;
                 height: 48px;
@@ -95,7 +97,7 @@ component SessionCard inherits Rectangle {
                 }
             }
         }
-        if root.s.title == "" && root.s.reachable && !root.current: Text {
+        if root.s.title == "" && root.usable && !root.current: Text {
             text: "Nothing queued. Send music here from any device.";
             font-size: Theme.t-sm;
             color: Theme.smoke;
@@ -103,19 +105,19 @@ component SessionCard inherits Rectangle {
         // A core: bring that music here, or send this phone's music there. The two
         // buttons share a row when the card holds them, else they stack. (No `if`
         // inside a layout here: slint-viewer 1.18 panics on it in the two-column list.)
-        if root.s.reachable && root.real && !root.narrow && root.s.title != "": HorizontalLayout {
+        if root.usable && root.real && !root.narrow && root.s.title != "": HorizontalLayout {
             spacing: 8px;
             alignment: start;
             PillButton { text: "Bring to this phone"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff(root.s.id, ""); } }
             PillButton { text: "Send phone's music here"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff("", root.s.id); } }
         }
-        if root.s.reachable && root.real && root.narrow && root.s.title != "": PillButton {
+        if root.usable && root.real && root.narrow && root.s.title != "": PillButton {
             text: "Bring to this phone"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff(root.s.id, ""); }
         }
-        if root.s.reachable && root.real && (root.narrow || root.s.title == ""): PillButton {
+        if root.usable && root.real && (root.narrow || root.s.title == ""): PillButton {
             text: "Send phone's music here"; icon: "move"; h: 38px; enabled: !root.busy; clicked => { Core.handoff("", root.s.id); }
         }
-        if root.s.reachable && !root.real: HorizontalLayout {
+        if root.usable && !root.real: HorizontalLayout {
             spacing: 8px;
             alignment: start;
             // An idle host can take the music that is playing now: an explicit handoff.
@@ -151,7 +153,7 @@ component SessionCard inherits Rectangle {
                 }
             }
         }
-        if !root.s.reachable: Text {
+        if !root.usable: Text {
             text: "Its queue is kept. You can control it when it comes back.";
             font-size: Theme.t-sm;
             color: Theme.smoke;
