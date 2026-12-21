@@ -190,20 +190,28 @@ impl Cache {
             if self.len == Some(pos) && state.available(0) == self.len {
                 return Ok(());
             }
+            // A distant seek may leave a gap. Don't fetch it unless a reader
+            // actually needs those bytes. The final reader can drop silently.
+            while self.len == Some(pos)
+                && !state.wanted.is_some_and(|at| state.available(at).is_none())
+            {
+                if Arc::strong_count(self) == 1 {
+                    return Ok(());
+                }
+                state = self
+                    .changed
+                    .wait_timeout(state, Duration::from_millis(500))
+                    .unwrap()
+                    .0;
+            }
             let wanted = state.wanted.take().filter(|&at| {
                 self.ranged
                     && self.len.is_some()
                     && state.available(at).is_none()
                     && (at < pos || at > pos + 256 * 1024)
             });
-            // If a seek left a hole, fill it once we reach the end of the file.
-            let next = wanted.or_else(|| {
-                self.len
-                    .filter(|&len| pos == len)
-                    .map(|_| state.available(0).unwrap_or(0))
-            });
             drop(state);
-            if let Some(at) = next {
+            if let Some(at) = wanted {
                 pos = at;
                 response = source.request(&http, pos)?.0;
             } else if n == 0 {
@@ -245,6 +253,7 @@ impl Read for Reader {
                 return Err(io::Error::other("stream unavailable"));
             }
             state.wanted = Some(self.pos);
+            self.cache.changed.notify_all();
             state = self
                 .cache
                 .changed
