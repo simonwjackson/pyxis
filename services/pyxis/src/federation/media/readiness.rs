@@ -286,6 +286,7 @@ impl Engine {
         &self,
         account: &AccountKey,
         local: &AccountId,
+        evidence: &crate::federation::sync::confirmation::Evidence,
     ) -> Result<MediaReadiness, Fault> {
         let Some(mirror) = self.mirror() else {
             return Ok(MediaReadiness {
@@ -312,7 +313,15 @@ impl Engine {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let (plan, _) = self.media_plan(account);
+        let (mut plan, _) = self.media_plan(account);
+        for holders in plan.holders.values_mut() {
+            holders.retain(|(node, held)| {
+                evidence
+                    .current
+                    .get(node)
+                    .is_some_and(|reply| reply.digests.contains(&held.digest))
+            });
+        }
         let accepted = mirror.accepted.list(local.as_str());
         let assessment = assess_with(&self.id(), &plan, &files, &tracks, &streams, &accepted);
         let mut by_reason: BTreeMap<String, usize> = BTreeMap::new();

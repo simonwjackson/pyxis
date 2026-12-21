@@ -24,6 +24,7 @@ use crate::db::store::AccountId;
 use crate::sessions::Settlement;
 
 use super::engine::{carried, Engine, Fault};
+use super::sync::confirmation::Evidence;
 
 struct Coverage {
     member: bool,
@@ -33,7 +34,13 @@ struct Coverage {
 }
 
 impl Engine {
-    fn coverage(&self, local: &str, local_id: &AccountId, open: &Value) -> Result<Coverage, Fault> {
+    fn coverage(
+        &self,
+        local: &str,
+        local_id: &AccountId,
+        open: &Value,
+        evidence: &Evidence,
+    ) -> Result<Coverage, Fault> {
         let me = self.id();
         let mut exports = Vec::new();
         for domain in self.domains() {
@@ -54,10 +61,10 @@ impl Engine {
                 .collect();
             let covered = |log: &super::records::LogId, seq: u64| {
                 peers.iter().any(|peer| {
-                    binding
-                        .peer_heads
+                    evidence
+                        .current
                         .get(peer)
-                        .and_then(|held| held.get(log))
+                        .and_then(|reply| reply.held.get(log))
                         .is_some_and(|held| *held >= seq)
                 })
             };
@@ -115,13 +122,13 @@ impl Engine {
         }
     }
 
-    pub(crate) fn readiness(&self, local: &str) -> Result<Value, Fault> {
+    pub(crate) fn readiness(&self, local: &str, evidence: &Evidence) -> Result<Value, Fault> {
         let local_id = AccountId::new(local);
         let account = self
             .read(|s| s.binding_for_local(local).map(|b| b.account))
             .ok_or("that account is not federated")?;
         let open = self.conflicts(&account);
-        let cov = self.coverage(local, &local_id, &open)?;
+        let cov = self.coverage(local, &local_id, &open, evidence)?;
         let sessions = self.settlement(&local_id)?;
         let unsettled = sessions.playing + sessions.open;
         let listed = |field: &str| open[field].as_array().map_or(0, Vec::len);
@@ -146,7 +153,7 @@ impl Engine {
             + listed("postRemoval")
             + listed("equivocations");
         let unsent = cov.uncovered + cov.unexported;
-        let media = self.media_readiness(&account, &local_id)?;
+        let media = self.media_readiness(&account, &local_id, evidence)?;
         let [media_bytes, media_tracks] = media.checks;
         let bytes_ok = media_bytes["ok"] == true;
         let checks = vec![
@@ -182,6 +189,8 @@ impl Engine {
         );
         Ok(json!({
             "ready": blockers.is_empty(),
+            "unconfirmedPeers": evidence.missing,
+            "confirmedEpochs": evidence.current.iter().map(|(peer, reply)| (peer.to_string(), reply.epoch.hex())).collect::<std::collections::BTreeMap<_,_>>(),
             "account": account.hex(),
             "unsentWrites": unsent,
             "blockers": blockers,

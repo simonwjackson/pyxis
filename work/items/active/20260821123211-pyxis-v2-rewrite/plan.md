@@ -533,6 +533,7 @@ Settled. Do not re-open without the user asking.
 | D132 | Send missing records on intact lanes before repeated mismatched tips within the round limit. Known fork pairs still travel separately (D121). | A mismatched tip never advances and could take the only slot forever. A continuous backlog can delay discovering a new fork. |
 | D133 | Readiness checks acknowledgements outside rollback intervals, using the same `lost` predicate as listen convergence. Convergence still counts a listen erased everywhere as `C.writeOnlyOnALostDisk`. | Seed 31367 shrinks to a listen **before** restore. Refusing retirement cannot recover a write already erased. A later acknowledgement still counts. |
 | D134 | A bookmark add confirms the fact under this replica’s origin, even when the same bookmark already exists. It keeps the original creation time. | Seed 41397: a stale member projected an add that another member cut, then acknowledged a local add without capturing it. The confirming origin distinguishes the local fact from its projected basis. Cost: one extra field and a pending write on first confirmation. |
+| D135 | Readiness asks current peers for their durable heads, start lane and verified permitted file digests on fresh authenticated streams. It counts no cached summary or unconfirmed holder. Reports name missing peers and confirmed epochs. | Seed 4324: a peer rolled back after its summary. Seed 3573: a holder lost its bytes after announcing them. Cost: retirement needs live peers and disk verification. Evidence cannot prevent a later disk loss. |
 
 ---
 

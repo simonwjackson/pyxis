@@ -438,7 +438,7 @@ impl Engine {
     }
 }
 
-fn blake3_file(path: &std::path::Path) -> std::io::Result<String> {
+pub(crate) fn blake3_file(path: &std::path::Path) -> std::io::Result<String> {
     let mut hasher = blake3::Hasher::new();
     let mut file = std::fs::File::open(path)?;
     std::io::copy(&mut file, &mut hasher)?;

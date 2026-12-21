@@ -175,7 +175,11 @@ async fn dispatch(
             let account = account_key(engine, &account)?;
             blocking(engine, move |e| e.resolve(&account, &domain, &key, &choice)).await
         }
-        Request::Readiness { account } => blocking(engine, move |e| e.readiness(&account)).await,
+        Request::Readiness { account } => {
+            let key = account_key(engine, &account)?;
+            let evidence = super::sync::confirmation::gather(engine, dialer, key).await;
+            blocking(engine, move |e| e.readiness(&account, &evidence)).await
+        }
         Request::Media { account } => blocking(engine, move |e| e.media_status(&account)).await,
         Request::MediaPin {
             account,

@@ -32,6 +32,8 @@ use super::records::{AccountKey, Digest, LogId, NodeId, Record};
 use super::transport::{Dialer, Link, StreamEnd};
 use super::wire;
 
+pub(crate) mod confirmation;
+
 const BATCH: usize = 64;
 const STREAMS_PER_CONNECTION: usize = 8;
 const HELLO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -50,6 +52,10 @@ pub(crate) fn forget(engine: &Engine, peer: NodeId, connection: &Connection) {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "frame", rename_all = "camelCase")]
 enum Frame {
+    Confirm {
+        account: AccountKey,
+        challenge: u64,
+    },
     Hello {
         account: AccountKey,
         held: BTreeMap<LogId, u64>,
@@ -293,13 +299,21 @@ where
     S: AsyncWrite + StreamEnd + Unpin + Send,
     R: AsyncRead + Unpin + Send,
 {
+    let first: Frame = wire::receive(&mut recv).await.map_err(|e| e.to_string())?;
+    if let Frame::Confirm { account, challenge } = first {
+        let reply = confirmation::answer(engine, peer, account, challenge).await?;
+        wire::send(&mut send, &reply)
+            .await
+            .map_err(|e| e.to_string())?;
+        return send.finish_stream();
+    }
     let Frame::Hello {
         account,
         held,
         tips,
         addrs,
         evidence,
-    } = wire::receive(&mut recv).await.map_err(|e| e.to_string())?
+    } = first
     else {
         return Err("expected hello".into());
     };

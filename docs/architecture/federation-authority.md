@@ -1048,8 +1048,8 @@ Blockers (something only this core holds would be lost):
 | Check | Meaning |
 |---|---|
 | `membership` | This core is not a current member, so nothing can be judged |
-| `unsentWrites` | A record this core holds that no other current member's last durable summary covers, or a local write not exported yet |
-| `unreplicatedPermittedBytes` | Judged as if this core were gone (D76): bytes and versions of every current permitted version on this core (its offered originals, its copies of current offers) that no other current member holds; a version a better one of the same (origin, track) supersedes is never copied and is a consequence instead (D94) by an unreleased held record for the signed digest. This core never counts, as holder or origin; a manifest on a peer or a partial file proves nothing |
+| `unsentWrites` | A record this core holds that no other current member confirms on a new stream for this check (D135), or a local write not exported yet |
+| `unreplicatedPermittedBytes` | Judged as if this core were gone (D76): bytes and versions of every current permitted version on this core (its offered originals, its copies of current offers) that no other current member holds; a version a better one of the same (origin, track) supersedes is never copied and is a consequence instead (D94) by an unreleased held record plus fresh peer confirmation of the signed digest. This core never counts, as holder or origin; a manifest on a peer or a partial file proves nothing |
 | `unsettledSessions` | A session playing here (the music would stop, and a summary carries no live position, D67), a release no target accepted yet, or this core's request still `pending` or released into a busy target (limit A) |
 | `conflictsOnlyHere` | A listed conflict with a record that no other current member holds |
 
