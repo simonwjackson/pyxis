@@ -343,8 +343,11 @@ pub fn install(app: &AppWindow) -> slint::Timer {
         view.set_albums(ModelRc::new(VecModel::from(kept)));
     });
 
-    // The playback clock. A track that ends moves the queue on.
-    let (w, p) = (app.as_weak(), pb.clone());
+    playback_clock(app, pb)
+}
+
+fn playback_clock(app: &AppWindow, p: Rc<RefCell<Playback>>) -> slint::Timer {
+    let w = app.as_weak();
     let tick = slint::Timer::default();
     tick.start(
         slint::TimerMode::Repeated,
