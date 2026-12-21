@@ -9,6 +9,7 @@ import { More, Playlist } from "more-fixtures.slint";
 import { StationCard } from "home.slint";
 import { TrackRow } from "album.slint";
 import { Mosaic, PlaylistView } from "playlist-parts.slint";
+import { CoreRow } from "firstrun.slint";
 
 component PageTitle inherits VerticalLayout {
     in property <string> title;
@@ -254,6 +255,15 @@ export component SettingsScreen inherits Rectangle {
             padding-bottom: 32px;
             spacing: 4px;
             PageTitle { title: "Settings"; padding-bottom: 24px; }
+            Text {
+                text: "Core";
+                font-size: Theme.t-sm;
+                font-weight: 600;
+                color: Theme.ash;
+                height: 28px;
+                vertical-alignment: bottom;
+            }
+            CoreRow { }
             for s[i] in More.settings: VerticalLayout {
                 if i == 0 || More.settings[i - 1].group != s.group: Text {
                     text: s.group;

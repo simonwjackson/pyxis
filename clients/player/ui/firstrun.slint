@@ -177,3 +177,67 @@ export component FirstRunScreen inherits Rectangle {
         }
     }
 }
+
+// Settings: which core this player uses, with a way to forget it. Forgetting asks once,
+// because a core with several accounts then needs a new pairing code.
+export component CoreRow inherits Rectangle {
+    property <bool> asking: false;
+    height: lay.preferred-height;
+    max-width: 720px;
+    lay := VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 12px;
+            min-height: 56px;
+            Icon { name: Core.use-fixtures ? "offline" : "desktop"; size: 20px; color: Theme.ash; }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text {
+                    text: Core.use-fixtures ? "Showing sample data" : "Connected to " + Core.core-address;
+                    font-size: Theme.t-md;
+                    color: Theme.bone;
+                    overflow: elide;
+                }
+                if root.asking: Text {
+                    text: "You will need the address again, and a pairing code if the core has several accounts.";
+                    font-size: Theme.t-sm;
+                    color: Theme.ash;
+                    wrap: word-wrap;
+                }
+            }
+            if !root.asking: PillButton {
+                y: (parent.height - self.height) / 2;
+                text: Core.use-fixtures ? "Connect" : "Forget";
+                h: 36px;
+                clicked => {
+                    if (Core.use-fixtures) {
+                        Core.use-fixtures = false;
+                        Core.connection = Connection.no-core;
+                    } else {
+                        root.asking = true;
+                    }
+                }
+            }
+        }
+        if root.asking: HorizontalLayout {
+            padding-left: 44px;
+            spacing: 12px;
+            alignment: start;
+            PillButton {
+                text: "Forget this core";
+                primary: true;
+                h: 36px;
+                clicked => { root.asking = false; Core.forget-core(); }
+            }
+            PillButton {
+                text: "Cancel";
+                h: 36px;
+                clicked => { root.asking = false; }
+            }
+        }
+    }
+}
