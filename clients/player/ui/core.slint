@@ -1,0 +1,83 @@
+// Core: the one interface between the Rust data layer and the UI.
+// Rust fills these properties from the Pyxis core (RPC and realtime), adapted into the
+// view models of types.slint; the UI never sees raw RPC types. When `use-fixtures` is
+// true (slint-viewer, or the app started with fixtures), the screens draw the fixture
+// globals instead and nothing here is read.
+import { Album, Track, Artist, FoundAlbum, FoundTrack, SourceFailure, Listen, Shelf, Station } from "types.slint";
+
+// Where the player stands with its core.
+export enum Connection {
+    // No address saved: the first-run address entry shows.
+    no-core,
+    // An address is set and the player is reaching it or claiming a device token.
+    connecting,
+    // The core has several accounts: the person types a pairing code.
+    needs-pairing-code,
+    ready,
+    // The address did not answer (DNS, refused, timeout). `connection-message` says which.
+    unreachable,
+    // The core answered but refused (bad pairing code, revoked token, wrong service).
+    error,
+}
+
+// The state of one model that the core fills.
+export enum Load { loading, ready, empty, error }
+
+// A model's state plus, for `error`, what went wrong in plain words.
+export struct Feed {
+    state: Load,
+    message: string,
+}
+
+export global Core {
+    // True: screens draw fixture data. Rust sets it false when it runs against a core.
+    in-out property <bool> use-fixtures: true;
+
+    // Connection and sign-in.
+    in-out property <Connection> connection: Connection.no-core;
+    // Plain words for `unreachable` and `error`; empty otherwise.
+    in-out property <string> connection-message;
+    // The saved address, as the person typed it ("unzen:8080", "http://10.0.0.5:7700").
+    in-out property <string> core-address;
+    // Try this address: save it, reach the core, claim a token or ask for a code.
+    callback connect(string);
+    callback submit-pairing-code(string);
+    // Drop the address and the token; the player returns to `no-core`.
+    callback forget-core();
+
+    // Library albums (library.albums), newest first.
+    in-out property <Feed> albums-feed: { state: Load.loading };
+    in-out property <[Album]> albums;
+
+    // The open album (library.album): Rust answers `open-album` by filling these.
+    callback open-album(string);
+    in-out property <Feed> album-feed: { state: Load.loading };
+    in-out property <Album> album;
+    // Each track's `avail` and `where` carry its availability and format.
+    in-out property <[Track]> album-tracks;
+
+    // Search (source.search). Each source that failed appears once in `search-failures`;
+    // results from the sources that answered still show.
+    callback search(string);
+    in-out property <string> search-query;
+    in-out property <Feed> search-feed: { state: Load.empty };
+    in-out property <[FoundAlbum]> search-albums;
+    in-out property <[Artist]> search-artists;
+    in-out property <[FoundTrack]> search-songs;
+    in-out property <[SourceFailure]> search-failures;
+
+    // Shelves: saved tag queries.
+    in-out property <Feed> shelves-feed: { state: Load.loading };
+    in-out property <[Shelf]> shelves;
+
+    // Recent listens, newest first; `day` groups them ("Today", "Yesterday", "Tue 15").
+    in-out property <Feed> listens-feed: { state: Load.loading };
+    in-out property <[Listen]> listens;
+
+    // Stations.
+    in-out property <Feed> stations-feed: { state: Load.loading };
+    in-out property <[Station]> stations;
+
+    // Load every library model again (the retry on an error view).
+    callback refresh();
+}
