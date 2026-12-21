@@ -10,6 +10,8 @@ use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc::UnboundedReceiver;
 use ulid::Ulid;
 
+const HEARTBEAT_MS: u32 = 20_000;
+
 pub enum Control {
     Album(String, usize),
     Toggle,
@@ -52,6 +54,7 @@ struct Host<F> {
     stream: Option<(String, crate::core::Stream)>,
     device: Option<Device>,
     played: u32,
+    last_report: u32,
     notify: F,
     failed: usize,
 }
@@ -79,6 +82,7 @@ impl<F: Fn(Update)> Host<F> {
         (self.notify)(Update::Session(self.session.clone()));
     }
     fn start(&mut self) {
+        self.last_report = self.session.position_ms;
         self.audio = None;
         if self.session.transport == Transport::Playing {
             if let Some(id) = self.session.current() {
@@ -151,6 +155,8 @@ impl<F: Fn(Update)> Host<F> {
             .min(self.duration().unwrap_or(u32::MAX))
     }
     async fn report(&mut self) -> Result<(), Error> {
+        self.last_report = self.position();
+        tracing::debug!(position = self.position(), "report playback position");
         self.session
             .run(
                 &self.client,
@@ -231,7 +237,6 @@ impl<F: Fn(Update)> Host<F> {
                 let duration = self.duration().filter(|d| *d > 0).ok_or(Error::Rejected)?;
                 let position_ms =
                     ((fraction.clamp(0., 1.) * duration as f32) as u32).min(duration - 1);
-                self.report().await?;
                 self.session.run(&self.client, Seek { position_ms }).await?;
                 if let Some(audio) = self.audio.take() {
                     self.played = self.played.saturating_add(audio.elapsed());
@@ -314,8 +319,10 @@ impl<F: Fn(Update)> Host<F> {
             Status::Running => {
                 let pos = self.position();
                 (self.notify)(Update::Position(pos));
-                if pos.saturating_sub(self.session.position_ms) >= 2000 {
-                    self.report().await?;
+                if pos.saturating_sub(self.last_report) >= HEARTBEAT_MS
+                    && self.report().await.is_err()
+                {
+                    tracing::warn!("position heartbeat failed");
                 }
             }
             Status::Finished => {
@@ -381,6 +388,7 @@ pub async fn run(
         stream: None,
         device: None,
         played: 0,
+        last_report: 0,
         notify,
         failed: 0,
     };
