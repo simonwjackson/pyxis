@@ -59,6 +59,17 @@ enum Command {
 
 #[derive(Subcommand, Debug)]
 enum MediaCommand {
+    /// Make upgrades due for tracks without verified local audio. Stop the core first.
+    RequestUpgrade {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(required = true)]
+        tracks: Vec<String>,
+    },
     /// Recover staged local audio with the 2026-11-24 zao manifest.
     ImportLocal {
         #[arg(long)]
@@ -84,16 +95,22 @@ async fn main() -> anyhow::Result<()> {
         println!("{}", serde_json::to_string_pretty(&value)?);
         return Ok(());
     }
-    if let Some(Command::Media {
-        command:
+    if let Some(Command::Media { command }) = args.command {
+        let summary = match command {
+            MediaCommand::RequestUpgrade {
+                state_dir,
+                account,
+                dry_run,
+                tracks,
+            } => pyxis::fidelity_upgrades::request::run(&state_dir, account, tracks, dry_run)?,
             MediaCommand::ImportLocal {
                 state_dir,
                 manifest,
                 dry_run,
-            },
-    }) = args.command
-    {
-        let summary = pyxis::media::import_local::run(&state_dir, &manifest, dry_run)?;
+            } => serde_json::to_value(pyxis::media::import_local::run(
+                &state_dir, &manifest, dry_run,
+            )?)?,
+        };
         println!("{}", serde_json::to_string_pretty(&summary)?);
         return Ok(());
     }

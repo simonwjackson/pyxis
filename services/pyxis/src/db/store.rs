@@ -295,9 +295,13 @@ impl Store {
         id: &str,
         record: &T,
     ) -> Result<()> {
+        self.put_mixed_batch(account, &[Self::upgrade_snapshot(id, record)?])
+    }
+
+    pub(crate) fn upgrade_snapshot<T: Serialize>(id: &str, record: &T) -> Result<StoreWrite> {
         let mut write = Self::write(schema::FIDELITY_UPGRADE_JOBS, id, record)?;
         write.mode = WriteMode::FidelityUpgradeSnapshot;
-        self.put_mixed_batch(account, &[write])
+        Ok(write)
     }
 
     /// Write records across several collections as one durable ProseQL commit.

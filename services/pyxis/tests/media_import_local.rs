@@ -454,3 +454,39 @@ fn lossy_import_keeps_the_background_job_retryable() {
     store.close().unwrap();
     assert_eq!(fixture.summary(false)["skipped"]["fidelity.notImproved"], 1);
 }
+
+#[test]
+fn request_upgrade_is_offline_atomic_and_idempotent() {
+    let fixture = Fixture::new();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_pyxis"))
+            .args(["media", "request-upgrade", "--state-dir"])
+            .arg(&fixture.state)
+            .args(["--account", "default", "track-1"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let before = snapshot(&fixture.state);
+    let lock = InstanceLock::acquire_existing(&fixture.state).unwrap();
+    assert!(!run(&[]).status.success());
+    drop(lock);
+    assert!(!run(&["not-in-library"]).status.success());
+    let preview = run(&["--dry-run"]);
+    assert!(preview.status.success(), "{:?}", preview);
+    assert_eq!(snapshot(&fixture.state), before);
+    let first = run(&["track-1"]);
+    assert!(first.status.success(), "{:?}", first);
+    let result: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(result["changed"], 1);
+    let after = snapshot(&fixture.state);
+    let again: Value = serde_json::from_slice(&run(&[]).stdout).unwrap();
+    assert_eq!(again["changed"], 0);
+    assert_eq!(snapshot(&fixture.state), after);
+
+    assert_eq!(fixture.summary(false)["imported"], 1);
+    let local = snapshot(&fixture.state);
+    let skip: Value = serde_json::from_slice(&run(&[]).stdout).unwrap();
+    assert_eq!(skip["jobs"][0]["action"], "local");
+    assert_eq!(snapshot(&fixture.state), local);
+}
