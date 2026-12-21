@@ -2942,6 +2942,13 @@ of `just verify` flagged its missing final newline. The full rerun passed (exit 
 The four old failures remain under Deferred to Follow-Up Work. Federation stays off
 by default.
 
+**D144 verification on aka (c10f15ae).** Before the fix, an unreadable original
+with only an older version on its peer returned `ready: true` with zero blocked
+bytes. The real-process test now names the preferred version as the sole blocker
+and checks that its peer still wants it. All seven `review_` tests passed, as did
+replays 7698, 9640, 4324, 41397, 31367 and 31276. `just fedsim 50000 1000 5 fresh.json`
+reported zero failures. The full `just verify` returned exit 0.
+
 ### Later federation stages (not scheduled)
 
 - **Library domain (stage 2).** Built in M18 (U69–U72).
