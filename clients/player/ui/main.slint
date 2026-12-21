@@ -30,6 +30,7 @@ import { Found } from "search-fixtures.slint";
 import { Core, Connection, Load, Feed, ShelfRow } from "core.slint";
 import { Artist, FoundAlbum, FoundTrack, SourceFailure, Listen, Shelf, Station } from "types.slint";
 import { FirstRunScreen } from "firstrun.slint";
+import { Problem } from "feed.slint";
 export { Nav, Player, Mock, Library, Album, Avail, QueueItem, Tracks, Track, LibraryView, Core, Connection, Load, Feed, ShelfRow, Artist, FoundAlbum, FoundTrack, SourceFailure, Listen, Shelf, Station }
 
 export component AppWindow inherits Window {
@@ -55,6 +56,7 @@ export component AppWindow inherits Window {
     in-out property <Connection> connection <=> Core.connection;
     in-out property <string> connection-message <=> Core.connection-message;
     in-out property <string> core-address <=> Core.core-address;
+    in-out property <string> playback-error <=> Player.playback-error;
 
     property <NavMode> nav: Plan.nav(self.width, self.height);
     property <BarMode> bar: Plan.bar(self.width, self.height);
@@ -159,6 +161,22 @@ export component AppWindow inherits Window {
         y: root.np ? (root.bottom ? 0 : root.cy) : root.height + 24px;
         visible: self.y < root.height;
         animate y { duration: 280ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    }
+
+    // A skipped or failed track: one note just above the dock or the bar, for 6 seconds.
+    changed playback-error => { error-clock.running = false; error-clock.running = Player.playback-error != ""; }
+    error-clock := Timer {
+        interval: 6s;
+        running: false;
+        triggered => { self.running = false; Player.playback-error = ""; }
+    }
+    if Player.playback-error != "" && !root.np: Problem {
+        property <length> pad: Plan.pad(root.cw);
+        width: min(root.cw - 2 * self.pad, 480px);
+        x: root.cx + self.pad;
+        y: root.height - (root.bottom ? Plan.bar-h(root.width, root.height) + Plan.bottom-h + root.inset-bottom : root.bar-h) - self.height - 8px;
+        background: Theme.raised;
+        text: Player.playback-error;
     }
 
     // Transient surfaces open at window level, above everything, never clipped.
