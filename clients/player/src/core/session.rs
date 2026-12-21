@@ -1,6 +1,6 @@
 use super::{Client, Device, Error};
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
+use ulid::Ulid;
 
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -77,7 +77,7 @@ impl Session {
     pub async fn run(&mut self, client: &Client, command: Command) -> Result<(), Error> {
         let data = Run {
             session_id: &self.id,
-            command_id: Uuid::new_v4().to_string(),
+            command_id: Ulid::new().to_string(),
             command,
         };
         let mut result = client.call("session.command.run", &data).await;

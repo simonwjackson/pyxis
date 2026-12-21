@@ -8,7 +8,7 @@ use crate::{
 };
 use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc::UnboundedReceiver;
-use uuid::Uuid;
+use ulid::Ulid;
 
 pub enum Control {
     Album(String, usize),
@@ -81,7 +81,7 @@ impl<F: Fn(Update)> Host<F> {
             return;
         };
         let event = Event {
-            id: Uuid::new_v4().to_string(),
+            id: Ulid::new().to_string(),
             device_id: self.session.host_device_id.clone(),
             album_id: album.id.clone(),
             track_id: id.into(),

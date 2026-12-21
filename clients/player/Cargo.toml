@@ -15,7 +15,7 @@ symphonia = { version = "0.5.5", features = ["all"] }
 opus = "0.3"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 sha2 = "0.10"
-uuid = { version = "1", features = ["v4"] }
+ulid = "1"
 chrono = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking"] }
 serde = { version = "1", features = ["derive"] }
