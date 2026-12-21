@@ -49,11 +49,11 @@ export component VolumeSlider inherits Rectangle {
     }
     ta := TouchArea {
         pointer-event(e) => {
-            if (e.kind == PointerEventKind.down) { Player.volume = clamp(self.mouse-x / root.width, 0, 1); }
+            if (e.kind == PointerEventKind.down) { Player.change-volume(clamp(self.mouse-x / root.width, 0, 1)); }
         }
-        moved => { if (self.pressed) { Player.volume = clamp(self.mouse-x / root.width, 0, 1); } }
+        moved => { if (self.pressed) { Player.change-volume(clamp(self.mouse-x / root.width, 0, 1)); } }
         scroll-event(e) => {
-            Player.volume = clamp(Player.volume + (e.delta-y > 0 ? 0.05 : -0.05), 0, 1);
+            Player.change-volume(clamp(Player.volume + (e.delta-y > 0 ? 0.05 : -0.05), 0, 1));
             accept
         }
     }

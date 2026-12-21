@@ -57,6 +57,10 @@ export component AppWindow inherits Window {
     in-out property <string> connection-message <=> Core.connection-message;
     in-out property <string> core-address <=> Core.core-address;
     in-out property <string> playback-error <=> Player.playback-error;
+    in-out property <[Session]> sessions <=> Core.sessions;
+    in-out property <string> controlled-session-id <=> Core.controlled-session-id;
+    in-out property <string> session-message <=> Core.session-message;
+    in-out property <bool> session-busy <=> Core.session-busy;
 
     property <NavMode> nav: Plan.nav(self.width, self.height);
     property <BarMode> bar: Plan.bar(self.width, self.height);
