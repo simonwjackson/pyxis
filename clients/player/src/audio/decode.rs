@@ -13,7 +13,7 @@ use symphonia::core::{
 };
 use symphonia::default::{get_codecs, get_probe};
 
-pub(super) fn run(source: Stream, start: u32, state: Arc<State>) -> Result<(), ()> {
+pub(super) fn run(source: Stream, start: u32, state: Arc<State>,mut output:Output) -> Result<(), ()> {
     let input = source.open(state.stop.clone()).map_err(|e|tracing::error!(%e,"decode setup or packet failed"))?;
     let stream = MediaSourceStream::new(input, Default::default());
     let mut format = get_probe()
@@ -33,7 +33,6 @@ pub(super) fn run(source: Stream, start: u32, state: Arc<State>) -> Result<(), (
     let id = track.id;
     let params = &track.codec_params;
     tracing::debug!(codec=?params.codec,rate=?params.sample_rate,start,"decoder opened");
-    let mut output = Output::new(state.clone())?;
     let mut opus = None;
     let mut decoder = None;
     if params.codec == CODEC_TYPE_OPUS {

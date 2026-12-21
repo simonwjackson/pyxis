@@ -1,92 +1,83 @@
 use super::State;
-use cpal::{
-    traits::{DeviceTrait, HostTrait, StreamTrait},
-    FromSample, SampleFormat, SizedSample,
-};
-use rtrb::{Consumer, Producer, RingBuffer};
-use std::{
-    sync::{atomic::Ordering::Relaxed, Arc},
-    thread::sleep,
-    time::Duration,
-};
-type Frame = [f32; 2];
-pub(super) struct Output {
-    stream: cpal::Stream,
-    tx: Producer<Frame>,
-    state: Arc<State>,
-    rate: u32,
-    queued: u64,
-    phase: u64,
-    last: Option<Frame>,
-    started: bool,
+use cpal::{traits::{DeviceTrait,HostTrait,StreamTrait},FromSample,SampleFormat,SizedSample};
+use rtrb::{Consumer,Producer,RingBuffer};
+use std::{sync::{Arc,atomic::{AtomicBool,Ordering::Relaxed},mpsc},thread::sleep,time::Duration};
+type Frame=[f32;2];
+struct Source {rx:Consumer<Frame>,state:Arc<State>}
+
+// Keep the non-Send cpal stream on its own thread for the session. Only the
+// decoder changes on a seek or track transition. No locks on the render path.
+pub struct Device {
+    input:Producer<Source>,rate:u32,failed:Arc<AtomicBool>,_keep_alive:mpsc::Sender<()>,
 }
-fn build<T: SizedSample + FromSample<f32>>(
-    device: &cpal::Device,
-    config: &cpal::StreamConfig,
-    mut rx: Consumer<Frame>,
-    state: Arc<State>,
-) -> Result<cpal::Stream, ()> {
-    let error = state.clone();
-    let channels = config.channels as usize;
-    device
-        .build_output_stream(
-            config,
-            move |samples: &mut [T], _| {
-                let gain = f32::from_bits(state.gain.load(Relaxed));
-                let muted = state.paused.load(Relaxed) || state.stop.load(Relaxed);
-                let mut played = 0;
-                for frame in samples.chunks_mut(channels) {
-                    let pair = if muted { None } else { rx.pop().ok() };
-                    if pair.is_some() {
-                        played += 1;
-                    }
-                    let [l, r] = pair.unwrap_or_default();
-                    for (index, sample) in frame.iter_mut().enumerate() {
-                        let value = match index {
-                            0 if channels == 1 => (l + r) * 0.5,
-                            0 => l,
-                            1 => r,
-                            _ => 0.,
-                        };
-                        *sample = T::from_sample(value * gain);
-                    }
-                }
-                state.frames.fetch_add(played, Relaxed);
-            },
-            move |e| {tracing::error!(%e,"cpal stream error");error.failed.store(true, Relaxed)},
-            None,
-        )
-        .map_err(|e|tracing::error!(%e,?config,"cpal stream build failed"))
+impl Device {
+    pub async fn open()->Result<Self,()>{
+        let (ready,opened)=tokio::sync::oneshot::channel();
+        let (keep,close)=mpsc::channel();
+        std::thread::spawn(move||{
+            let Ok((stream,device))=connect(keep) else{return};
+            if ready.send(device).is_ok(){let _=close.recv();}
+            drop(stream);
+        });
+        tokio::time::timeout(Duration::from_secs(8),opened).await.map_err(|_|tracing::error!("audio output open timed out"))?.map_err(|_|())
+    }
+    pub fn mark_failed(&self){self.failed.store(true,Relaxed);}
+    pub fn failed(&self)->bool{self.failed.load(Relaxed)}
+    pub(super) fn attach(&mut self,state:Arc<State>)->Result<Output,()>{
+        let rate=self.rate;
+        let (tx,rx)=RingBuffer::new(rate as usize);
+        state.rate.store(rate,Relaxed);
+        self.input.push(Source{rx,state:state.clone()}).map_err(|_|tracing::error!("output callback not consuming sources"))?;
+        Ok(Output{tx,state,rate,queued:0,phase:0,last:None})
+    }
+}
+fn connect(keep:mpsc::Sender<()>)->Result<(cpal::Stream,Device),()>{
+    let host=cpal::default_host();
+    let device=host.default_output_device().ok_or_else(||tracing::error!("no default audio device"))?;
+    tracing::info!(host=?host.id(),device=?device.name(),"cpal output");
+    let supported=device.default_output_config().map_err(|e|tracing::error!(%e,"cpal default config failed"))?;
+    tracing::info!(?supported,"cpal output configuration");
+    let config=supported.config();
+    let (input,rx)=RingBuffer::new(16);
+    let failed=Arc::new(AtomicBool::new(false));
+    let stream=match supported.sample_format(){
+        SampleFormat::F32=>build::<f32>(&device,&config,rx,failed.clone()),
+        SampleFormat::I16=>build::<i16>(&device,&config,rx,failed.clone()),
+        SampleFormat::U16=>build::<u16>(&device,&config,rx,failed.clone()),
+        SampleFormat::I32=>build::<i32>(&device,&config,rx,failed.clone()),
+        other=>Err(tracing::error!(?other,"unsupported device sample format")),
+    }?;
+    stream.play().map_err(|e|tracing::error!(%e,"cpal stream start failed"))?;
+    tracing::info!("output started");
+    Ok((stream,Device{input,rate:config.sample_rate.0,failed,_keep_alive:keep}))
+}
+fn build<T:SizedSample+FromSample<f32>>(device:&cpal::Device,config:&cpal::StreamConfig,mut input:Consumer<Source>,error:Arc<AtomicBool>)->Result<cpal::Stream,()>{
+    let channels=config.channels as usize;
+    let mut active=None;
+    device.build_output_stream(config,move|samples:&mut[T],_|{
+        while let Ok(source)=input.pop(){active=Some(source);}
+        let Some(Source{rx,state})=active.as_mut() else{samples.fill(T::from_sample(0.));return};
+        let gain=f32::from_bits(state.gain.load(Relaxed));
+        let muted=state.paused.load(Relaxed)||state.stop.load(Relaxed)||!state.ready.load(Relaxed);
+        let mut played=0;
+        for frame in samples.chunks_mut(channels){
+            let pair=if muted{None}else{rx.pop().ok()};
+            if pair.is_some(){played+=1;}
+            let [l,r]=pair.unwrap_or_default();
+            for(index,sample)in frame.iter_mut().enumerate(){
+                let value=match index{0 if channels==1=>(l+r)*0.5,0=>l,1=>r,_=>0.};
+                *sample=T::from_sample(value*gain);
+            }
+        }
+        state.frames.fetch_add(played,Relaxed);
+    },move|e|{tracing::error!(%e,"cpal stream error");error.store(true,Relaxed)},None)
+    .map_err(|e|tracing::error!(%e,?config,"cpal stream build failed"))
+}
+
+pub(super) struct Output {
+    tx:Producer<Frame>,state:Arc<State>,rate:u32,queued:u64,phase:u64,last:Option<Frame>,
 }
 impl Output {
-    pub fn new(state: Arc<State>) -> Result<Self, ()> {
-        let host=cpal::default_host();
-        let device=host.default_output_device().ok_or_else(||tracing::error!("no default audio device"))?;
-        tracing::info!(host=?host.id(),device=?device.name(),"cpal output");
-        let supported = device.default_output_config().map_err(|e|tracing::error!(%e,"cpal default config failed"))?;
-        tracing::info!(?supported,"cpal output configuration");
-        let config = supported.config();
-        let rate = config.sample_rate.0;
-        state.rate.store(rate, Relaxed);
-        let (tx, rx) = RingBuffer::new(rate as usize);
-        let stream = match supported.sample_format() {
-            SampleFormat::F32 => build::<f32>(&device, &config, rx, state.clone()),
-            SampleFormat::I16 => build::<i16>(&device, &config, rx, state.clone()),
-            SampleFormat::I32 => build::<i32>(&device, &config, rx, state.clone()),
-            SampleFormat::U16 => build::<u16>(&device, &config, rx, state.clone()),
-            _ => Err(()),
-        }?;
-        Ok(Self {
-            stream,
-            tx,
-            state,
-            rate,
-            queued: 0,
-            phase: 0,
-            last: None,
-            started: false,
-        })
-    }
     fn check(&self) -> Result<(), ()> {
         if self.state.stop.load(Relaxed) || self.state.failed.load(Relaxed) {
             Err(())
@@ -94,21 +85,14 @@ impl Output {
             Ok(())
         }
     }
-    fn play(&mut self) -> Result<(), ()> {
-        if !self.started {
-            self.stream.play().map_err(|e|tracing::error!(%e,"cpal stream start failed"))?;
-            self.started = true;
-        }
-        Ok(())
-    }
     fn send(&mut self, pair: Frame) -> Result<(), ()> {
         while self.tx.push(pair).is_err() {
             self.check()?;
             sleep(Duration::from_millis(4));
         }
         self.queued += 1;
-        if !self.started && self.queued >= u64::from(self.rate) / 8 {
-            self.play()?;
+        if self.queued == u64::from(self.rate) / 8 {
+            self.state.ready.store(true, Relaxed);
         }
         Ok(())
     }
@@ -142,7 +126,7 @@ impl Output {
         if self.queued == 0 {
             return Err(());
         }
-        self.play()?;
+        self.state.ready.store(true, Relaxed);
         while self.state.frames.load(Relaxed) < self.queued {
             self.check()?;
             sleep(Duration::from_millis(5));

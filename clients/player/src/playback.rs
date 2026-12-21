@@ -1,5 +1,5 @@
 use crate::{
-    audio::{Audio, Status},
+    audio::{Audio, Device,Status},
     core::{
         session::{Command::*, Event, Session, Transport},
         wire::{Album, Track},
@@ -49,21 +49,36 @@ struct Host<F> {
     albums: Arc<Vec<Album>>,
     session: Session,
     audio: Option<Audio>,
+    device:Option<Device>,
     played: u32,
     notify: F,
     failed: usize,
 }
 impl<F: Fn(Update)> Host<F> {
+    async fn ensure_output(&mut self)->bool {
+        if self.device.as_ref().is_some_and(|d|!d.failed()){return true;}
+        self.device=Device::open().await.ok();
+        if self.device.is_some(){return true;}
+        self.output_problem().await;false
+    }
+    async fn output_problem(&mut self){
+        self.audio=None;self.device=None;
+        (self.notify)(Update::Problem("Cannot open audio output. Check the sound device and try again.".into()));
+        if self.session.transport==Transport::Playing{let _=self.session.run(&self.client,Pause{}).await;}
+        (self.notify)(Update::Session(self.session.clone()));
+    }
     fn start(&mut self) {
         self.audio = None;
         if self.session.transport == Transport::Playing {
             if let Some(id) = self.session.current() {
-                self.audio = Some(Audio::start(
+                let Some(device)=self.device.as_mut() else{return;};
+                self.audio = Audio::start(device,
                     self.client.stream(id),
                     self.session.position_ms,
                     1.,
                     false,
-                ));
+                ).ok();
+                if self.audio.is_none(){device.mark_failed();}
             }
         }
         (self.notify)(Update::Session(self.session.clone()));
@@ -133,6 +148,7 @@ impl<F: Fn(Update)> Host<F> {
         Ok(())
     }
     async fn control(&mut self, action: Control) -> Result<(), Error> {
+        if !self.ensure_output().await{return Ok(());}
         let cursor = self.session.cursor.unwrap_or_default();
         let len = self.session.queue.len();
         self.failed = 0;
@@ -229,6 +245,7 @@ impl<F: Fn(Update)> Host<F> {
         Ok(())
     }
     async fn tick(&mut self) -> Result<(), Error> {
+        if self.device.as_ref().is_some_and(Device::failed){self.output_problem().await;return Ok(());}
         let Some(audio) = self.audio.as_ref() else {
             return Ok(());
         };
@@ -296,13 +313,14 @@ pub async fn run(
         albums,
         session,
         audio: None,
+        device:None,
         played: 0,
         notify,
         failed: 0,
     };
     if let Some(action) = first {
         host.control(action).await?;
-    } else {
+    } else if host.session.transport!=Transport::Playing || host.ensure_output().await {
         host.start();
     }
     let mut tick = tokio::time::interval(Duration::from_millis(125));

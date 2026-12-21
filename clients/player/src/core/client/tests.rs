@@ -184,7 +184,8 @@ async fn output_probe() {
         .await
         .unwrap()
         .is_some_and(|s| s.transport == Transport::Ended));
-    let opus = Audio::start(crate::core::Stream::opus_fixture(), 0, 1., false);
+    let mut output=crate::audio::Device::open().await.unwrap();
+    let opus = Audio::start(&mut output,crate::core::Stream::opus_fixture(), 0, 1., false).unwrap();
     timeout(Duration::from_secs(18), async {
         while opus.status() == Status::Running {
             sleep(Duration::from_millis(100)).await;
