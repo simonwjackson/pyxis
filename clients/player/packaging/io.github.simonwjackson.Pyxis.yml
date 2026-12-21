@@ -1,0 +1,21 @@
+app-id: io.github.simonwjackson.Pyxis
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: pyxis-player
+finish-args:
+  - --socket=wayland
+  - --device=dri
+  - --socket=pulseaudio
+  - --share=network
+  - --own-name=org.mpris.MediaPlayer2.pyxis
+  - --system-talk-name=org.freedesktop.login1
+modules:
+  - name: pyxis-player
+    buildsystem: simple
+    build-commands:
+      - cp -r bin share /app/
+      - ldd /app/bin/pyxis-player > linked && cat linked && ! grep -q 'not found' linked
+    sources:
+      - type: dir
+        path: portable

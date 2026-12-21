@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+here=$(dirname "$(readlink -f "$0")")
+export LD_LIBRARY_PATH="$here/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$here/usr/bin/pyxis-player" "$@"

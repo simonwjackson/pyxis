@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.simonwjackson.Pyxis</id>
+  <name>Pyxis</name>
+  <summary>Play music from your Pyxis core</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>Connect to your own Pyxis core to browse albums, play music and control playback on other devices.</p>
+  </description>
+  <launchable type="desktop-id">io.github.simonwjackson.Pyxis.desktop</launchable>
+  <url type="homepage">https://github.com/simonwjackson/pyxis</url>
+  <provides><binary>pyxis-player</binary></provides>
+</component>

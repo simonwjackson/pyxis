@@ -6,7 +6,7 @@
       let
         pkgs = nixpkgs.legacyPackages.${system};
         player = pkgs.callPackage ./default.nix { };
-      in {
+      in (pkgs.callPackage ./packaging/portable.nix { inherit player; }) // {
         pyxis-player = player;
         default = player;
       });

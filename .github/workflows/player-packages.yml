@@ -1,0 +1,124 @@
+name: Player packages
+on:
+  workflow_dispatch:
+    inputs:
+      tested_sha:
+        description: Full tested commit SHA of the selected player tag
+        required: true
+        type: string
+      publish_run:
+        description: Leave blank for dry run. To publish, give the successful dry run ID.
+        type: string
+permissions:
+  contents: read
+env:
+  EXPECTED_SOURCE_SHA: ${{ inputs.tested_sha }}
+jobs:
+  build:
+    if: inputs.publish_run == ''
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Verify tagged source
+        run: |
+          test "$GITHUB_REF_TYPE" = tag
+          test "$GITHUB_SHA" = "$EXPECTED_SOURCE_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_SHA"
+          test "$(uname -m)" = '${{ matrix.arch }}'
+      - uses: cachix/install-nix-action@v31
+      - name: Install Flatpak tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder appstream appstream-compose
+          flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          timeout 900 flatpak --user install -y --noninteractive --no-related flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+      - name: Build and inspect both formats
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_SHA"
+          timeout 4500 clients/player/packaging/build.sh "$RUNNER_TEMP/packages"
+          cd "$RUNNER_TEMP/packages"
+          printf '%s\n' "$GITHUB_REF" "$EXPECTED_SOURCE_SHA" > "source-$(uname -m)"
+          sha256sum Pyxis-* > "checksums-$(uname -m)"
+      - run: test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: player-${{ matrix.arch }}
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+  sign:
+    if: inputs.publish_run != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: player-signing
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Require a successful dry run for this tag and SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.publish_run }}
+        run: |
+          test "$GITHUB_REF_TYPE" = tag
+          test "$GITHUB_SHA" = "$EXPECTED_SOURCE_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_SHA"
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg sha "$EXPECTED_SOURCE_SHA" '
+            .head_sha == $sha and .path == ".github/workflows/player-packages.yml" and
+            .event == "workflow_dispatch" and .conclusion == "success"'
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.publish_run }}
+          github-token: ${{ github.token }}
+          pattern: player-*
+          merge-multiple: true
+          path: packages
+      - name: Check both artifacts before signing
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak ostree gnupg
+          cd packages
+          for arch in x86_64 aarch64; do
+            printf '%s\n' "$GITHUB_REF" "$EXPECTED_SOURCE_SHA" | cmp - "source-$arch"
+            sha256sum --check "checksums-$arch"
+          done
+      - name: Sign OSTree commits, summary and AppImages
+        env:
+          PLAYER_GPG_KEY: ${{ secrets.PLAYER_GPG_KEY }}
+          PLAYER_GPG_FINGERPRINT: ${{ vars.PLAYER_GPG_FINGERPRINT }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_SHA"
+          timeout 600 clients/player/packaging/sign.sh
+      - run: test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_SHA"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  publish:
+    needs: sign
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency: player-pages
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deploy
