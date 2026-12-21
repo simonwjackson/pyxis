@@ -179,6 +179,7 @@ async fn output_probe() {
     task.await.unwrap().unwrap();
     sleep(Duration::from_millis(350)).await;
     assert!(client.listens().await.unwrap().len() >= 2);
+    assert!(client.own_session().await.unwrap().is_some_and(|s| s.transport == Transport::Ended));
     let opus = Audio::start(crate::core::Stream::opus_fixture(), 0, 1., false);
     timeout(Duration::from_secs(18), async {
         while opus.status() == Status::Running {
