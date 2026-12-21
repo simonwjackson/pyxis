@@ -3,6 +3,7 @@ mod adapters;
 mod audio;
 mod bridge;
 mod core;
+mod desktop;
 mod fixtures;
 mod logging;
 mod playback;

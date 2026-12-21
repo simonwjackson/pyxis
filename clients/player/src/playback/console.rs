@@ -157,6 +157,21 @@ impl<F: Fn(Update)> Host<F> {
         Ok(())
     }
     pub(super) async fn route(&mut self, action: Control) -> Result<(), Error> {
+        let action = if let Control::Playing(want) = action {
+            let s = if self.selected.is_empty() {
+                &self.session
+            } else if let Some(s) = self.others.get(&self.selected) {
+                s
+            } else {
+                return Ok(());
+            };
+            if s.queue.is_empty() || want == (s.transport == Transport::Playing) {
+                return Ok(());
+            }
+            Control::Toggle
+        } else {
+            action
+        };
         self.message(
             true,
             if matches!(action, Control::Handoff(..)) {
@@ -224,6 +239,9 @@ impl<F: Fn(Update)> Host<F> {
             commands
         };
         let commands: Vec<Command> = match action {
+            Control::Stop => vec![Stop {
+                sleep_timer_id: None,
+            }],
             Control::Toggle if s.transport == Transport::Playing => vec![Pause {}],
             Control::Toggle => vec![Play {}],
             Control::Volume(volume) => vec![Volume { volume }],

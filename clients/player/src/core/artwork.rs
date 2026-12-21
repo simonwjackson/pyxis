@@ -54,7 +54,7 @@ fn store(path: &Path, data: &[u8]) -> Option<()> {
     Some(())
 }
 impl Client {
-    pub async fn artwork(&self, reference: &str) -> Option<RgbaImage> {
+    fn cover(&self, reference: &str) -> Option<(reqwest::Url, bool, Option<PathBuf>)> {
         let url = self.url.join(reference).ok()?;
         let own = url.origin() == self.url.origin();
         if !own && url.scheme() != "https" {
@@ -66,6 +66,18 @@ impl Client {
             .chain_update(url.as_str())
             .finalize();
         let path = directory().map(|p| p.join(format!("{key:x}.cover")));
+        Some((url, own, path))
+    }
+    pub async fn art_uri(&self, reference: &str) -> Option<String> {
+        let path = self.cover(reference)?.2?;
+        self.artwork(reference).await?;
+        if !path.is_file() {
+            return None;
+        }
+        Some(reqwest::Url::from_file_path(path).ok()?.into())
+    }
+    pub async fn artwork(&self, reference: &str) -> Option<RgbaImage> {
+        let (url, own, path) = self.cover(reference)?;
         let cached = path.clone();
         if let Some(img) = tokio::task::spawn_blocking(move || {
             let file = cached?;

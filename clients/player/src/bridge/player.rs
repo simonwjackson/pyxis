@@ -21,6 +21,7 @@ pub(super) fn stop(bridge: &Bridge) {
 pub(super) fn install(app: &AppWindow, view: Bridge, client: Client, albums: Arc<Vec<Album>>) {
     let player = app.global::<Player>();
     let (tx, rx) = mpsc::unbounded_channel();
+    let controls = tx.downgrade();
     let send = move |action| {
         let _ = tx.send(action);
     };
@@ -73,7 +74,9 @@ pub(super) fn install(app: &AppWindow, view: Bridge, client: Client, albums: Arc
     });
     let ui = view.clone();
     let task = view.runtime.spawn(async move {
+        let media = crate::desktop::Media::attach(client.clone(), albums.clone(), controls);
         let result = playback::run(client, albums.clone(), rx, |event| {
+            media.update(&event);
             let data = albums.clone();
             ui.post(move |app| {
                 let player = app.global::<Player>();
@@ -88,6 +91,7 @@ pub(super) fn install(app: &AppWindow, view: Bridge, client: Client, albums: Arc
                         core.set_session_busy(busy);
                         core.set_session_message(message.into());
                     }
+                    Update::Seeked(_) => {}
                     Update::Position(ms) => player.set_position_ms(ms as i32),
                     Update::Problem(message) => player.set_playback_error(message.into()),
                     Update::Session(session) => show(app, &data, &session),

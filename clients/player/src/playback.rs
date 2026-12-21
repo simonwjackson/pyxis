@@ -19,6 +19,8 @@ pub enum Control {
     Volume(u8),
     Album(String, usize),
     Toggle,
+    Playing(bool),
+    Stop,
     Seek(f32),
     Next,
     Previous,
@@ -30,6 +32,7 @@ pub enum Update {
     Message(bool, String),
     Session(Session),
     Position(u32),
+    Seeked(u32),
     Problem(String),
 }
 
@@ -186,7 +189,7 @@ impl<F: Fn(Update)> Host<F> {
         Ok(())
     }
     async fn control(&mut self, action: Control) -> Result<(), Error> {
-        if !matches!(action, Control::Volume(_)) && !self.ensure_output().await {
+        if !matches!(action, Control::Volume(_) | Control::Stop) && !self.ensure_output().await {
             return Ok(());
         }
         let cursor = self.session.cursor.unwrap_or_default();
@@ -235,6 +238,20 @@ impl<F: Fn(Update)> Host<F> {
                 }
             }
             Control::Previous => self.jump(previous(cursor, self.position())).await?,
+            Control::Stop => {
+                self.close(false);
+                self.device = None;
+                self.session
+                    .run(
+                        &self.client,
+                        Stop {
+                            sleep_timer_id: None,
+                        },
+                    )
+                    .await?;
+                self.start();
+            }
+            Control::Playing(_) => unreachable!(),
             Control::Toggle => {
                 if self.session.transport == Transport::Playing {
                     if let Some(audio) = &self.audio {
@@ -257,6 +274,7 @@ impl<F: Fn(Update)> Host<F> {
                 let position_ms =
                     ((fraction.clamp(0., 1.) * duration as f32) as u32).min(duration - 1);
                 self.session.run(&self.client, Seek { position_ms }).await?;
+                (self.notify)(Update::Seeked(position_ms));
                 if let Some(audio) = self.audio.take() {
                     self.played = self.played.saturating_add(audio.elapsed());
                 }
@@ -298,6 +316,7 @@ impl<F: Fn(Update)> Host<F> {
             return Ok(());
         }
         let previous = self.session.clone();
+        let seeking = matches!(d.command, Seek { .. });
         let pausing = matches!(d.command, Pause {}) && self.audio.is_some();
         if matches!(d.command, Pause {} | Stop { .. }) {
             if let Some(a) = &self.audio {
@@ -314,6 +333,9 @@ impl<F: Fn(Update)> Host<F> {
             .await?;
         if !self.selected.is_empty() {
             return Ok(());
+        }
+        if seeking {
+            (self.notify)(Update::Seeked(self.session.position_ms));
         }
         if previous.cursor != self.session.cursor
             || previous.current() != self.session.current()

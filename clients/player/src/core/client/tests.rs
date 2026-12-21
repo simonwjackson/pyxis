@@ -168,7 +168,7 @@ async fn output_probe() {
     timeout(Duration::from_secs(35), async {
         while let Some(event) = events.recv().await {
             match event {
-                Update::Sessions(..) | Update::Message(..) => continue,
+                Update::Seeked(_) | Update::Sessions(..) | Update::Message(..) => continue,
                 Update::Problem(s) => panic!("{s}"),
                 Update::Session(s) => {
                     if s.cursor.is_none() {
