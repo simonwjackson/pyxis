@@ -17,7 +17,7 @@ import type { ListenEventInput } from "../rpc/client"
 /// Bumped whenever the stored shape changes. An existing database at a lower version is
 /// migrated in order. A database at a higher version belongs to a newer build, which this
 /// one cannot understand, so it is reset rather than guessed at.
-export const WORKER_SCHEMA_VERSION = 9
+export const WORKER_SCHEMA_VERSION = 10
 
 export const WORKER_DATABASE_NAME = "pyxis-worker"
 
@@ -439,4 +439,6 @@ export const WORKER_MIGRATIONS: WorkerMigrations = {
     for (const row of await engine.sessions.all())
       if ("retired" in row && row.retired === true) await engine.sessions.delete(row.id)
   },
+  // Version 10 adds optional core binding fields. Keep old settings and queued writes.
+  10: async () => undefined,
 }

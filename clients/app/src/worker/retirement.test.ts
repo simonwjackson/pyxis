@@ -8,8 +8,8 @@
 import { afterAll, describe, expect, test } from "vitest"
 import { createWorkerRpc } from "../rpc/client"
 import type { WorkerOutboxEntry } from "./contract"
-import { createMemoryEngine, openWorkerDatabase } from "./database"
 import { sync } from "./sync"
+import { open } from "./testing/proseql-fixtures"
 import { eventually, type Grant, HAVE_PYXIS, pair, RealCore } from "./testing/real-core"
 
 const cores: RealCore[] = []
@@ -50,7 +50,8 @@ describe.skipIf(!HAVE_PYXIS)("a client whose core is retired", () => {
     await pair(a, b)
 
     // The worker, bound to A.
-    const worker = await openWorkerDatabase({ engine: createMemoryEngine() })
+    const cells = new Map<string, string>()
+    let worker = await open(cells, undefined, {}, 9)
     await worker.writeSettings({
       accountId: phone.account.id,
       accountName: phone.account.name,
@@ -126,7 +127,7 @@ describe.skipIf(!HAVE_PYXIS)("a client whose core is retired", () => {
     })
     const grant = continued.value as Grant
     expect(grant.device.id).toBe(phone.device.id)
-    const settings = await worker.rebindCore({
+    await worker.rebindCore({
       origin: b.origin,
       bearerToken: grant.bearerToken,
       accountId: grant.account.id,
@@ -137,6 +138,15 @@ describe.skipIf(!HAVE_PYXIS)("a client whose core is retired", () => {
       deviceName: grant.device.name,
     })
 
+    await worker.close()
+    worker = await open(cells)
+    const settings = await worker.settings()
+    expect(settings).toMatchObject({
+      coreOrigin: b.origin,
+      federatedAccount: expect.stringMatching(/^[0-9a-f]{64}$/),
+      albumBaseline: true,
+    })
+    expect(worker.report).toMatchObject({ reason: "migrated", fromVersion: 9, version: 10 })
     const onSurvivor = () =>
       createWorkerRpc({ origin: settings.coreOrigin ?? "", token: settings.bearerToken ?? "" })
     const drained = await sync(worker, onSurvivor())
@@ -151,6 +161,13 @@ describe.skipIf(!HAVE_PYXIS)("a client whose core is retired", () => {
     expect((await worker.albums()).map((row) => row.id)).toEqual([albumId])
     expect(await worker.offlinePin(albumId)).toEqual(pin)
     expect(await worker.offlineMedium("track-1")).toEqual(medium)
-    expect((await worker.settings()).federatedAccount).toMatch(/^[0-9a-f]{64}$/)
+    await worker.close()
+    worker = await open(cells)
+    expect(await worker.settings()).toMatchObject({
+      coreOrigin: b.origin,
+      federatedAccount: settings.federatedAccount,
+      albumBaseline: false,
+    })
+    await worker.close()
   }, 120_000)
 })

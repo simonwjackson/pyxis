@@ -37,6 +37,9 @@ const MetaSchema = Schema.Struct({
 })
 
 const SettingsSchema = Schema.Struct({
+  coreOrigin: Schema.optional(Schema.String),
+  federatedAccount: Schema.optional(Schema.String),
+  albumBaseline: Schema.optional(Schema.Boolean),
   id: Schema.String,
   deviceId: Schema.optional(Schema.String),
   accountId: Schema.optional(Schema.String),
@@ -50,7 +53,7 @@ const SettingsSchema = Schema.Struct({
   syncNotices: Schema.optional(Schema.Unknown),
   offlineResolutionGeneration: Schema.optional(Schema.Number),
   streamEpoch: Schema.optional(Schema.Number),
-})
+} satisfies Record<keyof WorkerSettings, unknown>)
 
 /// The album body is stored opaquely. Its shape is owned by the server contract, and
 /// restating it here would create a second definition to keep in step.

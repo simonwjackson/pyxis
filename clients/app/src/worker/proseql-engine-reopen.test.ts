@@ -61,7 +61,7 @@ describe("the real ProseQL engine", () => {
     const writes: string[] = []
     for (let round = 0; round < 3; round += 1) {
       const reopened = await open(cells, writes)
-      expect(reopened.report).toMatchObject({ reason: "opened", version: 9 })
+      expect(reopened.report).toMatchObject({ reason: "opened", version: 10 })
       expect(await reopened.session("session-1")).toEqual(queued)
       expect(await reopened.albums()).toEqual([album("album-1")])
       expect((await reopened.settings()).deviceId).toBe("device-1")
