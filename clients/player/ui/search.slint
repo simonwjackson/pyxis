@@ -8,6 +8,9 @@ import { FoundAlbum, Artist, FoundTrack, Avail } from "types.slint";
 import { Found } from "search-fixtures.slint";
 import { AvailLabel } from "album.slint";
 import { Nav, Player } from "state.slint";
+import { Load } from "core.slint";
+import { Data } from "data.slint";
+import { FeedNote, Problem } from "feed.slint";
 
 export component SearchBox inherits Rectangle {
     height: 48px;
@@ -26,6 +29,14 @@ export component SearchBox inherits Rectangle {
             color: Theme.bone;
             vertical-alignment: center;
             single-line: true;
+            // A core searches once typing pauses, or at once on Enter.
+            edited => { pause.running = false; pause.running = true; }
+            accepted => { pause.running = false; Data.search(Found.query); }
+        }
+        pause := Timer {
+            interval: 350ms;
+            running: false;
+            triggered => { self.running = false; Data.search(Found.query); }
         }
         if Found.query != "": IconButton {
             y: (parent.height - self.height) / 2;
@@ -43,27 +54,6 @@ export component SearchBox inherits Rectangle {
     }
 }
 
-component FailureNote inherits Rectangle {
-    height: lay.preferred-height;
-    border-radius: Theme.r-card;
-    border-width: 1px;
-    border-color: Theme.line;
-    lay := HorizontalLayout {
-        padding: 12px;
-        padding-left: 16px;
-        spacing: 12px;
-        Icon { name: "alert"; size: 20px; color: Theme.bone; }
-        Text {
-            text: Found.failure.message;
-            font-size: Theme.t-sm;
-            color: Theme.bone;
-            wrap: word-wrap;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-        }
-        if Found.failure.retryable: PillButton { text: "Try again"; icon: "retry"; h: 36px; }
-    }
-}
 
 component FoundAlbumCard inherits VerticalLayout {
     in property <FoundAlbum> album;
@@ -76,12 +66,13 @@ component FoundAlbumCard inherits VerticalLayout {
         Cover { art: root.album.art; has-art: root.album.has-art; tint: root.album.tint; opacity: fa.pressed ? 0.88 : 1; }
         fa := TouchArea {
             clicked => {
+                // Fixture mode makes up the counts; a core fills them when the album loads.
                 Nav.open-album({
                     id: root.album.id != "" ? root.album.id : root.album.title,
                     title: root.album.title, artist: root.album.artist, year: root.album.year,
                     art: root.album.art, has-art: root.album.has-art, tint: root.album.tint,
-                    tags: [], track-count: 8, length: "33 min",
-                    added: root.album.in-library ? "a while ago" : "",
+                    tags: [], track-count: Data.fx ? 8 : 0, length: Data.fx ? "33 min" : "",
+                    added: Data.fx && root.album.in-library ? "a while ago" : "",
                 });
             }
         }
@@ -205,9 +196,11 @@ export component SearchScreen inherits Rectangle {
     property <length> pad: Plan.pad(root.cw);
     property <bool> short: root.ch < 420px;
     property <length> size: root.short ? 96px : clamp((root.cw - 2 * root.pad) / 6.2, 128px, 172px);
-    property <[FoundAlbum]> albums: Found.failed ? Found.albums-partial : Found.albums;
-    property <[Artist]> artists: Found.failed ? Found.artists-partial : Found.artists;
-    property <[FoundTrack]> tracks: Found.failed ? Found.tracks-partial : Found.tracks;
+    property <[FoundAlbum]> albums: Data.search-albums;
+    property <[Artist]> artists: Data.search-artists;
+    property <[FoundTrack]> tracks: Data.search-songs;
+    property <bool> asked: Found.query != "";
+    property <bool> ready: root.asked && Data.search-feed.state == Load.ready;
 
     // The box stays put; results scroll under it.
     box := Rectangle {
@@ -228,7 +221,15 @@ export component SearchScreen inherits Rectangle {
         col := VerticalLayout {
             padding-bottom: 32px;
             spacing: root.short ? 20px : 32px;
-            if Found.query == "": VerticalLayout {
+            if !root.asked && !Data.fx: Text {
+                x: root.pad;
+                width: min(root.cw - 2 * root.pad, 640px);
+                text: "Find albums, artists and songs in your library and your sources.";
+                font-size: Theme.t-md;
+                color: Theme.ash;
+                wrap: word-wrap;
+            }
+            if !root.asked && Data.fx: VerticalLayout {
                 padding-left: root.pad;
                 padding-right: root.pad;
                 spacing: 4px;
@@ -249,12 +250,30 @@ export component SearchScreen inherits Rectangle {
                     rq := TouchArea { clicked => { Found.query = q; } }
                 }
             }
-            if Found.query != "" && Found.failed: HorizontalLayout {
+            if root.asked && !root.ready: HorizontalLayout {
                 padding-left: root.pad;
                 padding-right: root.pad;
-                FailureNote { max-width: 640px; }
+                FeedNote {
+                    max-width: 640px;
+                    feed: Data.search-feed;
+                    what: "results";
+                    empty-text: "Nothing found for \u{201C}" + Found.query + "\u{201D}. Try fewer words, or check the spelling.";
+                    retried => { Data.search(Found.query); }
+                }
             }
-            if Found.query != "": VerticalLayout {
+            // A source that failed gets one line; what the others found stays.
+            if root.asked && Data.search-failures.length > 0: VerticalLayout {
+                padding-left: root.pad;
+                padding-right: root.pad;
+                spacing: 8px;
+                for f in Data.search-failures: Problem {
+                    max-width: 640px;
+                    text: f.message;
+                    retry: f.retryable;
+                    retried => { Data.search(Found.query); }
+                }
+            }
+            if root.ready && root.albums.length > 0: VerticalLayout {
                 spacing: 12px;
                 SectionHead { padding-left: root.pad; padding-right: root.pad; title: "Albums"; }
                 Flickable {
@@ -269,7 +288,7 @@ export component SearchScreen inherits Rectangle {
                     }
                 }
             }
-            if Found.query != "": VerticalLayout {
+            if root.ready && root.artists.length > 0: VerticalLayout {
                 spacing: 12px;
                 SectionHead { padding-left: root.pad; padding-right: root.pad; title: "Artists"; }
                 Flickable {
@@ -284,7 +303,7 @@ export component SearchScreen inherits Rectangle {
                     }
                 }
             }
-            if Found.query != "": VerticalLayout {
+            if root.ready && root.tracks.length > 0: VerticalLayout {
                 spacing: 8px;
                 padding-left: root.pad - 6px;
                 padding-right: root.pad;
