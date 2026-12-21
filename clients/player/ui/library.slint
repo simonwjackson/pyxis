@@ -60,7 +60,7 @@ export component LibraryScreen inherits Rectangle {
     property <bool> ready: Data.albums-feed.state == Load.ready;
     property <bool> filtered: LibraryView.shelf != "" || LibraryView.tag != "";
 
-    Flickable {
+    flick := Flickable {
         content-height: col.preferred-height;
         col := VerticalLayout {
             padding-top: Plan.vpad(root.cw, root.ch);
@@ -132,6 +132,19 @@ export component LibraryScreen inherits Rectangle {
             }
             if !root.empty && LibraryView.tab == "albums" && root.ready: Rectangle {
                 height: Math.ceil(root.grid.length / root.cols) * (root.row-h + root.gap);
+                // The albums on screen plus a row either side, so Rust loads only their covers.
+                property <length> step: root.row-h + root.gap;
+                property <length> top: -flick.content-y - self.y;
+                property <int> first-row: max(0, Math.floor(self.top / self.step) - 1);
+                property <int> end-row: Math.floor((self.top + flick.height) / self.step) + 2;
+                property <int> first: min(root.grid.length, self.first-row * root.cols);
+                property <int> count: max(0, min(root.grid.length, self.end-row * root.cols) - self.first);
+                function report() { if (!Data.fx) { Core.visible-albums(self.first, self.count); } }
+                init => { self.report(); }
+                changed first => { self.report(); }
+                changed count => { self.report(); }
+                property <[Album]> data: root.grid;
+                changed data => { self.report(); }
                 for a[i] in root.grid: AlbumCard {
                     x: root.pad + Math.mod(i, root.cols) * (root.cell + root.gap);
                     y: Math.floor(i / root.cols) * (root.row-h + root.gap);
