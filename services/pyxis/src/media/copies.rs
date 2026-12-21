@@ -198,6 +198,11 @@ pub(super) fn publish(
         fs::create_dir_all(parent).map_err(MediaStoreError::from)?;
     }
     if partial.is_file() {
+        // A peer stream can publish outside settlement. Do not rename over a
+        // copy whose contents we cannot read, even when a new transfer finished.
+        if target.try_exists().map_err(MediaStoreError::from)? {
+            matches_digest(&target, &input.digest, input.bytes).map_err(MediaStoreError::from)?;
+        }
         crate::ambient::durable(&target).map_err(MediaStoreError::from)?;
         fs::rename(partial, &target).map_err(MediaStoreError::from)?;
         if let Some(parent) = target.parent() {

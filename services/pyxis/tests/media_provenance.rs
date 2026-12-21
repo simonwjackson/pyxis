@@ -596,3 +596,23 @@ fn a_withdrawn_original_is_never_granted_again() {
     assert_eq!(after.replication, Replication::LocalOnly);
     assert!(after.withdrawn);
 }
+
+#[test]
+fn review_publication_retries_instead_of_overwriting_an_unreadable_target() {
+    let (_dir, _store, media, account) = setup();
+    let bytes = b"mirrored audio";
+    let partials = media.mirror_partials(&account);
+    fs::create_dir_all(&partials).unwrap();
+    let partial = partials.join("p");
+    let target = media.copy_path(&account, "origin-node", "v1", Some("flac"));
+    std::os::unix::fs::symlink(&target, &target).unwrap();
+    let publish = || media.publish_copy(&account, copy_input(bytes, "v1"), &partial, "mirror");
+    assert!(publish().is_err());
+    assert!(target.is_symlink());
+    fs::write(&partial, bytes).unwrap();
+    assert!(publish().is_err());
+    assert!(target.is_symlink());
+    assert_eq!(fs::read(&partial).unwrap(), bytes);
+    fs::remove_file(target).unwrap();
+    publish().unwrap();
+}
