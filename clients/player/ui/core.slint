@@ -3,7 +3,7 @@
 // view models of types.slint; the UI never sees raw RPC types. When `use-fixtures` is
 // true (slint-viewer, or the app started with fixtures), the screens draw the fixture
 // globals instead and nothing here is read.
-import { Album, Track, Artist, FoundAlbum, FoundTrack, SourceFailure, Listen, Shelf, Station } from "types.slint";
+import { Album, Track, Artist, FoundAlbum, FoundTrack, SourceFailure, Listen, Shelf, Station, Session } from "types.slint";
 
 // Where the player stands with its core.
 export enum Connection {
@@ -112,4 +112,20 @@ export global Core {
     // above and below. Called on scroll, resize and new data, only when the range moves.
     // Rust loads those covers and may drop the rest.
     callback visible-albums(int /* first */, int /* count */);
+
+    // Sessions (remote control). `sessions` holds the OTHER sessions only, never this
+    // device's; `transport` is lowercase ("playing", "paused", "idle").
+    in-out property <[Session]> sessions;
+    // The session the Player global follows; empty means this device.
+    in-out property <string> controlled-session-id;
+    // A pending handoff or a refusal, in plain words; empty when there is nothing to say.
+    in-out property <string> session-message;
+    // True while a control or handoff request is in flight; the UI disables its buttons.
+    in-out property <bool> session-busy;
+    // Follow this session in Player (empty = this device).
+    callback control-session(string);
+    // Move the queue from source to target (empty id = this device).
+    callback handoff(string /* source */, string /* target */);
+    // Volume of the controlled session, 0..1.
+    callback set-volume(float);
 }
