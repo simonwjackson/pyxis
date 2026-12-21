@@ -22,7 +22,7 @@ impl Device {
         Ok(Self::at(config))
     }
 
-    pub(super) fn at(config: PathBuf) -> Self {
+    pub(crate) fn at(config: PathBuf) -> Self {
         Self(config.join("pyxis-player/device.json"))
     }
 
