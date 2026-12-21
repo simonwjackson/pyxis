@@ -10,6 +10,9 @@ import { StationCard } from "home.slint";
 import { TrackRow } from "album.slint";
 import { Mosaic, PlaylistView } from "playlist-parts.slint";
 import { CoreRow } from "firstrun.slint";
+import { Core, Load } from "core.slint";
+import { Data } from "data.slint";
+import { FeedNote } from "feed.slint";
 
 component PageTitle inherits VerticalLayout {
     in property <string> title;
@@ -34,9 +37,15 @@ export component StationsScreen inherits Rectangle {
             padding-bottom: 32px;
             spacing: 24px;
             PageTitle { title: "Stations"; detail: "Radio from YouTube Music and Pandora, kept apart from your library."; }
-            Rectangle {
-                height: Math.ceil(Library.stations.length / root.cols) * (88px + 16px);
-                for s[i] in Library.stations: StationCard {
+            if Data.stations-feed.state != Load.ready: FeedNote {
+                feed: Data.stations-feed;
+                what: "stations";
+                empty-text: "No stations yet. Start one from an artist page.";
+                retried => { Core.refresh(); }
+            }
+            if Data.stations-feed.state == Load.ready: Rectangle {
+                height: Math.ceil(Data.stations.length / root.cols) * (88px + 16px);
+                for s[i] in Data.stations: StationCard {
                     x: Math.mod(i, root.cols) * (root.w + 16px);
                     y: Math.floor(i / root.cols) * (88px + 16px);
                     station: s;
@@ -91,7 +100,7 @@ component ArtistTitle inherits VerticalLayout {
         wrap: word-wrap;
         letter-spacing: -0.5px;
     }
-    Text { text: root.count == 1 ? "Artist, 1 album in your library" : "Artist, " + root.count + " albums in your library"; font-size: Theme.t-sm; color: Theme.ash; }
+    Text { text: root.count < 0 ? "Artist" : root.count == 1 ? "Artist, 1 album in your library" : "Artist, " + root.count + " albums in your library"; font-size: Theme.t-sm; color: Theme.ash; }
 }
 
 component ArtistActions inherits HorizontalLayout {
@@ -118,7 +127,9 @@ export component ArtistScreen inherits Rectangle {
     property <length> size: clamp((root.cw - 2 * root.pad) / 6.2, 128px, 188px);
     property <length> portrait: root.cw >= 720px ? 200px : 148px;
     // The first library album by this artist lends its cover and tint.
-    property <int> count: root.count-of(Nav.artist);
+    // -1 while a core is still answering.
+    property <bool> ready: Data.artist-feed.state == Load.ready;
+    property <int> count: Data.fx ? root.count-of(Nav.artist) : root.ready ? Core.artist-albums.length : -1;
     pure function count-of(name: string) -> int {
         return name == "Deftones" ? 4 : name == "American Football" ? 2 : name == "Death Cab for Cutie" ? 2
             : name == "Minus the Bear" ? 2 : name == "Tycho" ? 2 : name == "The Smashing Pumpkins" ? 2
@@ -155,16 +166,25 @@ export component ArtistScreen inherits Rectangle {
             VerticalLayout {
                 spacing: 12px;
                 SectionHead { padding-left: root.pad; padding-right: root.pad; title: "In your library"; }
-                Flickable {
+                if !root.ready: FeedNote {
+                    padding-left: root.pad;
+                    padding-right: root.pad;
+                    feed: Data.artist-feed;
+                    what: "albums";
+                    empty-text: "None of this artist's albums are in your library yet.";
+                    retried => { Core.open-artist(Nav.artist); }
+                }
+                if root.ready: Flickable {
                     height: row.preferred-height;
                     content-width: row.preferred-width;
                     row := HorizontalLayout {
                         padding-left: root.pad;
                         padding-right: root.pad - 20px;
                         alignment: start;
-                        for a in Library.all: HorizontalLayout {
-                            padding-right: a.artist == Nav.artist ? 20px : 0;
-                            if a.artist == Nav.artist: AlbumCard {
+                        for a in Data.artist-albums: HorizontalLayout {
+                            property <bool> mine: !Data.fx || a.artist == Nav.artist;
+                            padding-right: mine ? 20px : 0;
+                            if mine: AlbumCard {
                                 album: a;
                                 size: root.size;
                                 playing: Player.active && a.id == Player.album.id;
