@@ -71,8 +71,12 @@ pub fn album(value: &wire::Album) -> Album {
     }
 }
 
-fn availability(value: &wire::Format) -> (Avail, SharedString) {
+fn availability(value: &Option<wire::Format>) -> (Avail, SharedString) {
     use wire::Format::*;
+    // The first v4 builds did not report playableFormat. Resolve these tracks at fetch time.
+    let Some(value) = value else {
+        return (Avail::Fetch, SharedString::default());
+    };
     match value {
         Known { format, fidelity } => {
             let mut label = format.to_uppercase();
@@ -83,7 +87,7 @@ fn availability(value: &wire::Format) -> (Avail, SharedString) {
             }
             (Avail::Local, label.into())
         }
-        AtFetch {} => (Avail::Fetch, "On demand".into()),
+        AtFetch {} => (Avail::Fetch, SharedString::default()),
         Unrecorded {} => (Avail::Local, "On core".into()),
         Unavailable => (Avail::Unavailable, "Unavailable".into()),
     }

@@ -32,3 +32,27 @@ fn album_tracks_preserve_order_and_unknown_format_is_not_unavailable() {
     assert_eq!(rows[0].day, "Yesterday");
     assert_eq!(rows[0].note, "Drops");
 }
+
+#[test]
+fn missing_format_does_not_hide_library_or_search_rows() {
+    let album: wire::Album = serde_json::from_str(
+        r#"{
+        "id":"a","title":"Rain","artist":"River","addedAt":"2026-01-02T00:00:00Z","tags":[],
+        "tracks":[{"id":"t","title":"Drops","artist":"River"}]
+    }"#,
+    )
+    .unwrap();
+    let search: wire::Search = serde_json::from_str(
+        r#"{
+        "albums":[],"artists":[],"failures":[],
+        "tracks":[{"title":"Drops","artist":"River","sourcePluginId":"source"}]
+    }"#,
+    )
+    .unwrap();
+    let track = tracks(&album).row_data(0).unwrap();
+    let song = results(search, &[album]).songs.row_data(0).unwrap();
+    assert!(track.r#where.is_empty());
+    assert_eq!(song.r#where, track.r#where);
+    assert_eq!(track.avail, Avail::Fetch);
+    assert_eq!(song.avail, Avail::Fetch);
+}

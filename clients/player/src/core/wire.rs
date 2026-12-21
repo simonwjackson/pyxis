@@ -58,7 +58,7 @@ pub struct Track {
     pub artist: String,
     pub duration_ms: Option<u32>,
     pub track_number: Option<u32>,
-    pub playable_format: Format,
+    pub playable_format: Option<Format>,
 }
 
 #[derive(Deserialize)]
@@ -158,7 +158,7 @@ pub struct Song {
     pub album: Option<String>,
     pub duration_ms: Option<u32>,
     pub source_plugin_id: String,
-    pub playable_format: Format,
+    pub playable_format: Option<Format>,
 }
 
 #[derive(Deserialize)]

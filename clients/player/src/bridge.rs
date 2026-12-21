@@ -16,6 +16,7 @@ struct Bridge {
     window: Weak<AppWindow>,
     runtime: Handle,
     generation: Arc<AtomicUsize>,
+    search_sequence: Arc<AtomicUsize>,
     device_lock: Arc<Mutex<()>>,
     epoch: usize,
 }
@@ -149,7 +150,7 @@ impl Bridge {
     fn search(&self, app: &AppWindow, client: Client, library: Arc<Vec<wire::Album>>) {
         let session = self.clone();
         let ui = app.global::<Core>();
-        let sequence = Arc::new(AtomicUsize::new(0));
+        let sequence = self.search_sequence.clone();
         ui.on_search(move |query| {
             let Some(app) = session.window.upgrade() else {
                 return;
@@ -238,6 +239,7 @@ pub fn install(app: &AppWindow, runtime: &Runtime, preview: bool) {
         window: app.as_weak(),
         runtime: runtime.handle().clone(),
         generation: Default::default(),
+        search_sequence: Default::default(),
         device_lock: Default::default(),
         epoch: 0,
     };

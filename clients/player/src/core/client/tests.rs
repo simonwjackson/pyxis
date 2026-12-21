@@ -83,7 +83,7 @@ async fn connect_claim_seed_and_list() {
         assert_eq!(found.tracks[0].title, "Drops");
         assert!(matches!(
             found.tracks[0].playable_format,
-            Format::Unavailable
+            Some(Format::Unavailable) | None
         ));
     }
     device.forget().unwrap();
