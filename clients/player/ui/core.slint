@@ -29,6 +29,12 @@ export struct Feed {
     message: string,
 }
 
+// A shelf with the albums it holds now, for a row on Home.
+export struct ShelfRow {
+    shelf: Shelf,
+    albums: [Album],
+}
+
 export global Core {
     // True: screens draw fixture data. Rust sets it false when it runs against a core.
     in-out property <bool> use-fixtures: true;
@@ -46,9 +52,17 @@ export global Core {
     // Drop the address and the token; the player returns to `no-core`.
     callback forget-core();
 
-    // Library albums (library.albums), newest first.
+    // The Library grid (library.albums), newest first, after the shelf or tag filter.
+    // Empty strings mean no filter. Rust answers by refilling `albums`.
+    callback filter-albums(string /* shelf id */, string /* tag */);
     in-out property <Feed> albums-feed: { state: Load.loading };
     in-out property <[Album]> albums;
+    // Every album in the library, whatever the filter.
+    in-out property <int> albums-total;
+    // The library's tags, most used first, for the filter chips.
+    in-out property <[string]> tags;
+    // The latest additions, for Home's "Added lately" row; 8 is plenty.
+    in-out property <[Album]> added;
 
     // The open album (library.album): Rust answers `open-album` by filling these.
     callback open-album(string);
@@ -56,6 +70,14 @@ export global Core {
     in-out property <Album> album;
     // Each track's `avail` and `where` carry its availability and format.
     in-out property <[Track]> album-tracks;
+    // Sum of the tracks' `secs`, and how many tracks can't play now.
+    in-out property <int> album-seconds;
+    in-out property <int> album-unavailable;
+
+    // An artist's albums in the library: Rust answers `open-artist(name)`.
+    callback open-artist(string);
+    in-out property <Feed> artist-feed: { state: Load.loading };
+    in-out property <[Album]> artist-albums;
 
     // Search (source.search). Each source that failed appears once in `search-failures`;
     // results from the sources that answered still show.
@@ -70,6 +92,8 @@ export global Core {
     // Shelves: saved tag queries.
     in-out property <Feed> shelves-feed: { state: Load.loading };
     in-out property <[Shelf]> shelves;
+    // The first shelves with their albums, for Home (two rows today).
+    in-out property <[ShelfRow]> home-shelves;
 
     // Recent listens, newest first; `day` groups them ("Today", "Yesterday", "Tue 15").
     in-out property <Feed> listens-feed: { state: Load.loading };
