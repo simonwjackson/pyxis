@@ -82,3 +82,23 @@ impl Drop for Audio {
         self.state.stop.store(true, Relaxed);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn clock_counts_device_frames_not_decoded_samples() {
+        assert_eq!(millis(0, 0), 0);
+        assert_eq!(millis(44100, 44100), 1000);
+        assert_eq!(millis(6000, 48000), 125);
+        let audio = Audio {
+            state: Arc::default(),
+            start: 3500,
+        };
+        audio.state.rate.store(48000, Relaxed);
+        audio.state.frames.store(48000, Relaxed);
+        audio.pause(true);
+        assert_eq!(audio.position(), 4500);
+        assert_eq!(audio.elapsed(), 1000);
+    }
+}

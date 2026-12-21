@@ -324,3 +324,18 @@ pub async fn run(
     host.close(false);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn queue_offsets_are_relative_to_the_current_occurrence() {
+        assert_eq!(target(0, 3, 1), Some(2));
+        assert_eq!(target(1, 3, 0), Some(2));
+        assert_eq!(target(2, 3, 0), None);
+        assert_eq!(target(0, 0, 0), None);
+        assert_eq!(previous(2, 3001), 2);
+        assert_eq!(previous(2, 3000), 1);
+        assert_eq!(previous(0, 0), 0);
+    }
+}

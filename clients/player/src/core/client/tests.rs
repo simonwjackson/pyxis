@@ -113,3 +113,81 @@ async fn connect_claim_seed_and_list() {
         );
     }
 }
+
+#[tokio::test]
+#[ignore = "set PYXIS_AUDIO_PROBE=1 to play the dev files through the default output"]
+async fn output_probe() {
+    if std::env::var("PYXIS_AUDIO_PROBE").as_deref() != Ok("1") {
+        return;
+    }
+    use crate::{
+        audio::{Audio, Status},
+        core::session::Transport,
+        playback::{self, Control, Update},
+    };
+    use tokio::time::{sleep, timeout, Duration};
+    let temp = tempfile::tempdir().unwrap();
+    let device = Device::at(temp.path().to_owned());
+    let client = device.connect("http://127.0.0.1:4591", None).await.unwrap();
+    let albums = std::sync::Arc::new(client.albums().await.unwrap());
+    let album = albums.iter().find(|a| a.title == "Test Tones").unwrap();
+    let (send, rx) = tokio::sync::mpsc::unbounded_channel();
+    let (updates, mut events) = tokio::sync::mpsc::unbounded_channel();
+    send.send(Control::Album(album.id.clone(), 0)).unwrap();
+    let task = tokio::spawn(playback::run(client.clone(), albums, rx, move |e| {
+        let _ = updates.send(e);
+    }));
+    let mut cursor = 0;
+    let mut phase = 0;
+    timeout(Duration::from_secs(35), async {
+        while let Some(event) = events.recv().await {
+            match event {
+                Update::Problem(s) => panic!("{s}"),
+                Update::Session(s) => {
+                    cursor = s.cursor.unwrap();
+                    eprintln!("queue index {cursor}, position {}", s.position_ms);
+                    if s.transport == Transport::Ended {
+                        break;
+                    }
+                    if phase == 1 && s.transport == Transport::Paused {
+                        sleep(Duration::from_millis(400)).await;
+                        send.send(Control::Toggle).unwrap();
+                        phase = 2;
+                    }
+                }
+                Update::Position(ms) => {
+                    if phase == 0 && ms >= 1800 {
+                        send.send(Control::Toggle).unwrap();
+                        phase = 1;
+                    }
+                    if phase == 2 && ms >= 2600 {
+                        send.send(Control::Seek(0.7)).unwrap();
+                        phase = 3;
+                    }
+                    if phase == 3 && cursor == 1 && ms >= 3000 {
+                        send.send(Control::Seek(0.9)).unwrap();
+                        phase = 4;
+                    }
+                }
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!((cursor, phase), (1, 4));
+    drop(send);
+    task.await.unwrap().unwrap();
+    sleep(Duration::from_millis(350)).await;
+    assert!(client.listens().await.unwrap().len() >= 2);
+    let opus = Audio::start(crate::core::Stream::opus_fixture(), 0, 1., false);
+    timeout(Duration::from_secs(18), async {
+        while opus.status() == Status::Running {
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    eprintln!("Opus: {} ms rendered", opus.elapsed());
+    assert_eq!(opus.status(), Status::Finished);
+    assert!(opus.elapsed() >= 11900);
+}
