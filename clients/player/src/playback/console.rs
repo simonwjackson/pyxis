@@ -4,6 +4,11 @@ use crate::core::{
     session::Command,
 };
 
+pub(super) enum Refresh {
+    Launch,
+    Reconnect,
+}
+
 impl<F: Fn(Update)> Host<F> {
     pub(super) fn message(&self, busy: bool, text: &str) {
         (self.notify)(Update::Message(busy, text.into()));
@@ -28,7 +33,7 @@ impl<F: Fn(Update)> Host<F> {
             (self.notify)(Update::Session(Session::default()));
         }
     }
-    pub(super) async fn refresh(&mut self) -> Result<(), Error> {
+    pub(super) async fn refresh(&mut self, reason: Refresh) -> Result<(), Error> {
         let mut own = None;
         let rows = self.client.sessions().await?;
         self.others.clear();
@@ -39,7 +44,17 @@ impl<F: Fn(Update)> Host<F> {
                 self.others.insert(s.id.clone(), s);
             }
         }
-        self.sync_local(own.unwrap_or_default()).await;
+        let mut session = own.unwrap_or_default();
+        // A saved Playing snapshot is not a new Play command. Pause before
+        // sync_local can open audio or publish the snapshot to MPRIS.
+        if matches!(reason, Refresh::Launch) && session.transport == Transport::Playing {
+            session.run(&self.client, Pause {}).await?;
+            tracing::info!(
+                position_ms = session.position_ms,
+                "restored playback paused"
+            );
+        }
+        self.sync_local(session).await;
         self.project();
         Ok(())
     }
@@ -65,7 +80,7 @@ impl<F: Fn(Update)> Host<F> {
         match event {
             Notice::Connected => {
                 self.message(false, "");
-                return self.refresh().await;
+                return self.refresh(Refresh::Reconnect).await;
             }
             Notice::Disconnected => {
                 self.message(false, "Session updates disconnected. Reconnecting…");

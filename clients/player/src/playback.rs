@@ -442,7 +442,7 @@ pub async fn run(
         notify,
         failed: 0,
     };
-    host.refresh().await?;
+    host.refresh(console::Refresh::Launch).await?;
     let mut tick = tokio::time::interval(Duration::from_millis(125));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
