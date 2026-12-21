@@ -1,5 +1,5 @@
-//! Pyxis player mock-up. Fake data, no connection to the core: the window, a playback
-//! clock, and a queue you can step through and reorder.
+//! Pyxis player.
+mod core;
 
 use std::cell::RefCell;
 use std::rc::Rc;
