@@ -96,6 +96,17 @@ impl<F: Fn(Update)> Host<F> {
                     return Ok(());
                 }
                 let selected = self.selected == s.id;
+                if self
+                    .pending_seek
+                    .as_ref()
+                    .is_some_and(|(id, rev, _)| *id == s.id && *rev < s.revision)
+                {
+                    if let Some((_, _, pos)) = self.pending_seek.take() {
+                        if selected && pos == s.position_ms {
+                            (self.notify)(Update::Seeked(pos));
+                        }
+                    }
+                }
                 self.others.insert(s.id.clone(), s);
                 if !selected {
                     self.list();
@@ -289,7 +300,15 @@ impl<F: Fn(Update)> Host<F> {
             _ => unreachable!(),
         };
         for command in commands {
+            let seek = if let Seek { position_ms } = &command {
+                Some(*position_ms)
+            } else {
+                None
+            };
             self.client.send(&s.id, command).await?;
+            if let Some(pos) = seek {
+                self.pending_seek = Some((s.id.clone(), s.revision, pos));
+            }
         }
         Ok(())
     }
