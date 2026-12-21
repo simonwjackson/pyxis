@@ -120,6 +120,9 @@ async fn output_probe() {
     if std::env::var("PYXIS_AUDIO_PROBE").as_deref() != Ok("1") {
         return;
     }
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .try_init();
     use crate::{
         audio::{Audio, Status},
         core::session::Transport,
@@ -137,6 +140,18 @@ async fn output_probe() {
     let task = tokio::spawn(playback::run(client.clone(), albums, rx, move |e| {
         let _ = updates.send(e);
     }));
+    if std::env::var_os("PYXIS_EXPECT_OUTPUT_FAILURE").is_some() {
+        let update = timeout(Duration::from_secs(12), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(update,Update::Problem(ref text) if text.contains("audio output")));
+        let state = client.own_session().await.unwrap().unwrap();
+        assert!(state.queue.is_empty() && state.cursor.is_none());
+        drop(send);
+        task.await.unwrap().unwrap();
+        return;
+    }
     let mut cursor = 0;
     let mut reachable = false;
     let mut phase = 0;
