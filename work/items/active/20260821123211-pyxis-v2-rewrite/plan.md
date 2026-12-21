@@ -105,8 +105,18 @@ everything provider-shaped lives at the edge behind a plugin protocol.
     6533, 7385, 30540 and 31330 pass; no `editSurvivesOrListed` failure is left. Seed 31367
     now counts the listen lost before readiness as limit C (D133). D137 covers
     missing and damaged copies (557, 7190, 31276).
-  - Alias merges that settle on two album ids, or play bytes under a track the merge
-    retired (seeds 2061, 6262): unclassified.
+  - Wrong answers after alias merges (generator 3). In 2061, members disagree on
+    the id of album `ext-124`. Core 3 serves `tr-ext-124-1-c3` instead of the
+    canonical `tr-ext-124-1-c0`. In 6262, core 0 serves `tr-ext-183-0-c0`
+    instead of `tr-ext-183-0-c2`. Both serving cores have an empty track alias
+    map and the matching bytes on disk. Seed 6262 timed out during shrinking
+    after the full replay had reported its violation.
+  - Playback only: in 6119 and 9288, core 0 returns 404 after provider failure.
+    Its alias map points from `tr-ext-2-1-c0` to `tr-ext-2-1-c2` and from
+    `tr-ext-144-0-c0` to `tr-ext-144-0-c3`, respectively. The ready rows still
+    name the old ids. Both files match their recorded digests on disk. Neither
+    these failures nor the two wrong answers show loss of a durable user record
+    or the last copy of the bytes. Keep all four checks active.
   - Media placement (D110–D114) is not in the generator yet: capability, reserve and
     limit changes, pins and evictions draw no steps, so `permittedMediaReachesMembers`,
     `withdrawalReachesCopies` and `providerFailureServesLocalCopy` failures are not
@@ -2921,6 +2931,15 @@ the allowance is removed).
 `tests/federation_*.rs` three times; the campaign over seeds 0–9999 and 30000–31999:
 101 failing seeds against 107 on 4cc0ffd, G 0 against 21, `editSurvivesOrListed` 0
 failing seeds against 5, `converged` 1 against 3.
+
+**D142–D143 verification on aka (84457ded).** The four review tests failed on
+2613389a and passed on this revision. Two more tests cover playback and publication
+when the file is unreadable. Seeds 7698, 9640, 4324, 41397, 31367 and 31276 passed
+`just fedsim-replay`. `just fedsim 50000 1000 5 fresh.json` reported 0 failures
+in 1,000 seeds. Keep the generated report outside the lint inputs: the first run
+of `just verify` flagged its missing final newline. The full rerun passed (exit 0).
+The four old failures remain under Deferred to Follow-Up Work. Federation stays off
+by default.
 
 ### Later federation stages (not scheduled)
 
