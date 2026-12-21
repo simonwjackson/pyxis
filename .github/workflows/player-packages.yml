@@ -43,6 +43,20 @@ jobs:
           sudo apt-get install -y flatpak flatpak-builder appstream appstream-compose
           flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           timeout 900 flatpak --user install -y --noninteractive --no-related flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+      - name: Seed the AppImage runtime from the authenticated API
+        # The packaging pins a release asset by id and sha256. Unauthenticated asset
+        # downloads from hosted runners get 403, so fetch it with the job token and
+        # add it to the store under the same fixed-output path.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          arch='${{ matrix.arch }}'
+          asset=$(sed -n "/$arch = {/,/};/s/.*asset = \"\([0-9]*\)\".*/\1/p" clients/player/packaging/portable.nix)
+          test -n "$asset"
+          file="$RUNNER_TEMP/appimage-runtime-$arch"
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/octet-stream' \
+            -o "$file" "https://api.github.com/repos/AppImage/type2-runtime/releases/assets/$asset"
+          nix-store --add-fixed sha256 "$file"
       - name: Build and inspect both formats
         run: |
           test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_SHA"
