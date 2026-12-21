@@ -53,15 +53,18 @@ fn build<T: SizedSample + FromSample<f32>>(
                 }
                 state.frames.fetch_add(played, Relaxed);
             },
-            move |_| error.failed.store(true, Relaxed),
+            move |e| {tracing::error!(%e,"cpal stream error");error.failed.store(true, Relaxed)},
             None,
         )
-        .map_err(|_| ())
+        .map_err(|e|tracing::error!(%e,?config,"cpal stream build failed"))
 }
 impl Output {
     pub fn new(state: Arc<State>) -> Result<Self, ()> {
-        let device = cpal::default_host().default_output_device().ok_or(())?;
-        let supported = device.default_output_config().map_err(|_| ())?;
+        let host=cpal::default_host();
+        let device=host.default_output_device().ok_or_else(||tracing::error!("no default audio device"))?;
+        tracing::info!(host=?host.id(),device=?device.name(),"cpal output");
+        let supported = device.default_output_config().map_err(|e|tracing::error!(%e,"cpal default config failed"))?;
+        tracing::info!(?supported,"cpal output configuration");
         let config = supported.config();
         let rate = config.sample_rate.0;
         state.rate.store(rate, Relaxed);
@@ -93,7 +96,7 @@ impl Output {
     }
     fn play(&mut self) -> Result<(), ()> {
         if !self.started {
-            self.stream.play().map_err(|_| ())?;
+            self.stream.play().map_err(|e|tracing::error!(%e,"cpal stream start failed"))?;
             self.started = true;
         }
         Ok(())

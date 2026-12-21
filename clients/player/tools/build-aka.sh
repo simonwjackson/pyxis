@@ -19,11 +19,11 @@ touch src/main.rs
 pkgs="nixpkgs#cargo nixpkgs#rustc nixpkgs#gcc nixpkgs#pkg-config nixpkgs#cmake nixpkgs#rustfmt nixpkgs#alsa-lib.dev nixpkgs#libopus.dev nixpkgs#fontconfig.dev nixpkgs#freetype.dev nixpkgs#libxkbcommon.dev nixpkgs#wayland.dev"
 export PKG_CONFIG_PATH=$(nix build --no-link --print-out-paths nixpkgs#fontconfig.dev nixpkgs#freetype.dev nixpkgs#libxkbcommon.dev nixpkgs#wayland.dev nixpkgs#expat.dev nixpkgs#libpng.dev nixpkgs#zlib.dev nixpkgs#bzip2.dev nixpkgs#brotli.dev nixpkgs#alsa-lib.dev nixpkgs#libopus.dev | sed 's|$|/lib/pkgconfig|' | paste -sd:)
 PYXIS_UI_MAIN=$HOME/pyxis-ui/ui/main.slint SLINT_LIVE_PREVIEW=1 \
-	timeout 3600 nice -n 10 nix shell $pkgs -c cargo build --features slint/live-preview -j 6
+	timeout 3600 nice -n 10 nix shell $pkgs -c cargo build --release --features slint/live-preview -j 6
 libs=$(nix build --no-link --print-out-paths nixpkgs#wayland nixpkgs#libxkbcommon nixpkgs#libGL nixpkgs#fontconfig.lib nixpkgs#freetype nixpkgs#alsa-lib nixpkgs#libopus nixpkgs#pipewire | sed 's|$|/lib|' | paste -sd:)
 pipewire=$(nix build --no-link --print-out-paths nixpkgs#pipewire)
 mkdir -p ~/pyxis-ui/bin
-cp target/debug/pyxis-player ~/pyxis-ui/bin/pyxis-player.new && mv -f ~/pyxis-ui/bin/pyxis-player.new ~/pyxis-ui/bin/pyxis-player.bin
+cp target/release/pyxis-player ~/pyxis-ui/bin/pyxis-player.new && mv -f ~/pyxis-ui/bin/pyxis-player.new ~/pyxis-ui/bin/pyxis-player.bin
 cat > ~/pyxis-ui/bin/pyxis-player <<WRAP
 #!/usr/bin/env bash
 # Libraries winit and femtovg open at run time.

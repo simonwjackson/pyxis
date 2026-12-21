@@ -77,7 +77,8 @@ impl Reader {
         }
         let response = req
             .send()
-            .map_err(|_| io::Error::other("stream request failed"))?;
+            .map_err(|e|{tracing::error!(timeout=e.is_timeout(),"media request failed");io::Error::other("stream request failed")})?;
+        tracing::debug!(pos,status=response.status().as_u16(),content_type=?response.headers().get("content-type"),"stream response");
         match response.status().as_u16() {
             206 => {
                 let (range, total) = response

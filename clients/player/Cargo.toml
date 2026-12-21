@@ -9,6 +9,10 @@ publish = false
 [workspace]
 
 [dependencies]
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+futures-util = { version = "0.3", features = ["sink"] }
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 cpal = "0.15"
 rtrb = "0.3"
 symphonia = { version = "0.5.5", features = ["all"] }
@@ -32,3 +36,7 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+
+[profile.release]
+opt-level = 3
+debug = 1

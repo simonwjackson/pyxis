@@ -248,6 +248,7 @@ impl<F: Fn(Update)> Host<F> {
                 self.advance(true).await?;
             }
             Status::Failed => {
+                tracing::error!(cursor=?self.session.cursor,"audio stream failed");
                 self.failed += 1;
                 let title = self
                     .session
