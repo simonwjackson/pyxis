@@ -322,3 +322,45 @@ fn provider_only_plugin_is_absent_from_public_plugin_list() {
             if status.plugin_count == 0 && status.capabilities.is_empty()
     ));
 }
+
+#[test]
+fn duration_tie_reports_conflict_without_downloading_or_exposing_provider_data() {
+    let candidates = concat!(
+        "private-a|Boards of Canada|Ready Lets Go|Geogaddi|59000|flac|true|900|44100|13|true|0\n",
+        "private-b|Boards of Canada|Ready Lets Go|Geogaddi|60000|mp3|false|320|44100|13|true|0"
+    );
+    let (dir, _store, _media, upgrader, log, track_id) = setup(candidates);
+    let trace = dir.path().join("trace");
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(std::fs::File::create(&trace).unwrap())
+        .finish();
+    let result = tracing::subscriber::with_default(subscriber, || upgrader.run_once(Utc::now()));
+    assert!(
+        matches!(result.unwrap(), UpgradeRun::Rejected { code, .. } if code == "match.ambiguous")
+    );
+    assert!(!std::fs::read_to_string(log)
+        .unwrap()
+        .contains("upgrade.download|"));
+    let report = std::fs::read_to_string(trace).unwrap();
+    assert!(report.contains(&track_id));
+    assert!(report.contains("tied=2"));
+    assert!(report.contains("duration_diff=true"));
+    assert!(report.contains("album_diff=false"));
+    assert!(!report.contains("private-"));
+    assert!(!report.contains("Geogaddi"));
+}
+
+#[test]
+fn identical_top_copies_are_not_blocked_by_a_lower_scoring_album() {
+    let candidates = concat!(
+        "a|Boards of Canada|Ready Lets Go|Other Album|59000|flac|true|900|44100|13|true|0\n",
+        "b|Boards of Canada|Ready Lets Go|Geogaddi|59000|flac|true|900|44100|13|true|0\n",
+        "c|Boards of Canada|Ready Lets Go|Geogaddi|59000|flac|true|900|44100|13|true|0"
+    );
+    let (_dir, _store, _media, upgrader, _log, _track_id) = setup(candidates);
+    assert!(matches!(
+        upgrader.run_once(Utc::now()).unwrap(),
+        UpgradeRun::Upgraded { .. }
+    ));
+}

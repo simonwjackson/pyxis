@@ -585,7 +585,9 @@ fn main() -> anyhow::Result<()> {
             }
         }
         if call.operation == "upgrade.search" && capability == PluginCapability::Provider {
-            if let Ok(candidate) = std::env::var("PYXIS_LAB_UPGRADE_CANDIDATE") {
+            let input = std::env::var("PYXIS_LAB_UPGRADE_CANDIDATE").unwrap_or_default();
+            let mut candidates = Vec::new();
+            for candidate in input.lines() {
                 let fields = candidate.split('|').collect::<Vec<_>>();
                 if fields.len() == 12 {
                     let mut fidelity = BTreeMap::new();
@@ -623,14 +625,10 @@ fn main() -> anyhow::Result<()> {
                         "queueLength".into(),
                         PluginValue::Unsigned(fields[11].parse().unwrap_or(0)),
                     );
-                    value.insert(
-                        "candidates".into(),
-                        PluginValue::Array(vec![PluginValue::Object(result)]),
-                    );
+                    candidates.push(PluginValue::Object(result));
                 }
-            } else {
-                value.insert("candidates".into(), PluginValue::Array(Vec::new()));
             }
+            value.insert("candidates".into(), PluginValue::Array(candidates));
         }
         if call.operation == "upgrade.download" && capability == PluginCapability::Provider {
             if let (Ok(bytes), PluginValue::Object(input)) =

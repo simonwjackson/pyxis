@@ -395,10 +395,33 @@ impl FidelityUpgrader {
                 .then_with(|| left.queue_length.cmp(&right.queue_length))
         });
         let (best, best_score) = accepted.remove(0);
-        let best_identity = candidate_identity(&best);
-        if accepted.iter().any(|(candidate, score)| {
-            *score == best_score && candidate_identity(candidate) != best_identity
-        }) {
+        let mut tied = 1;
+        let mut artist_diff = false;
+        let mut title_diff = false;
+        let mut album_diff = false;
+        let mut duration_diff = false;
+        for (candidate, score) in accepted {
+            if score != best_score {
+                break;
+            }
+            tied += 1;
+            artist_diff |= candidate.artist != best.artist;
+            title_diff |= candidate.title != best.title;
+            album_diff |= candidate.album != best.album;
+            duration_diff |= candidate.duration_ms != best.duration_ms;
+        }
+        if artist_diff || title_diff || album_diff || duration_diff {
+            // Describe the entire tie without recording peer data or path-derived strings.
+            tracing::info!(
+                track_id = %target.track.id,
+                best_score,
+                tied,
+                artist_diff,
+                title_diff,
+                album_diff,
+                duration_diff,
+                "match.ambiguous"
+            );
             return Ok(Selection::Rejected("match.ambiguous".into()));
         }
         Ok(Selection::Ready(best))
@@ -746,15 +769,6 @@ fn candidate_match_item(candidate: &UpgradeCandidate) -> MatchItem {
         duration_ms: candidate.duration_ms,
         year: None,
     }
-}
-
-fn candidate_identity(candidate: &UpgradeCandidate) -> (&str, &str, Option<&str>, Option<u32>) {
-    (
-        candidate.artist.as_str(),
-        candidate.title.as_str(),
-        candidate.album.as_deref(),
-        candidate.duration_ms,
-    )
 }
 
 fn job_is_due(job: Option<&UpgradeJobRecord>, now: DateTime<Utc>) -> bool {
