@@ -280,6 +280,24 @@ fn consequences(assessment: &Assessment) -> Value {
 }
 
 impl Engine {
+    pub(super) fn retirement_plan(
+        &self,
+        account: &AccountKey,
+        evidence: &crate::federation::sync::confirmation::Evidence,
+    ) -> Plan {
+        let (mut plan, _) = self.media_plan(account);
+        evidence.select(self, account, &mut plan);
+        for holders in plan.holders.values_mut() {
+            holders.retain(|(node, held)| {
+                evidence
+                    .current
+                    .get(node)
+                    .is_some_and(|reply| reply.digests.contains(&held.digest))
+            });
+        }
+        plan
+    }
+
     /// `unreplicatedPermittedBytes`, `excludedOrUnavailableTracks` and the media
     /// consequences for one binding.
     pub(crate) fn media_readiness(
@@ -313,16 +331,7 @@ impl Engine {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let (mut plan, _) = self.media_plan(account);
-        evidence.select(self, account, &mut plan);
-        for holders in plan.holders.values_mut() {
-            holders.retain(|(node, held)| {
-                evidence
-                    .current
-                    .get(node)
-                    .is_some_and(|reply| reply.digests.contains(&held.digest))
-            });
-        }
+        let plan = self.retirement_plan(account, evidence);
         let accepted = mirror.accepted.list(local.as_str());
         let assessment = assess_with(&self.id(), &plan, &files, &tracks, &streams, &accepted);
         let mut by_reason: BTreeMap<String, usize> = BTreeMap::new();

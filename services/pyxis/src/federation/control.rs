@@ -197,8 +197,14 @@ async fn dispatch(
             undo,
             dry_run,
         } => {
+            let key = account_key(engine, &account)?;
+            let evidence = if undo {
+                Default::default()
+            } else {
+                super::sync::confirmation::gather(engine, dialer, key).await
+            };
             blocking(engine, move |e| {
-                e.media_accept(&account, file.as_deref(), !undo, dry_run)
+                e.media_accept(&account, file.as_deref(), &evidence, !undo, dry_run)
             })
             .await
         }
@@ -207,7 +213,11 @@ async fn dispatch(
             to,
             file,
             dry_run,
-        } => engine.clone().media_pull(account, to, file, dry_run).await,
+        } => {
+            let key = account_key(engine, &account)?;
+            let evidence = super::sync::confirmation::gather(engine, dialer, key).await;
+            engine.clone().media_pull(account, evidence, to, file, dry_run).await
+        }
         Request::MediaPermit {
             account,
             file,

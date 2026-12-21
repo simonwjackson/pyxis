@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use crate::db::store::AccountId;
 use crate::federation::engine::{Engine, Fault};
 use crate::federation::records::{AccountKey, NodeId};
-use crate::federation::sync::authorized;
+use crate::federation::sync::{authorized, confirmation::Evidence};
 use crate::federation::wire;
 
 use super::channel::{Frame, FRAME_TIMEOUT};
@@ -25,7 +25,7 @@ use super::readiness::OnlyHere;
 
 impl Engine {
     /// The permitted versions only this core holds, for one local account.
-    pub(crate) fn media_only_here(&self, local: &str) -> Result<Vec<OnlyHere>, Fault> {
+    pub(crate) fn media_only_here(&self, local: &str, evidence: &Evidence) -> Result<Vec<OnlyHere>, Fault> {
         let account = self
             .read(|s| s.binding_for_local(local).map(|b| b.account))
             .ok_or_else(|| format!("account '{local}' is not federated"))?;
@@ -35,15 +35,15 @@ impl Engine {
             .media
             .held_files(&local_id)
             .map_err(|e| e.to_string())?;
-        let (plan, _) = self.media_plan(&account);
+        let plan = self.retirement_plan(&account, evidence);
         let assessment =
             super::readiness::assess(&self.id(), &plan, &files, &[], &Default::default());
         Ok(assessment.only_here)
     }
 
     /// The selected only-here versions: one file, or all of them.
-    fn media_selection(&self, local: &str, file: Option<&str>) -> Result<Vec<OnlyHere>, Fault> {
-        let all = self.media_only_here(local)?;
+    fn media_selection(&self, local: &str, file: Option<&str>, evidence: &Evidence) -> Result<Vec<OnlyHere>, Fault> {
+        let all = self.media_only_here(local, evidence)?;
         match file {
             None => Ok(all),
             Some(file) => {
@@ -63,12 +63,13 @@ impl Engine {
         &self,
         local: &str,
         file: Option<&str>,
+        evidence: &Evidence,
         accept: bool,
         dry_run: bool,
     ) -> Result<Value, Fault> {
         let mirror = self.mirror().ok_or("the media mirror is not running")?;
         let chosen = if accept {
-            self.media_selection(local, file)?
+            self.media_selection(local, file, evidence)?
         } else {
             // Taking back needs no blocker: name accepted versions by file or take all back.
             let listed = mirror.accepted.list(local);
@@ -142,6 +143,7 @@ impl Engine {
     pub(crate) async fn media_pull(
         self: std::sync::Arc<Engine>,
         local: String,
+        evidence: Evidence,
         to: Vec<String>,
         file: Option<String>,
         dry_run: bool,
@@ -149,7 +151,7 @@ impl Engine {
         let worker = self.clone();
         let owned = local.clone();
         let chosen =
-            crate::ambient::blocking(move || worker.media_selection(&owned, file.as_deref()))
+            crate::ambient::blocking(move || worker.media_selection(&owned, file.as_deref(), &evidence))
                 .await
                 .map_err(|e| e.to_string())??;
         let account = self
