@@ -16,19 +16,13 @@ speaker, and the player on one device can control the others.
 Pyxis has two parts. The **core** runs on your server. The **player** runs on
 each phone or computer you listen on.
 
-Install the player with Flatpak. Version `player-v0.1.1` runs on x86-64 and
-ARM64 Linux, on the Freedesktop 25.08 runtime from Flathub.
+Install the player with Flatpak. Version `player-v0.1.2` runs on x86-64 and
+ARM64 Linux, on the Freedesktop 25.08 runtime, which Flatpak fetches from
+Flathub by itself.
 
 ```sh
 flatpak --user remote-add --if-not-exists pyxis https://simonwjackson.github.io/pyxis/pyxis.flatpakrepo
 flatpak --user install pyxis io.github.simonwjackson.Pyxis
-```
-
-Flatpak gets the runtime from Flathub. If you have not added Flathub yet, add
-it and install again:
-
-```sh
-flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 ```
 
 Open Pyxis from your app menu, or run `flatpak run io.github.simonwjackson.Pyxis`.
@@ -40,13 +34,15 @@ Or run it from one file, an AppImage that you check against its signature first:
 ```sh
 curl -LO https://simonwjackson.github.io/pyxis/Pyxis-x86_64.AppImage
 curl -LO https://simonwjackson.github.io/pyxis/Pyxis-x86_64.AppImage.asc
+curl -L https://simonwjackson.github.io/pyxis/pyxis.gpg | gpg --import
 gpg --verify Pyxis-x86_64.AppImage.asc Pyxis-x86_64.AppImage
 chmod +x Pyxis-x86_64.AppImage && ./Pyxis-x86_64.AppImage
 ```
 
 On an ARM64 phone, use `Pyxis-aarch64.AppImage` instead. The
 [package guide](clients/player/packaging/README.md) says how to check the
-signing key before you trust it.
+signing key's fingerprint, `2702 17DB 244E C676 F83A CC59 EE18 7ADA 099E 4E4D`,
+before you trust it.
 
 Start the core with Nix. It listens on `127.0.0.1:4488` and comes with the
 YouTube Music, Pandora, Soulseek and Sonos plugins.
