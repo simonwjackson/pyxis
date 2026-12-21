@@ -43,9 +43,11 @@ impl Library {
         account: &AccountId,
         track_id: &str,
         created_at: Option<String>,
+        confirmed_by: Option<String>,
         updated_by: &str,
     ) -> Result<Option<StoreWrite>, LibraryError> {
         let fact = BookmarkFact {
+            confirmed_by,
             present: created_at.is_some(),
             created_at,
         };
@@ -100,6 +102,7 @@ impl Library {
                 .get::<BookmarkRecord>(schema::BOOKMARKS, account, &bookmark_id(account, track))?
                 .map(|r| {
                     rows::bytes(&BookmarkFact {
+                        confirmed_by: None,
                         present: true,
                         created_at: Some(r.created_at),
                     })

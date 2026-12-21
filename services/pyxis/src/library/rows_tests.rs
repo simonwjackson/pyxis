@@ -64,14 +64,17 @@ fn one_command_id_with_different_tracks_is_a_conflict() {
 #[test]
 fn a_bookmark_added_concurrently_with_its_removal_stays() {
     let added = BookmarkFact {
+        confirmed_by: None,
         present: true,
         created_at: Some("2026-12-20T02:00:00Z".into()),
     };
     let earlier = BookmarkFact {
+        confirmed_by: None,
         present: true,
         created_at: Some("2026-12-20T01:00:00Z".into()),
     };
     let removed = BookmarkFact {
+        confirmed_by: None,
         present: false,
         created_at: None,
     };

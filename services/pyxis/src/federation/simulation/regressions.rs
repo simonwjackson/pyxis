@@ -517,3 +517,32 @@ fn rollback_before_readiness_still_counts_the_lost_listen() {
     );
     assert!(!outcome.failed(), "{outcome:?}");
 }
+
+#[test]
+fn readding_a_projected_bookmark_survives_its_authors_removal() {
+    use Step::*;
+    let add = |core| Bookmark {
+        core,
+        account: 0,
+        track: 4,
+        add: true,
+    };
+    let outcome = super::run::run(
+        &plan(
+            41397,
+            4,
+            vec![
+                add(0),
+                Remove {
+                    core: 1,
+                    account: 0,
+                    target: 0,
+                },
+                Round { from: 0, to: 2 },
+                add(2),
+            ],
+        ),
+        false,
+    );
+    assert!(!outcome.failed(), "{outcome:?}");
+}

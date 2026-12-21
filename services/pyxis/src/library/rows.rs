@@ -60,6 +60,9 @@ impl PlaylistFact {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BookmarkFact {
+    /// A local re-add vouches for a projected bookmark even if its author is later cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed_by: Option<String>,
     pub present: bool,
     pub created_at: Option<String>,
 }
@@ -185,6 +188,7 @@ fn merge_bookmarks(values: &BTreeSet<&[u8]>) -> Merged {
     let present = facts.iter().any(|f| f.present);
     Merged {
         value: bytes(&BookmarkFact {
+            confirmed_by: None,
             present,
             created_at: if present { created } else { None },
         }),

@@ -712,11 +712,21 @@ impl Library {
     ) -> Result<Bookmark, LibraryError> {
         let id = bookmark_id(account, track_id);
         let _guard = self.mutation.lock().expect("library mutation poisoned");
+        let origin = self.replica.origin(account)?;
         let _replica = self.replica.lock();
         if let Some(existing) = self
             .store
             .get::<BookmarkRecord>(schema::BOOKMARKS, account, &id)?
         {
+            if let Some(write) = self.capture_bookmark(
+                account,
+                track_id,
+                Some(existing.created_at.clone()),
+                Some(origin),
+                updated_by,
+            )? {
+                self.store.put_mixed_batch(account, &[write])?;
+            }
             return Ok(bookmark(existing));
         }
         let timestamp = now();
@@ -730,7 +740,13 @@ impl Library {
             updated_at: timestamp.clone(),
         };
         let mut writes = vec![Store::write(schema::BOOKMARKS, id, &record)?];
-        writes.extend(self.capture_bookmark(account, track_id, Some(timestamp), updated_by)?);
+        writes.extend(self.capture_bookmark(
+            account,
+            track_id,
+            Some(timestamp),
+            Some(origin),
+            updated_by,
+        )?);
         self.store.put_mixed_batch(account, &writes)?;
         Ok(bookmark(record))
     }
@@ -751,7 +767,7 @@ impl Library {
             return Ok(false);
         }
         let writes: Vec<_> = self
-            .capture_bookmark(account, track_id, None, "library")?
+            .capture_bookmark(account, track_id, None, None, "library")?
             .into_iter()
             .collect();
         self.store
