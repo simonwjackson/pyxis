@@ -229,8 +229,8 @@ impl Engine {
         // Projection after commit: a crash between an import and its projection leaves
         // durable records that this pass applies.
         for account in engine.accounts() {
-            engine.project_all(&account);
             engine.tell_membership(&account);
+            engine.project_all(&account);
         }
         Ok(engine)
     }

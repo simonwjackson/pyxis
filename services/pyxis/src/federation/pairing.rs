@@ -234,6 +234,7 @@ impl Engine {
             binding.invites.push(invite.clone());
             Ok((invite, binding.account))
         })?;
+        self.tell_membership(&account);
         let ticket = encode_ticket(&Ticket {
             v: 1,
             account,
@@ -452,6 +453,7 @@ impl Engine {
             state.addresses.insert(host, host_addrs);
             Ok(())
         })?;
+        self.tell_membership(&account);
         self.wake.notify_one();
         Ok(())
     }

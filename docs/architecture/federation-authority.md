@@ -152,7 +152,9 @@ the merge rule; the deletion rule; how a conflict is read; the recovery path.
 ### Stage 2: library (M18, D53–D59)
 
 **Register edits (D54).** Every replicated library row is a register: one key whose value
-a local edit replaces. A register edit commits, in the same ProseQL commit as its rows, a
+a local edit replaces. Capture starts only when the running engine has a durable binding for
+the account (D130). With federation off or before binding, local edits write neither replica
+collection. For a bound account a register edit commits, in the same ProseQL commit as its rows, a
 local-only `replicaPending` row with the new value and the versions of the basis it was
 made on. Projection commits a local-only `replicaBasis` row (the merged value and the
 versions of every head it merged) with the rows it writes. Export sends each pending value

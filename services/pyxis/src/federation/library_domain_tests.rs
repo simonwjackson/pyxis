@@ -17,6 +17,7 @@ struct Core {
 fn core() -> Core {
     let dir = tempfile::tempdir().unwrap();
     let library = Library::open(Store::open(dir.path()).unwrap());
+    library.replica().bind(&AccountId::new("default"));
     let me = iroh::SecretKey::generate().public();
     Core {
         domain: LibraryDomain::new(library.clone(), me),

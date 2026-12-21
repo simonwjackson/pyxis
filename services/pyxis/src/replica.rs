@@ -13,8 +13,7 @@
 //! domain exports a pending row exactly as captured and decides when it is settled.
 //!
 //! This module knows nothing about versions: they are an opaque string owned by the
-//! federation domain. With federation off the rows are still written, so turning
-//! federation on later exports every edit with its true basis.
+//! federation domain. Only the running engine enables capture for its bindings (D130).
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -95,6 +94,7 @@ fn now() -> String {
 #[derive(Clone)]
 pub struct Replica {
     store: Store,
+    bound: Arc<Mutex<std::collections::HashSet<AccountId>>>,
     /// Held by every register writer and by projection across read, capture and commit.
     lock: Arc<Mutex<()>>,
     /// A random id of this start, made at first use (D123).
@@ -106,8 +106,18 @@ impl Replica {
         Replica {
             store,
             lock: Arc::default(),
+            bound: Arc::default(),
             start: Arc::default(),
         }
+    }
+
+    /// Bindings only grow. On restart the engine restores them from durable state.
+    pub(crate) fn bind(&self, account: &AccountId) {
+        self.bound.lock().unwrap().insert(account.clone());
+    }
+
+    fn captures(&self, account: &AccountId) -> bool {
+        self.bound.lock().unwrap().contains(account)
     }
 
     /// The origin of add identities (tag dots) this start writes: the stored origin plus
@@ -116,6 +126,9 @@ impl Replica {
     /// already given another add, and a peer that saw the forgotten add would read the new
     /// one as already removed (D123, the same cause as limit G).
     pub fn edit_origin(&self, account: &AccountId) -> Result<String, StoreError> {
+        if !self.captures(account) {
+            return Ok(String::new());
+        }
         let start = self
             .start
             .get_or_init(|| crate::ambient::ulid().to_string());
@@ -170,6 +183,9 @@ impl Replica {
     /// The value a local edit of `key` starts from: the unexported edit, else the value
     /// last projected. `None`: this core never held the key.
     pub fn base(&self, account: &AccountId, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        if !self.captures(account) {
+            return Ok(None);
+        }
         if let Some(pending) = self.pending(account, key)? {
             return Ok(Some(pending.value));
         }
@@ -186,6 +202,9 @@ impl Replica {
         value: &[u8],
         updated_by: &str,
     ) -> Result<Option<StoreWrite>, StoreError> {
+        if !self.captures(account) {
+            return Ok(None);
+        }
         let (basis, chain) = match self.pending(account, key)? {
             Some(pending) if pending.value == value => return Ok(None),
             Some(pending) => {
@@ -261,6 +280,9 @@ impl Replica {
     /// This core's stable random origin for one account: names the add of a set member
     /// (an album tag) so concurrent adds and removes merge without a clock.
     pub fn origin(&self, account: &AccountId) -> Result<String, StoreError> {
+        if !self.captures(account) {
+            return Ok(String::new());
+        }
         let _guard = self.lock();
         if let Some(basis) = self.basis(account, ORIGIN_KEY)? {
             return Ok(String::from_utf8_lossy(&basis.value).into_owned());
@@ -288,7 +310,10 @@ mod tests {
     fn replica() -> (tempfile::TempDir, Replica, AccountId) {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
-        (dir, Replica::new(store), AccountId::new("acct"))
+        let replica = Replica::new(store);
+        let account = AccountId::new("acct");
+        replica.bind(&account);
+        (dir, replica, account)
     }
 
     fn commit(replica: &Replica, account: &AccountId, write: Option<StoreWrite>) {
@@ -348,7 +373,10 @@ mod tests {
         );
         let origin = replica.origin(&account).unwrap();
         assert_eq!(replica.origin(&account).unwrap(), origin);
-        assert_ne!(replica.origin(&AccountId::new("other")).unwrap(), origin);
+        let other = AccountId::new("other");
+        assert!(replica.capture(&other, "k", b"1", "t").unwrap().is_none());
+        replica.bind(&other);
+        assert_ne!(replica.origin(&other).unwrap(), origin);
     }
 
     /// A restart, or a disk restored from a copy, keeps the stored origin; add identities
@@ -360,6 +388,7 @@ mod tests {
         assert_eq!(replica.clone().edit_origin(&account).unwrap(), first);
         assert!(first.starts_with(&replica.origin(&account).unwrap()));
         let restarted = Replica::new(replica.store.clone());
+        restarted.bind(&account);
         let second = restarted.edit_origin(&account).unwrap();
         assert_eq!(
             restarted.origin(&account).unwrap(),
@@ -368,3 +397,7 @@ mod tests {
         assert_ne!(second, first);
     }
 }
+
+#[cfg(test)]
+#[path = "replica_off_tests.rs"]
+mod off_tests;

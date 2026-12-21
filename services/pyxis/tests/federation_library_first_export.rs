@@ -25,20 +25,13 @@ async fn a_peers_edit_of_an_album_from_before_pairing_reaches_its_origin() {
     {
         let store = Store::open(a.state_dir()).expect("store");
         let account = AccountId::new(ACCOUNT);
-        let pending: Vec<(String, String)> = store
-            .list::<serde_json::Value>(schema::REPLICA_PENDING, &account)
-            .expect("pending rows")
-            .iter()
-            .filter_map(|row| {
-                row["id"]
-                    .as_str()
-                    .map(|id| (schema::REPLICA_PENDING.to_string(), id.to_string()))
-            })
-            .collect();
-        assert!(!pending.is_empty(), "album.add captured no pending row");
-        store
-            .apply(&account, &[], &pending)
-            .expect("drop pending rows");
+        // D130: even with the engine running, an unbound account writes no metadata.
+        for collection in [schema::REPLICA_PENDING, schema::REPLICA_BASIS] {
+            assert!(store
+                .list::<serde_json::Value>(collection, &account)
+                .expect("replica rows")
+                .is_empty());
+        }
         store.close().expect("close");
     }
     a.start().await;
