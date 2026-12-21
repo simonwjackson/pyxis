@@ -181,11 +181,11 @@ export component ArtistScreen inherits Rectangle {
                     spacing: 16px;
                     alignment: start;
                     StationCard {
-                        station: { name: Nav.artist + " radio", source: "YouTube Music", seed-kind: "Artist", seed: Nav.artist, art: Nav.artist-album.art, tint: Nav.artist-album.tint };
+                        station: { name: Nav.artist + " radio", source: "YouTube Music", seed-kind: "Artist", seed: Nav.artist, art: Nav.artist-album.art, tint: Nav.artist-album.tint, album-id: Nav.artist-album.id };
                         w: 300px;
                     }
                     StationCard {
-                        station: { name: Nav.artist + " mix", source: "Pandora", seed-kind: "Artist", seed: Nav.artist, art: Nav.artist-album.art, tint: Nav.artist-album.tint };
+                        station: { name: Nav.artist + " mix", source: "Pandora", seed-kind: "Artist", seed: Nav.artist, art: Nav.artist-album.art, tint: Nav.artist-album.tint, album-id: Nav.artist-album.id };
                         w: 300px;
                     }
                 }

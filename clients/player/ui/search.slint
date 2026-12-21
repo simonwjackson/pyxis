@@ -128,7 +128,7 @@ component ArtistCard inherits VerticalLayout {
         Cover { art: root.artist.art; has-art: root.artist.has-art; tint: root.artist.tint; round: true; opacity: pa.pressed ? 0.88 : 1; }
         pa := TouchArea {
             clicked => {
-                Nav.open-artist({ id: "", title: "", artist: root.artist.name, art: root.artist.art, has-art: root.artist.has-art, tint: root.artist.tint });
+                Nav.open-artist({ id: "", title: "", artist: root.artist.name, year: 0, art: root.artist.art, has-art: root.artist.has-art, tint: root.artist.tint, tags: [], track-count: 0, length: "", added: "" });
             }
         }
     }
@@ -191,8 +191,8 @@ component SongRow inherits Rectangle {
             if (!root.off) {
                 Player.context = "Search";
                 Player.play-tracks(
-                    { id: root.track.title, title: root.track.album != "" ? root.track.album : root.track.title, artist: root.track.artist, art: root.track.art, has-art: root.track.has-art, tint: root.track.tint },
-                    [{ n: 1, title: root.track.title, artist: root.track.artist, duration: root.track.duration, avail: root.track.avail, where: root.track.where }],
+                    { id: root.track.title, title: root.track.album != "" ? root.track.album : root.track.title, artist: root.track.artist, year: 0, art: root.track.art, has-art: root.track.has-art, tint: root.track.tint, tags: [], track-count: 1, length: root.track.duration, added: "" },
+                    [{ n: 1, title: root.track.title, artist: root.track.artist, duration: root.track.duration, secs: 0, start: 0, avail: root.track.avail, where: root.track.where, bookmarked: false }],
                     0);
             }
         }
