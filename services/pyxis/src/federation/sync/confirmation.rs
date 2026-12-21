@@ -6,7 +6,7 @@ use super::{
 };
 use crate::db::store::AccountId;
 use crate::federation::records::Lane;
-use crate::media::MediaFileStatus;
+use crate::media::{HeldFile, MediaFileStatus};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
@@ -26,6 +26,23 @@ pub(crate) struct Evidence {
     pub missing: Vec<String>,
 }
 
+fn census(
+    files: Vec<HeldFile>,
+    verify: impl Fn(&HeldFile) -> std::io::Result<bool>,
+) -> BTreeSet<String> {
+    files
+        .into_iter()
+        .filter(|f| {
+            f.status == MediaFileStatus::Ready
+                && f.playable
+                && (crate::federation::media::own_offer(f)
+                    || matches!(f.provenance, crate::media::Provenance::Mirror { .. }))
+                && verify(f).unwrap_or(false)
+        })
+        .map(|f| f.checksum)
+        .collect()
+}
+
 pub(super) async fn answer(
     engine: &Arc<Engine>,
     peer: NodeId,
@@ -43,20 +60,14 @@ pub(super) async fn answer(
                     .map(|b| (AccountId::new(&b.local), b.log.held()))
             })
             .ok_or("unknown account")?;
-        let mut digests = BTreeSet::new();
-        if let Some(mirror) = worker.mirror() {
-            for file in mirror.media.held_files(&local).map_err(|e| e.to_string())? {
-                if file.status == MediaFileStatus::Ready
-                    && file.playable
-                    && (crate::federation::media::own_offer(&file)
-                        || matches!(file.provenance, crate::media::Provenance::Mirror { .. }))
-                    && crate::media::store::checksum(&file.absolute_path)
-                        .is_ok_and(|d| d == file.checksum)
-                {
-                    digests.insert(file.checksum);
-                }
-            }
-        }
+        let digests = if let Some(mirror) = worker.mirror() {
+            let files = mirror.media.held_files(&local).map_err(|e| e.to_string())?;
+            census(files, |file| {
+                crate::media::store::matches_digest(&file.absolute_path, &file.checksum, file.bytes)
+            })
+        } else {
+            BTreeSet::new()
+        };
         Ok::<_, String>(Confirmation {
             account,
             challenge,
@@ -174,17 +185,7 @@ impl Evidence {
         let Ok(files) = mirror.media.held_files(&local) else {
             return;
         };
-        let local = files
-            .iter()
-            .filter(|f| {
-                f.status == MediaFileStatus::Ready
-                    && f.playable
-                    && (crate::federation::media::own_offer(f)
-                        || matches!(f.provenance, crate::media::Provenance::Mirror { .. }))
-                    && mirror.intact(f).unwrap_or(false)
-            })
-            .map(|f| f.checksum.clone())
-            .collect();
+        let local = census(files, |file| mirror.intact(file));
         live.insert(engine.id(), local);
         if members.iter().all(|m| live.contains_key(&m.id)) {
             plan.select_live(&live);
