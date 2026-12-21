@@ -144,7 +144,10 @@ async fn output_probe() {
         let update = timeout(Duration::from_secs(12), async {
             loop {
                 let e = events.recv().await?;
-                if !matches!(e, Update::Sessions(..) | Update::Message(..)) {
+                if !matches!(
+                    e,
+                    Update::Session(_) | Update::Sessions(..) | Update::Message(..)
+                ) {
                     return Some(e);
                 }
             }
@@ -168,6 +171,9 @@ async fn output_probe() {
                 Update::Sessions(..) | Update::Message(..) => continue,
                 Update::Problem(s) => panic!("{s}"),
                 Update::Session(s) => {
+                    if s.cursor.is_none() {
+                        continue;
+                    }
                     cursor = s.cursor.unwrap();
                     reachable |= s.reachable;
                     eprintln!("queue index {cursor}, position {}", s.position_ms);
