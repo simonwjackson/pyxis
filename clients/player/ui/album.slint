@@ -193,8 +193,12 @@ component Meta inherits VerticalLayout {
         overflow: elide;
         max-height: (root.lines > 1 ? 2 : 1) * 24px;
     }
+    // Year, track count and length; a part that is not known yet is left out.
+    property <int> n: root.tracks.length > 0 ? root.tracks.length : root.album.track-count;
+    property <string> count: root.n == 1 ? "1 track" : root.n > 1 ? root.n + " tracks" : "";
+    property <string> rest: root.count != "" && root.album.length != "" ? root.count + ", " + root.album.length : root.count + root.album.length;
     Text {
-        text: (root.album.year > 0 ? root.album.year + ", " : "") + (root.tracks.length > 0 ? root.tracks.length : root.album.track-count) + " tracks, " + root.album.length;
+        text: root.album.year > 0 && root.rest != "" ? root.album.year + ", " + root.rest : root.album.year > 0 ? "" + root.album.year : root.rest;
         font-size: Theme.t-sm;
         color: Theme.ash;
     }
