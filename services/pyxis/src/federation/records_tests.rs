@@ -374,3 +374,21 @@ fn a_fork_at_equal_length_is_sent_as_one_record_and_never_extended() {
     // Equal tips send nothing, as before.
     assert!(one.above(&one.held(), &one.tips(), 10).is_empty());
 }
+
+#[test]
+fn a_persistent_fork_leaves_room_for_another_lane_at_limit_one() {
+    let (_dir, a) = node();
+    let mut ours = Log::default();
+    let mut peer = Log::default();
+    let fork = ours.write(&a, account(), "listen", "a", vec![], &Basis::Independent);
+    peer.write(&a, account(), "listen", "b", vec![], &Basis::Independent);
+    let next = Writer::new(a.node().clone(), Lane::open([a.lane()]));
+    let fresh = ours.write(&next, account(), "listen", "c", vec![], &Basis::Independent);
+    for _ in 0..3 {
+        for record in ours.above(&peer.held(), &peer.tips(), 1) {
+            peer.append(record);
+        }
+    }
+    assert_eq!(peer.get(&next.log(), 1), Some(&fresh));
+    assert_eq!(ours.above(&peer.held(), &peer.tips(), 1), vec![fork]);
+}

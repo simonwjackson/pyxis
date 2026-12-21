@@ -373,23 +373,27 @@ impl Log {
         limit: usize,
     ) -> Vec<Record> {
         let mut out = Vec::new();
+        let mut forks = Vec::new();
         for (log, records) in &self.logs {
             let from = have.get(log).copied().unwrap_or_default() as usize;
             let forked = from
                 .checked_sub(1)
                 .and_then(|index| records.get(index))
                 .filter(|mine| tips.get(log).is_some_and(|tip| *tip != mine.digest()));
-            let send: Box<dyn Iterator<Item = &Record>> = match forked {
-                Some(mine) => Box::new(std::iter::once(mine)),
-                None => Box::new(records.iter().skip(from)),
-            };
-            for record in send {
-                if out.len() >= limit {
-                    return out;
+            // A mismatched tip never advances. Give missing records the slots first,
+            // or the same fork can take the only slot in every round (D132).
+            if let Some(mine) = forked {
+                if forks.len() < limit {
+                    forks.push(mine);
                 }
-                out.push(record.clone());
+                continue;
+            }
+            out.extend(records.iter().skip(from).take(limit - out.len()).cloned());
+            if out.len() == limit {
+                return out;
             }
         }
+        out.extend(forks.into_iter().take(limit - out.len()).cloned());
         out
     }
 
