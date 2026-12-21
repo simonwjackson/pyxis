@@ -122,6 +122,8 @@ export global Core {
     in-out property <string> session-message;
     // True while a control or handoff request is in flight; the UI disables its buttons.
     in-out property <bool> session-busy;
+    // This device's own name, for its card on Devices; empty shows "This phone".
+    in-out property <string> this-device-name;
     // Follow this session in Player (empty = this device).
     callback control-session(string);
     // Move the queue from source to target (empty id = this device).
