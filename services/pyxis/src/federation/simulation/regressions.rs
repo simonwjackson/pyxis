@@ -546,3 +546,36 @@ fn readding_a_projected_bookmark_survives_its_authors_removal() {
     );
     assert!(!outcome.failed(), "{outcome:?}");
 }
+
+#[test]
+fn rollback_erases_the_only_withdrawal() {
+    use Step::*;
+    let outcome = super::run::run(
+        &plan(
+            2007,
+            3,
+            vec![
+                Snapshot { core: 0 },
+                AliasMerge {
+                    a: 1,
+                    b: 1,
+                    account: 1,
+                    retire: 0,
+                },
+                MediaWithdraw {
+                    core: 2,
+                    account: 1,
+                    file: 1,
+                },
+                RestoreStale { core: 0 },
+            ],
+        ),
+        false,
+    );
+    assert_eq!(
+        outcome.limits.get("C.withdrawalErasedByRestore"),
+        Some(&1),
+        "{outcome:?}"
+    );
+    assert!(!outcome.failed(), "{outcome:?}");
+}

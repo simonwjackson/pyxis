@@ -162,12 +162,14 @@ impl World {
     /// A write acknowledged on `core` at `step` is gone with its disk: the core is switched
     /// off for good, or its disk was rolled back to a copy older than the write.
     pub(super) fn lost(&self, core: usize, step: usize) -> bool {
-        self.cores[core].gone
-            || self
-                .oracle
-                .rollbacks
-                .iter()
-                .any(|&(c, from, to)| c == core && from < step && step <= to)
+        self.cores[core].gone || self.rolled_back(core, step)
+    }
+
+    pub(super) fn rolled_back(&self, core: usize, step: usize) -> bool {
+        self.oracle
+            .rollbacks
+            .iter()
+            .any(|&(c, from, to)| c == core && from < step && step <= to)
     }
 
     /// Every write is excused: lost with its disk (C), or made by a core removed while it

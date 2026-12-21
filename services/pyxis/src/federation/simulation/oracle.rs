@@ -75,6 +75,7 @@ pub(super) struct Original {
     pub digest: String,
     pub granted: bool,
     pub ever_granted: bool,
+    pub withdrawals: Vec<usize>,
 }
 
 /// What the wire watch needs, shared with the network.

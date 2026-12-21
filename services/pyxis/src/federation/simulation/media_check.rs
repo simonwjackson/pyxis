@@ -130,6 +130,15 @@ impl World {
                     .iter()
                     .any(|r| r.3.starts_with(&prefix))
             });
+            if !reached
+                && !o.withdrawals.is_empty()
+                && o.withdrawals
+                    .iter()
+                    .all(|step| self.rolled_back(o.core, *step))
+            {
+                self.oracle.limit("C.withdrawalErasedByRestore");
+                continue;
+            }
             if self.cores[o.core].gone && !reached {
                 self.oracle.limit("C.withdrawalOnlyOnALostDisk");
                 continue;

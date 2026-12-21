@@ -358,6 +358,7 @@ impl World {
                 digest,
                 granted: super::oracle::copyable(kind),
                 ever_granted: super::oracle::copyable(kind),
+                withdrawals: Vec::new(),
             });
         }
     }
@@ -384,6 +385,9 @@ impl World {
         self.reap();
         if answer.is_ok() {
             let original = &mut self.oracle.originals[i];
+            if !permit && original.ever_granted {
+                original.withdrawals.push(self.step);
+            }
             original.granted = permit;
             original.ever_granted |= permit;
             if permit {
