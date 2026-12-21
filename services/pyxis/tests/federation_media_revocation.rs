@@ -162,3 +162,51 @@ async fn a_holder_that_has_not_heard_a_removal_still_serves_the_removed_peer() {
     .await;
     assert!(has_copy(&c, ACCOUNT, "own").await);
 }
+
+async fn copied() -> (Core, Core, String) {
+    let mut a = Core::new("a");
+    let mut b = Core::new("b");
+    let ids = seed(&a, ACCOUNT, &["own"], &[Seed::own("own", &audio(16384, 7))]);
+    for core in [&mut a, &mut b] {
+        core.start().await;
+        core.claim().await;
+    }
+    pair(&a, ACCOUNT, &b, ACCOUNT).await;
+    eventually("b has the copy", || has_copy(&b, ACCOUNT, "own")).await;
+    (a, b, ids[0].clone())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn review_non_holder_finishes_withdrawal_after_restart() {
+    let (a, mut b, id) = copied().await;
+    let path = copy_file(&b);
+    let bytes = std::fs::read(&path).unwrap();
+    a.ok(json!({ "op":"mediaPermit", "account":ACCOUNT, "file":id, "permit":false }))
+        .await;
+    eventually("b releases the withdrawn version", || async {
+        !path.exists()
+    })
+    .await;
+    b.kill();
+    // Restore the disk state between committing the release and unlinking the file.
+    std::fs::write(&path, bytes).unwrap();
+    b.set_env("PYXIS_FEDERATION_MEDIA_HOLDS", "off");
+    b.start().await;
+    eventually("non-holder completes release", || async { !path.exists() }).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn review_metadata_error_preserves_copy_until_retry() {
+    let (mut a, mut b, _) = copied().await;
+    a.kill();
+    b.kill();
+    let path = copy_file(&b);
+    let saved = path.with_extension("saved");
+    std::fs::rename(&path, &saved).unwrap();
+    std::os::unix::fs::symlink(&path, &path).unwrap();
+    b.start().await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(path.is_symlink(), "metadata failed; do not unlink");
+    std::fs::rename(saved, path).unwrap();
+    assert_eq!(play(&b, ACCOUNT, "own", None).await.body, audio(16384, 7));
+}

@@ -435,3 +435,29 @@ fn eviction_takes_the_least_recently_played_unprotected_copy_held_elsewhere() {
         "pinned, sole and original copies are never evicted"
     );
 }
+
+#[test]
+fn review_unconfirmed_preferred_does_not_cover_the_last_old_file() {
+    let a = Node::new();
+    let mut book = Book::default();
+    book.write(&a, Value::Manifest(manifest("t1", "v1", b"old", false)));
+    book.write(&a, Value::Manifest(manifest("t1", "v2", b"new", true)));
+    let old = file("v1", "t1", b"old", Provenance::OperatorImport);
+    let p = plan(&book.heads(), &[a.id()].into());
+    let report = assess(&a.id(), &p, &[old], &library(&["t1"]), &BTreeSet::new());
+    assert_eq!(report.uncopied_versions, 1, "{report:?}");
+}
+
+#[test]
+fn review_cached_single_version_never_authorizes_release() {
+    let (a, b) = (Node::new(), Node::new());
+    let mut book = Book::default();
+    let m = manifest("t1", "v1", b"old", true);
+    book.write(&a, Value::Manifest(m.clone()));
+    book.write(&a, held("v1", &m, None));
+    let p = plan(&book.heads(), &[a.id(), b.id()].into());
+    let id = (a.id(), "v1".to_string());
+    assert!(p.held_elsewhere(&id, &b.id()));
+    let evidence = crate::federation::sync::confirmation::Evidence::default();
+    assert!(!evidence.can_release(&p, &id, b.id()));
+}
