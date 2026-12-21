@@ -186,7 +186,7 @@ impl<F: Fn(Update)> Host<F> {
         Ok(())
     }
     async fn control(&mut self, action: Control) -> Result<(), Error> {
-        if !self.ensure_output().await {
+        if !matches!(action, Control::Volume(_)) && !self.ensure_output().await {
             return Ok(());
         }
         let cursor = self.session.cursor.unwrap_or_default();
@@ -298,6 +298,7 @@ impl<F: Fn(Update)> Host<F> {
             return Ok(());
         }
         let previous = self.session.clone();
+        let pausing = matches!(d.command, Pause {}) && self.audio.is_some();
         if matches!(d.command, Pause {} | Stop { .. }) {
             if let Some(a) = &self.audio {
                 a.pause(true);
@@ -306,12 +307,15 @@ impl<F: Fn(Update)> Host<F> {
         self.session
             .apply(&self.client, d.command, d.directive_id)
             .await?;
+        if pausing && self.session.transport == Transport::Paused {
+            self.report().await?;
+        }
         if !self.selected.is_empty() {
             return Ok(());
         }
         if previous.cursor != self.session.cursor
             || previous.current() != self.session.current()
-            || previous.position_ms != self.session.position_ms
+            || (!pausing && previous.position_ms != self.session.position_ms)
         {
             self.start();
         } else if let Some(a) = &self.audio {

@@ -126,7 +126,10 @@ impl<F: Fn(Update)> Host<F> {
         if (from.is_empty() || to.is_empty()) && self.session.id.is_empty() {
             self.session = self.client.host().await?;
         }
-        if from.is_empty() && self.audio.is_some() {
+        if from.is_empty()
+            && self.audio.is_some()
+            && !self.others.get(&to).is_some_and(|s| s.output.is_some())
+        {
             self.report().await?;
         }
         let local = self.session.id.clone();
@@ -140,6 +143,9 @@ impl<F: Fn(Update)> Host<F> {
         if from.is_empty() {
             self.close(false);
             self.device = None;
+        }
+        if !to.is_empty() && !from.is_empty() && self.selected.is_empty() {
+            self.select(to.clone()).await?;
         }
         self.selected = to;
         if self.selected.is_empty() {
@@ -165,7 +171,13 @@ impl<F: Fn(Update)> Host<F> {
             a if !self.selected.is_empty() => self.remote(a).await,
             a => {
                 if self.session.id.is_empty() {
-                    self.session = self.client.host().await?;
+                    match self.client.host().await {
+                        Ok(s) => self.session = s,
+                        Err(e) => {
+                            self.message(false, "Could not open the local session.");
+                            return Err(e);
+                        }
+                    }
                 }
                 let r = self.control(a).await;
                 self.message(false, "");
@@ -202,7 +214,15 @@ impl<F: Fn(Update)> Host<F> {
             target(cursor, len, offset)
                 .ok_or(Error::Session("There is no such track in the queue."))
         };
-        let jump = |index| vec![Jump { index }, Play {}];
+        // A stopped output may belong to another app. Only a deliberate Play
+        // (including Play album) may replace that stream, never navigation.
+        let jump = |index| {
+            let mut commands = vec![Jump { index }];
+            if s.output.is_none() || s.transport == Transport::Playing {
+                commands.push(Play {});
+            }
+            commands
+        };
         let commands: Vec<Command> = match action {
             Control::Toggle if s.transport == Transport::Playing => vec![Pause {}],
             Control::Toggle => vec![Play {}],
@@ -245,7 +265,7 @@ impl<F: Fn(Update)> Host<F> {
                     track_ids: album.tracks.iter().map(|t| t.id.clone()).collect(),
                     index: None,
                 });
-                commands.extend(jump(i));
+                commands.extend([Jump { index: i }, Play {}]);
                 commands
             }
             _ => unreachable!(),

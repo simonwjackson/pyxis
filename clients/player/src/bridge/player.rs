@@ -158,10 +158,15 @@ fn show(app: &AppWindow, albums: &[Album], session: &Session) {
         .queue
         .iter()
         .skip(session.cursor.unwrap_or_default() + 1)
-        .filter_map(|id| {
-            let (album, track) = find(albums, id)?;
+        .map(|id| {
+            let Some((album, track)) = find(albums, id) else {
+                return QueueItem {
+                    title: "Unknown track".into(),
+                    ..Default::default()
+                };
+            };
             let (avail, place) = availability(&track.playable_format);
-            Some(QueueItem {
+            QueueItem {
                 title: track.title.as_str().into(),
                 artist: track.artist.as_str().into(),
                 duration: clock(track.duration_ms),
@@ -173,7 +178,7 @@ fn show(app: &AppWindow, albums: &[Album], session: &Session) {
                 tint: current.tint,
                 avail,
                 r#where: place,
-            })
+            }
         });
     p.set_up_next(model(next));
 

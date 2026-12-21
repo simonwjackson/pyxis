@@ -81,7 +81,7 @@ async fn remote_probe() {
         .with_env_filter("info,pyxis_player=debug")
         .try_init();
     let mut a = Player::start().await;
-    let b = Player::start().await;
+    let mut b = Player::start().await;
     let local = a.id.clone();
     let remote = b.id.clone();
     let album = a
@@ -100,6 +100,11 @@ async fn remote_probe() {
         s.transport == Transport::Playing
     })
     .await;
+    b.wait(
+        "remote clock",
+        |u| matches!(u,Update::Position(ms) if *ms>0),
+    )
+    .await;
     a.act(Control::Volume(37));
     a.state("remote volume", &remote, |s| s.volume == 37).await;
     a.act(Control::Toggle);
@@ -115,11 +120,13 @@ async fn remote_probe() {
         s.cursor == Some(1) && s.transport == Transport::Playing
     })
     .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
     a.act(Control::Previous);
     a.state("remote previous", &remote, |s| {
         s.cursor == Some(0) && s.transport == Transport::Playing
     })
     .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(a
         .client
         .own_session()
