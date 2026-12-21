@@ -25,13 +25,29 @@ pub(super) fn install(app: &AppWindow, view: Bridge, client: Client, albums: Arc
         let _ = tx.send(action);
     };
     let play = send.clone();
-    player.on_play_tracks(move |album, _, i| {
-        play(Control::Album(album.id.to_string(), i.max(0) as usize))
-    });
-    let play = send.clone();
-    player.on_play_album(move |album| play(Control::Album(album.id.to_string(), 0)));
-    let play = send.clone();
-    player.on_play_album_id(move |id| play(Control::Album(id.to_string(), 0)));
+    let window = app.as_weak();
+    let library = albums.clone();
+    let request = move |id: slint::SharedString, index: usize, from_row: bool| {
+        let Some(app) = window.upgrade() else {
+            return;
+        };
+        let search = from_row && app.global::<crate::Nav>().get_screen() == "search";
+        if search
+            || !library
+                .iter()
+                .any(|a| a.id == id.as_str() && index < a.tracks.len())
+        {
+            app.global::<Player>()
+                .set_playback_error("Only songs in your library play for now.".into());
+            return;
+        }
+        play(Control::Album(id.to_string(), index));
+    };
+    let tracks = request.clone();
+    player.on_play_tracks(move |album, _, i| tracks(album.id, i.max(0) as usize, true));
+    let album = request.clone();
+    player.on_play_album(move |a| album(a.id, 0, false));
+    player.on_play_album_id(move |id| request(id, 0, false));
     let play = send.clone();
     player.on_toggle_play(move || play(Control::Toggle));
     let play = send.clone();
