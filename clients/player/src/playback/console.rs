@@ -11,7 +11,9 @@ pub(super) enum Refresh {
 
 impl<F: Fn(Update)> Host<F> {
     pub(super) fn message(&self, busy: bool, text: &str) {
-        (self.notify)(Update::Message(busy, text.into()));
+        if self.sends.is_empty() {
+            (self.notify)(Update::Message(busy, text.into()));
+        }
     }
     fn list(&self) {
         (self.notify)(Update::Sessions(
@@ -133,7 +135,7 @@ impl<F: Fn(Update)> Host<F> {
         self.project();
         Ok(())
     }
-    async fn select(&mut self, id: String) -> Result<(), Error> {
+    pub(super) async fn select(&mut self, id: String) -> Result<(), Error> {
         if !id.is_empty() && !self.others.contains_key(&id) {
             return Err(Error::Session("This session no longer exists."));
         }
@@ -149,13 +151,18 @@ impl<F: Fn(Update)> Host<F> {
         Ok(())
     }
     async fn handoff(&mut self, from: String, to: String) -> Result<(), Error> {
+        if [&from, &to]
+            .into_iter()
+            .any(|id| self.others.get(id).is_some_and(|s| s.output.is_some()))
+        {
+            return Err(Error::Session(
+                "Choose Play phone’s music here on the speaker instead.",
+            ));
+        }
         if (from.is_empty() || to.is_empty()) && self.session.id.is_empty() {
             self.session = self.client.host().await?;
         }
-        if from.is_empty()
-            && self.audio.is_some()
-            && !self.others.get(&to).is_some_and(|s| s.output.is_some())
-        {
+        if from.is_empty() && self.audio.is_some() {
             self.report().await?;
         }
         let local = self.session.id.clone();
@@ -198,18 +205,20 @@ impl<F: Fn(Update)> Host<F> {
         } else {
             action
         };
-        self.message(
-            true,
-            if matches!(action, Control::Handoff(..)) {
-                "Moving music…"
-            } else {
-                ""
-            },
-        );
         let result = match action {
             Control::Select(id) => self.select(id).await,
-            Control::Handoff(from, to) => self.handoff(from, to).await,
-            a if !self.selected.is_empty() => self.remote(a).await,
+            _ if !self.sends.is_empty()
+                && (!self.selected.is_empty()
+                    || matches!(action, Control::PlayOnSpeaker(_) | Control::Handoff(..))) =>
+            {
+                return Ok(())
+            }
+            Control::Handoff(from, to) => {
+                self.message(true, "Moving music…");
+                self.handoff(from, to).await
+            }
+            Control::PlayOnSpeaker(id) => self.play_on_speaker(id),
+            a if !self.selected.is_empty() => self.remote(a),
             a => {
                 if self.session.id.is_empty() {
                     match self.client.host().await {
@@ -225,6 +234,10 @@ impl<F: Fn(Update)> Host<F> {
                 return r;
             }
         };
+        self.feedback(result);
+        Ok(())
+    }
+    pub(super) fn feedback(&self, result: Result<(), Error>) {
         if let Err(e) = result {
             self.message(
                 false,
@@ -239,9 +252,8 @@ impl<F: Fn(Update)> Host<F> {
         } else {
             self.message(false, "");
         }
-        Ok(())
     }
-    async fn remote(&mut self, action: Control) -> Result<(), Error> {
+    fn remote(&mut self, action: Control) -> Result<(), Error> {
         let s = self
             .others
             .get(&self.selected)
@@ -305,17 +317,6 @@ impl<F: Fn(Update)> Host<F> {
             }
             _ => unreachable!(),
         };
-        for command in commands {
-            let seek = if let Seek { position_ms } = &command {
-                Some(*position_ms)
-            } else {
-                None
-            };
-            self.client.send(&s.id, command).await?;
-            if let Some(pos) = seek {
-                self.pending_seek = Some((s.id.clone(), s.revision, pos));
-            }
-        }
-        Ok(())
+        self.dispatch(s.id.clone(), commands, None)
     }
 }

@@ -29,6 +29,8 @@ pub(super) fn install(app: &AppWindow, view: Bridge, client: Client, albums: Arc
     core.set_this_device_name(client.device_name.as_str().into());
     let select = send.clone();
     core.on_control_session(move |id| select(Control::Select(id.to_string())));
+    let speaker = send.clone();
+    core.on_play_on_speaker(move |id| speaker(Control::PlayOnSpeaker(id.to_string())));
     let handoff = send.clone();
     core.on_handoff(move |from, to| handoff(Control::Handoff(from.to_string(), to.to_string())));
     let volume = send.clone();

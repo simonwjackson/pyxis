@@ -16,6 +16,7 @@ const HEARTBEAT_MS: u32 = 20_000;
 
 pub enum Control {
     Select(String),
+    PlayOnSpeaker(String),
     Handoff(String, String),
     Volume(u8),
     Album(String, usize),
@@ -65,6 +66,7 @@ struct Host<F> {
     session: Session,
     others: std::collections::BTreeMap<String, Session>,
     selected: String,
+    sends: tokio::task::JoinSet<remote::Completion>,
     pending_seek: Option<(String, u64, u32)>,
     audio: Option<Audio>,
     stream: Option<(String, crate::core::Stream)>,
@@ -75,6 +77,24 @@ struct Host<F> {
     failed: usize,
 }
 impl<F: Fn(Update)> Host<F> {
+    fn new(client: Client, albums: Arc<Vec<Album>>, notify: F) -> Self {
+        Self {
+            client,
+            albums,
+            session: Session::default(),
+            others: Default::default(),
+            selected: String::new(),
+            sends: Default::default(),
+            pending_seek: None,
+            audio: None,
+            stream: None,
+            device: None,
+            played: 0,
+            last_report: 0,
+            notify,
+            failed: 0,
+        }
+    }
     async fn ensure_output(&mut self) -> bool {
         if self.device.as_ref().is_some_and(|d| !d.failed()) {
             return true;
@@ -208,7 +228,7 @@ impl<F: Fn(Update)> Host<F> {
                 }
                 (self.notify)(Update::Session(self.session.clone()));
             }
-            Control::Select(_) | Control::Handoff(..) => unreachable!(),
+            Control::Select(_) | Control::PlayOnSpeaker(_) | Control::Handoff(..) => unreachable!(),
             Control::Album(id, index) => {
                 let album = self
                     .albums
@@ -419,26 +439,16 @@ pub async fn run(
         rpc.realtime(commands).await;
     });
     let mut seen = std::collections::VecDeque::new();
-    let mut host = Host {
-        client,
-        albums,
-        session: Session::default(),
-        others: Default::default(),
-        selected: String::new(),
-        pending_seek: None,
-        audio: None,
-        stream: None,
-        device: None,
-        played: 0,
-        last_report: 0,
-        notify,
-        failed: 0,
-    };
+    let mut host = Host::new(client, albums, notify);
     host.refresh(console::Refresh::Launch).await?;
     let mut tick = tokio::time::interval(Duration::from_millis(125));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         let result = tokio::select! {
+            Some(done)=host.sends.join_next(), if !host.sends.is_empty()=>{
+                host.finish_send(done.unwrap_or(Err(Error::Defect))).await;
+                continue;
+            },
             action=input.recv()=>match action{Some(a)=>host.route(a).await,None=>break},
             Some(event)=directives.recv()=>{
                 let d=match event {
