@@ -1,5 +1,6 @@
 //! Pyxis player.
 mod adapters;
+mod audio;
 mod bridge;
 mod core;
 mod fixtures;

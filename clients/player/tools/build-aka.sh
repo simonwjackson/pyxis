@@ -25,7 +25,7 @@ cp target/debug/pyxis-player ~/pyxis-ui/bin/pyxis-player.new && mv -f ~/pyxis-ui
 cat > ~/pyxis-ui/bin/pyxis-player <<WRAP
 #!/usr/bin/env bash
 # Libraries winit and femtovg open at run time.
-export ALSA_PLUGIN_DIR=$pipewire/lib/alsa-lib
+export ALSA_PLUGIN_DIR=\${ALSA_PLUGIN_DIR:-$pipewire/lib/alsa-lib}
 export LD_LIBRARY_PATH=$libs\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}
 exec \$HOME/pyxis-ui/bin/pyxis-player.bin "\$@"
 WRAP
