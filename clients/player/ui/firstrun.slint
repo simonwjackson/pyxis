@@ -1,0 +1,179 @@
+// First run: the address of the core, then, when the core has several accounts, a
+// pairing code. Shown over the whole window until Core.connection is `ready`.
+import { Theme } from "tokens.slint";
+import { Icon } from "icons.slint";
+import { Plan } from "plan.slint";
+import { PillButton } from "components.slint";
+import { Core, Connection } from "core.slint";
+
+// A labelled one-line field, in the search box's shape.
+export component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <bool> enabled: true;
+    in property <InputType> kind: InputType.text;
+    in-out property <string> text <=> input.text;
+    callback accepted;
+    spacing: 8px;
+    Text { text: root.label; font-size: Theme.t-sm; font-weight: 600; color: Theme.ash; }
+    Rectangle {
+        height: 48px;
+        border-radius: 24px;
+        background: input.has-focus ? Theme.raised-hi : Theme.raised;
+        border-width: input.has-focus ? 1px : 0;
+        border-color: Theme.ash;
+        input := TextInput {
+            x: 20px;
+            width: parent.width - 40px;
+            enabled: root.enabled;
+            font-size: Theme.t-md;
+            color: root.enabled ? Theme.bone : Theme.ash;
+            vertical-alignment: center;
+            single-line: true;
+            input-type: root.kind;
+            accepted => { root.accepted(); }
+        }
+        if input.text == "": Text {
+            x: 20px;
+            text: root.placeholder;
+            font-size: Theme.t-md;
+            color: Theme.smoke;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// What went wrong, in plain words, in the search failure note's shape.
+component Problem inherits Rectangle {
+    in property <string> text;
+    height: lay.preferred-height;
+    border-radius: Theme.r-card;
+    border-width: 1px;
+    border-color: Theme.line;
+    lay := HorizontalLayout {
+        padding: 12px;
+        padding-left: 16px;
+        spacing: 12px;
+        Icon { name: "alert"; size: 20px; color: Theme.bone; }
+        Text {
+            text: root.text;
+            font-size: Theme.t-sm;
+            color: Theme.bone;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+export component FirstRunScreen inherits Rectangle {
+    property <Connection> c: Core.connection;
+    property <bool> pairing: root.c == Connection.needs-pairing-code;
+    property <bool> busy: root.c == Connection.connecting;
+    property <bool> failed: root.c == Connection.unreachable || root.c == Connection.error;
+    property <length> pad: Plan.pad(root.width);
+    property <length> w: min(440px, root.width - 2 * root.pad);
+    // The form sits a third of the way down when there is room, never above the inset.
+    property <length> top: max(Plan.inset-top(root.width, root.height) + 24px, (root.height - col.preferred-height) / 3);
+    background: Theme.canvas;
+
+    // The typed address starts as the saved one, so a retry needs no retyping.
+    property <string> address: Core.core-address;
+    property <string> code;
+    function connect() { if (root.address != "") { Core.connect(root.address); } }
+    function sign-in() { if (root.code != "") { Core.submit-pairing-code(root.code); } }
+
+    Flickable {
+        content-height: col.preferred-height + root.top + 32px;
+        col := VerticalLayout {
+            x: (root.width - root.w) / 2;
+            y: root.top;
+            width: root.w;
+            height: self.preferred-height;
+            spacing: 24px;
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.pairing ? "Enter a pairing code" : "Connect to Pyxis";
+                    font-size: Theme.t-2xl;
+                    font-weight: 700;
+                    color: Theme.bone;
+                    letter-spacing: -0.5px;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.pairing
+                        ? Core.core-address + " has more than one account. On a device that is already signed in, open Settings, choose Pair a new device, and type the code here."
+                        : "Type the address of the computer that runs your Pyxis core. You only do this once.";
+                    font-size: Theme.t-md;
+                    color: Theme.ash;
+                    wrap: word-wrap;
+                }
+            }
+
+            if !root.pairing: VerticalLayout {
+                spacing: 24px;
+                Field {
+                    label: "Core address";
+                    placeholder: "unzen:8080";
+                    text <=> root.address;
+                    enabled: !root.busy;
+                    accepted => { root.connect(); }
+                }
+                if root.failed: Problem {
+                    text: root.c == Connection.unreachable
+                        ? "Can't reach " + Core.core-address + "." + (Core.connection-message != "" ? " " + Core.connection-message : " Check the address and that the core is running.")
+                        : (Core.connection-message != "" ? Core.connection-message : "The core at " + Core.core-address + " refused the connection.");
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    PillButton {
+                        text: root.busy ? "Connecting" : root.c == Connection.unreachable ? "Try again" : "Connect";
+                        primary: true;
+                        h: 44px;
+                        enabled: !root.busy && root.address != "";
+                        clicked => { root.connect(); }
+                    }
+                    if root.busy: Text {
+                        text: "Reaching " + Core.core-address;
+                        font-size: Theme.t-sm;
+                        color: Theme.ash;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+
+            if root.pairing: VerticalLayout {
+                spacing: 24px;
+                Field {
+                    label: "Pairing code";
+                    text <=> root.code;
+                    placeholder: "6 digits";
+                    kind: InputType.number;
+                    accepted => { root.sign-in(); }
+                }
+                // A rejected code keeps this step and says why.
+                if Core.connection-message != "": Problem { text: Core.connection-message; }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    PillButton {
+                        text: "Sign in";
+                        primary: true;
+                        h: 44px;
+                        enabled: root.code != "";
+                        clicked => { root.sign-in(); }
+                    }
+                    PillButton {
+                        text: "Use another address";
+                        h: 44px;
+                        clicked => { Core.forget-core(); }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -28,6 +28,7 @@ import { Track } from "types.slint";
 import { LibraryView } from "library.slint";
 import { Found } from "search-fixtures.slint";
 import { Core, Connection, Load, Feed } from "core.slint";
+import { FirstRunScreen } from "firstrun.slint";
 export { Nav, Player, Mock, Library, Album, Avail, QueueItem, Tracks, Track, LibraryView, Core, Connection, Load, Feed }
 
 export component AppWindow inherits Window {
@@ -49,6 +50,10 @@ export component AppWindow inherits Window {
     in-out property <bool> reorder <=> Player.reordering;
     in-out property <string> query <=> Found.query;
     in-out property <string> back <=> Nav.back;
+    in-out property <bool> fixtures <=> Core.use-fixtures;
+    in-out property <Connection> connection <=> Core.connection;
+    in-out property <string> connection-message <=> Core.connection-message;
+    in-out property <string> core-address <=> Core.core-address;
 
     property <NavMode> nav: Plan.nav(self.width, self.height);
     property <BarMode> bar: Plan.bar(self.width, self.height);
@@ -167,5 +172,11 @@ export component AppWindow inherits Window {
         mode: root.bar;
         x: root.width - self.width - 12px;
         y: root.height - root.bar-h - self.height - 8px;
+    }
+
+    // Until the player has a core, the first-run screen takes the whole window.
+    if !Core.use-fixtures && Core.connection != Connection.ready: FirstRunScreen {
+        width: root.width;
+        height: root.height;
     }
 }

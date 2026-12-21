@@ -35,7 +35,8 @@ export global Core {
 
     // Connection and sign-in.
     in-out property <Connection> connection: Connection.no-core;
-    // Plain words for `unreachable` and `error`; empty otherwise.
+    // Plain words for `unreachable` and `error`. In `needs-pairing-code`, why the last
+    // code failed ("That code has expired."); the pairing step stays. Empty otherwise.
     in-out property <string> connection-message;
     // The saved address, as the person typed it ("unzen:8080", "http://10.0.0.5:7700").
     in-out property <string> core-address;
