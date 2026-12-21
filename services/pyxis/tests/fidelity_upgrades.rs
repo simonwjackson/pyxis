@@ -20,6 +20,41 @@ use pyxis::rpc::contract::{
 use pyxis::rpc::dispatch;
 use pyxis::sessions::Sessions;
 
+// All tests in this binary share tracing's callsite cache. Install one subscriber
+// before any upgrade can register a callsite, but keep each test's bytes separate.
+thread_local! {
+    static TRACE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+struct TestTrace;
+
+impl std::io::Write for TestTrace {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        TRACE.with_borrow_mut(|trace| trace.extend_from_slice(bytes));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn install_trace() {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(|| TestTrace)
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).unwrap();
+    });
+    TRACE.with_borrow_mut(Vec::clear);
+}
+
+fn take_trace() -> String {
+    String::from_utf8(TRACE.take()).unwrap()
+}
+
 struct FixedProbe {
     audio: ProbedAudio,
 }
@@ -89,6 +124,7 @@ fn setup_with_probe(
     PathBuf,
     String,
 ) {
+    install_trace();
     let dir = tempfile::tempdir().expect("temp dir");
     let store = Store::open(dir.path()).expect("store");
     Accounts::open(store.clone()).expect("accounts");
@@ -329,20 +365,24 @@ fn duration_tie_reports_conflict_without_downloading_or_exposing_provider_data()
         "private-a|Boards of Canada|Ready Lets Go|Geogaddi|59000|flac|true|900|44100|13|true|0\n",
         "private-b|Boards of Canada|Ready Lets Go|Geogaddi|60000|mp3|false|320|44100|13|true|0"
     );
-    let (dir, _store, _media, upgrader, log, track_id) = setup(candidates);
-    let trace = dir.path().join("trace");
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_writer(std::fs::File::create(&trace).unwrap())
-        .finish();
-    let result = tracing::subscriber::with_default(subscriber, || upgrader.run_once(Utc::now()));
+    let (_dir, _store, _media, upgrader, log, track_id) = setup(candidates);
+    // Another test can emit the same event first. Neither trace may leak into the other.
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let (_dir, _, _, other, _, _) = setup(candidates);
+            other.run_once(Utc::now()).unwrap();
+            assert!(take_trace().contains("duration_diff=true"));
+        });
+    });
+    assert!(!take_trace().contains("duration_diff=true"));
+    let result = upgrader.run_once(Utc::now());
     assert!(
         matches!(result.unwrap(), UpgradeRun::Rejected { code, .. } if code == "match.ambiguous")
     );
     assert!(!std::fs::read_to_string(log)
         .unwrap()
         .contains("upgrade.download|"));
-    let report = std::fs::read_to_string(trace).unwrap();
+    let report = take_trace();
     assert!(report.contains(&track_id));
     assert!(report.contains("tied=2"));
     assert!(report.contains("duration_diff=true"));
@@ -371,15 +411,10 @@ fn normalized_tie_selects_lossless_with_the_same_guest_set() {
         "a|Boards of Canada ft. Eva, A-B|Ready Lets Go|Geogaddi|59000|mp3|false|320|44100|99|true|0\n",
         "b|BOARDS OF CANADA featuring A B & EVA|Ready, Lets Go!|GEOGADDI|59000|flac|true|900|44100|13|false|2"
     );
-    let (dir, _store, _media, upgrader, _log, _track_id) = setup(candidates);
-    let trace = dir.path().join("trace");
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_writer(std::fs::File::create(&trace).unwrap())
-        .finish();
-    let result = tracing::subscriber::with_default(subscriber, || upgrader.run_once(Utc::now()));
+    let (_dir, _store, _media, upgrader, _log, _track_id) = setup(candidates);
+    let result = upgrader.run_once(Utc::now());
     assert!(matches!(result.unwrap(), UpgradeRun::Upgraded { .. }));
-    let report = std::fs::read_to_string(trace).unwrap();
+    let report = take_trace();
     assert!(report.contains("guests_diff=false"));
     assert!(report.contains("rule=normalized_identity"));
 }
