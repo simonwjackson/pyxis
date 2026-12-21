@@ -5,6 +5,7 @@
 /// keeps everything local (albums, pins, offline media, receipts, every queued write) and
 /// changes only the credentials, the default origin and the album baseline.
 
+import { createWorkerRpc } from "../rpc/client"
 import { applyRemoteAlbums } from "./album-rows"
 import {
   SETTINGS_ROW_ID,
@@ -17,6 +18,18 @@ import {
 
 export const OTHER_ACCOUNT = "this core serves another federated account; nothing was applied"
 
+export type Destination = (grant: WorkerCoreGrant) => Promise<WorkerLibrarySnapshot>
+
+const destinationSnapshot: Destination = async (grant) => {
+  const rpc = createWorkerRpc({ origin: grant.origin, token: grant.bearerToken })
+  if (!rpc.librarySnapshot) throw new Error(OTHER_ACCOUNT)
+  return rpc.librarySnapshot()
+}
+
+export function verifyBinding(expected: string, snapshot: WorkerLibrarySnapshot): void {
+  if (!expected || expected !== snapshot.federatedAccount) throw new Error(OTHER_ACCOUNT)
+}
+
 /// Apply one pull from the bound core. The first pull after a switch replaces differing
 /// content whatever its revision, then the baseline ends.
 export async function applyLibrarySnapshot(
@@ -26,13 +39,7 @@ export async function applyLibrarySnapshot(
   write: (patch: Omit<Partial<WorkerSettings>, "id">) => Promise<WorkerSettings>,
 ): Promise<number> {
   const remote = snapshot.federatedAccount
-  if (
-    remote !== undefined &&
-    settings.federatedAccount !== undefined &&
-    remote !== settings.federatedAccount
-  ) {
-    throw new Error(OTHER_ACCOUNT)
-  }
+  if (settings.federatedAccount !== undefined) verifyBinding(settings.federatedAccount, snapshot)
   const count = await applyRemoteAlbums(
     engine,
     snapshot.albums,
@@ -63,6 +70,7 @@ export async function rebindSettings(
   engine: WorkerEngine,
   current: WorkerSettings,
   grant: WorkerCoreGrant,
+  destination: Destination = destinationSnapshot,
 ): Promise<WorkerSettings> {
   if (grant.deviceId !== undefined) {
     const foreign = (await engine.outbox.all())
@@ -74,6 +82,8 @@ export async function rebindSettings(
       )
     }
   }
+  if (!current.federatedAccount) throw new Error(OTHER_ACCOUNT)
+  verifyBinding(current.federatedAccount, await destination(grant))
   // Cursors and list reservations name the old core and cannot cross the switch.
   const { resumeToken: _resume, sessionListToken: _list, bearerToken: _token, ...kept } = current
   const next: WorkerSettings = {

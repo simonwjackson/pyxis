@@ -36,6 +36,7 @@ function session(id: string, overrides: Partial<RpcSession> = {}): RpcSession {
 /// A core that lists `listed`, of which `views` are peer views hosted by another core.
 function core(state: { listed: RpcSession[]; views: RpcSession[] }): WorkerRpc {
   return {
+    librarySnapshot: async () => ({ albums: [], retired: [], federatedAccount: "shared" }),
     listAlbums: async () => [],
     listSessions: async () => state.listed,
     listPeerSessions: async (): Promise<readonly RpcPeerSession[]> =>
@@ -50,8 +51,16 @@ function core(state: { listed: RpcSession[]; views: RpcSession[] }): WorkerRpc {
 }
 
 async function cached(): Promise<Awaited<ReturnType<typeof openWorkerDatabase>>> {
-  const store = await openWorkerDatabase({ engine: createMemoryEngine() })
-  await store.writeSettings({ deviceId: "device-1", bearerToken: "token-a", accountId: "acct" })
+  const store = await openWorkerDatabase({
+    engine: createMemoryEngine(),
+    destination: async () => ({ albums: [], retired: [], federatedAccount: "shared" }),
+  })
+  await store.writeSettings({
+    federatedAccount: "shared",
+    deviceId: "device-1",
+    bearerToken: "token-a",
+    accountId: "acct",
+  })
   return store
 }
 

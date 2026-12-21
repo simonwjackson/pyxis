@@ -94,7 +94,10 @@ describe("the stream fence follows rebindCore", () => {
   test("old credentials stop and the survivor's stream without a reload", async () => {
     const fence = new StreamFence(memoryCaches(), STATE_URL)
     installServiceWorker(fence)
-    const database = await openWorkerDatabase({ engine: createMemoryEngine() })
+    const database = await openWorkerDatabase({
+      engine: createMemoryEngine(),
+      destination: async () => ({ albums: [], retired: [], federatedAccount: "shared" }),
+    })
     const client = createWorkerClient(new InProcessWorker(database))
 
     const bound = await client.writeSettings({
@@ -106,6 +109,7 @@ describe("the stream fence follows rebindCore", () => {
       deviceName: "phone",
       bearerToken: "pyx_dev_a",
     })
+    await database.writeSettings({ federatedAccount: "shared" })
     const first = bound.streamEpoch ?? 0
     // Playback on core A authorizes its stream credentials at the current epoch.
     await fence.handle({

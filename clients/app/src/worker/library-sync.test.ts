@@ -76,7 +76,10 @@ async function database(
   albums: WorkerAlbum[] = [],
   entries: WorkerOutboxEntry[] = [],
 ): Promise<WorkerDatabase> {
-  const store = await openWorkerDatabase({ engine: createMemoryEngine() })
+  const store = await openWorkerDatabase({
+    engine: createMemoryEngine(),
+    destination: async () => ({ albums: [], retired: [], federatedAccount: "shared" }),
+  })
   await store.writeSettings({
     deviceId: "device-a",
     accountId: "local-a",
@@ -264,6 +267,7 @@ describe("switching to a surviving core", () => {
       pin: await store.offlinePin("a"),
     }
 
+    await store.writeSettings({ federatedAccount: "shared" })
     const settings = await store.rebindCore(GRANT)
     expect(settings).toMatchObject({
       accountId: "local-b",
@@ -276,7 +280,11 @@ describe("switching to a surviving core", () => {
     // The survivor's first pull may carry a lower revision: it is another core's number.
     const report = await sync(
       store,
-      core({ albums: [album("a", 1, ["t1"], "Survivor")], retired: [] }),
+      core({
+        albums: [album("a", 1, ["t1"], "Survivor")],
+        retired: [],
+        federatedAccount: "shared",
+      }),
     )
     expect((await store.album("a"))?.title).toBe("Survivor")
     expect(await store.offlinePin("a")).toEqual(before.pin)
@@ -296,6 +304,8 @@ describe("switching to a surviving core", () => {
       "continue as that device",
     )
     expect((await store.settings()).accountId).toBe("local-a")
+    await expect(store.rebindCore(GRANT)).rejects.toThrow(OTHER_ACCOUNT)
+    await store.writeSettings({ federatedAccount: "shared" })
     const { deviceId: _device, ...apiToken } = GRANT
     await expect(store.rebindCore(apiToken)).resolves.toMatchObject({ accountId: "local-b" })
   })

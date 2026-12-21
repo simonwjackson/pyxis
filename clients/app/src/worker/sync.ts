@@ -10,6 +10,7 @@ import type {
   WorkerSettlementAction,
   WorkerSettlementResult,
 } from "./contract"
+import { verifyBinding } from "./core-binding"
 import { listenRejection, pullLibrary } from "./library-sync"
 import { submitListens } from "./listen-sync"
 import { hasRetiredSessionIntent, RETIRED_SESSION_INTENT_BLOCKER } from "./retired-session-intent"
@@ -39,9 +40,31 @@ export async function sync(
   rpc: WorkerRpc,
   scope: SyncScope = "all",
 ): Promise<SyncReport> {
+  // Verify before even reserving a session list. Full sync reuses the proof (D131).
+  const expected = (await database.settings()).federatedAccount
+  let verified: WorkerLibrarySnapshot | undefined
+  if (expected !== undefined) {
+    try {
+      verified = await pullLibrary(rpc)
+      verifyBinding(expected, verified)
+    } catch (cause) {
+      const error = rpcFailure(cause)
+      return {
+        pulled: 0,
+        pushed: 0,
+        dropped: [],
+        deferred: (await database.outbox()).length,
+        offline: error.retryable,
+        authRequired: error.auth,
+        albumPullFailed: scope === "all",
+        sessionPullFailed: true,
+        ...(error.retryable || error.auth ? {} : { failure: error.message }),
+      }
+    }
+  }
   const skippedAlbums: DomainPull<RemoteAlbums> = { count: 0, offline: false, authRequired: false }
   const [albums, sessions] = await Promise.all([
-    scope === "all" ? pullAlbums(database, rpc) : skippedAlbums,
+    scope === "all" ? pullAlbums(database, rpc, verified) : skippedAlbums,
     pullSessions(database, rpc),
   ])
   const failure = [albums.failure, sessions.failure]
@@ -84,10 +107,11 @@ interface DomainPull<T> {
 async function pullAlbums(
   database: WorkerDatabase,
   rpc: WorkerRpc,
+  verified?: WorkerLibrarySnapshot,
 ): Promise<DomainPull<RemoteAlbums>> {
   let snapshot: WorkerLibrarySnapshot
   try {
-    snapshot = await pullLibrary(rpc)
+    snapshot = verified ?? (await pullLibrary(rpc))
   } catch (cause) {
     return pullFailure(cause)
   }

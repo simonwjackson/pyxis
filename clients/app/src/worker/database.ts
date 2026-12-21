@@ -55,6 +55,7 @@ import { settleOutbox } from "./sync-settlement"
 export { createMemoryEngine }
 
 export interface OpenOptions {
+  readonly destination?: coreBinding.Destination
   readonly engine: WorkerEngine
   readonly version?: number
   readonly migrations?: WorkerMigrations
@@ -115,12 +116,16 @@ export async function openWorkerDatabase(options: OpenOptions): Promise<WorkerDa
       }
       const memory = createMemoryEngine()
       await memory.meta.upsert({ id: SCHEMA_ROW_ID, version })
-      return new LocalWorkerDatabase(memory, {
-        reason: "reset",
-        ...(fromVersion === undefined ? {} : { fromVersion }),
-        version,
-        ephemeral: true,
-      })
+      return new LocalWorkerDatabase(
+        memory,
+        {
+          reason: "reset",
+          ...(fromVersion === undefined ? {} : { fromVersion }),
+          version,
+          ephemeral: true,
+        },
+        options.destination,
+      )
     }
   }
 
@@ -129,7 +134,7 @@ export async function openWorkerDatabase(options: OpenOptions): Promise<WorkerDa
     ...(fromVersion === undefined ? {} : { fromVersion }),
     version,
   }
-  return new LocalWorkerDatabase(engine, report)
+  return new LocalWorkerDatabase(engine, report, options.destination)
 }
 
 async function migrate(
@@ -214,6 +219,7 @@ class LocalWorkerDatabase implements WorkerDatabase {
   constructor(
     private readonly engine: WorkerEngine,
     readonly report: WorkerOpenReport,
+    private readonly destination?: coreBinding.Destination,
   ) {
     this.sessionRows = new SessionRows(engine)
   }
@@ -278,6 +284,9 @@ class LocalWorkerDatabase implements WorkerDatabase {
       }
       // A realtime cursor is scoped to the old account and cannot cross the boundary.
       const {
+        coreOrigin: _origin,
+        federatedAccount: _binding,
+        albumBaseline: _baseline,
         resumeToken: _resumeToken,
         sessionListToken: _sessionListToken,
         syncNotices: _syncNotices,
@@ -319,7 +328,9 @@ class LocalWorkerDatabase implements WorkerDatabase {
   rebindCore(grant: WorkerCoreGrant): Promise<WorkerSettings> {
     const request = this.settingsMutation
       .catch(() => undefined)
-      .then(async () => coreBinding.rebindSettings(this.engine, await this.settings(), grant))
+      .then(async () =>
+        coreBinding.rebindSettings(this.engine, await this.settings(), grant, this.destination),
+      )
     this.settingsMutation = request.then(
       () => undefined,
       () => undefined,
