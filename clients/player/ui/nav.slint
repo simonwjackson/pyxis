@@ -2,7 +2,7 @@
 import { Theme } from "tokens.slint";
 import { Plan } from "plan.slint";
 import { Icon } from "icons.slint";
-import { Nav } from "state.slint";
+import { Nav, Player } from "state.slint";
 import { Library } from "fixtures.slint";
 import { More } from "more-fixtures.slint";
 import { PlaylistView } from "playlist-parts.slint";
@@ -25,6 +25,17 @@ export global Dests {
     }
 }
 
+// The selected destination, in every nav shape: no container, just a short bar in the
+// sounding album's colour (bone when nothing plays). The item's text and icon go bone.
+// Place it at the item's edge; `across` lays it horizontally (dock, top tabs).
+export component SelectMark inherits Rectangle {
+    in property <bool> across: true;
+    width: root.across ? 20px : 3px;
+    height: root.across ? 3px : 18px;
+    border-radius: 1.5px;
+    background: Player.active ? Player.album.tint.brighter(0.1) : Theme.bone;
+}
+
 component Wordmark inherits HorizontalLayout {
     Text {
         text: "Pyxis";
@@ -43,8 +54,9 @@ component SideItem inherits Rectangle {
     in property <length> icon-size: 22px;
     callback clicked;
     height: 40px;
-    border-radius: Theme.r-card;
-    background: root.selected ? Theme.raised : (touch.pressed || (Plan.pointer && touch.has-hover)) ? Theme.panel.brighter(0.15) : transparent;
+    property <bool> hot: touch.pressed || (Plan.pointer && touch.has-hover);
+    // At the sidebar's own edge, so the mark sits in the gutter, clear of the icon.
+    if root.selected: SelectMark { across: false; x: -16px; y: (parent.height - self.height) / 2; }
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
@@ -52,13 +64,13 @@ component SideItem inherits Rectangle {
         if root.icon != "": Icon {
             name: root.icon;
             size: root.icon-size;
-            color: root.selected ? Theme.bone : Theme.ash;
+            color: root.selected || root.hot ? Theme.bone : Theme.ash;
         }
         Text {
             text: root.label;
             font-size: Theme.t-md;
-            font-weight: root.selected ? 600 : 500;
-            color: root.selected ? Theme.bone : Theme.ash;
+            font-weight: 600;
+            color: root.selected || root.hot ? Theme.bone : Theme.ash;
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
@@ -144,22 +156,20 @@ export component Rail inherits Rectangle {
         for d in Dests.all: Rectangle {
             height: 60px;
             property <bool> sel: Dests.current(Nav.screen) == d.id;
+            property <bool> hot: ta.pressed || (Plan.pointer && ta.has-hover);
+            if sel: SelectMark { across: false; x: 0; y: (parent.height - self.height) / 2; }
             VerticalLayout {
                 alignment: center;
                 spacing: 4px;
-                Rectangle {
-                    width: 52px;
-                    height: 30px;
-                    x: (parent.width - self.width) / 2;
-                    border-radius: 15px;
-                    background: sel ? Theme.raised : (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.panel.brighter(0.15) : transparent;
-                    Icon { name: d.icon; size: 22px; color: sel ? Theme.bone : Theme.ash; }
+                HorizontalLayout {
+                    alignment: center;
+                    Icon { name: d.icon; size: 22px; color: sel || hot ? Theme.bone : Theme.ash; }
                 }
                 Text {
                     text: d.label;
                     font-size: Theme.t-xs;
-                    font-weight: sel ? 600 : 500;
-                    color: sel ? Theme.bone : Theme.ash;
+                    font-weight: 600;
+                    color: sel || hot ? Theme.bone : Theme.ash;
                     horizontal-alignment: center;
                 }
             }
@@ -188,23 +198,18 @@ export component TopTabs inherits Rectangle {
                 spacing: 8px;
                 Rectangle {
                     width: 20px;
-                    Icon { name: d.icon; size: 20px; color: sel ? Theme.bone : Theme.ash; }
+                    Icon { name: d.icon; size: 20px; color: sel || hot ? Theme.bone : Theme.ash; }
                 }
                 Text {
                     text: d.label;
                     font-size: Theme.t-md;
-                    font-weight: sel ? 600 : 500;
-                    color: sel ? Theme.bone : Theme.ash;
+                    font-weight: 600;
+                    color: sel || hot ? Theme.bone : Theme.ash;
                     vertical-alignment: center;
                 }
             }
-            Rectangle {
-                y: 9px;
-                height: parent.height - 18px;
-                z: -1;
-                border-radius: self.height / 2;
-                background: sel ? Theme.raised : (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.panel.brighter(0.15) : transparent;
-            }
+            property <bool> hot: ta.pressed || (Plan.pointer && ta.has-hover);
+            if sel: SelectMark { x: (parent.width - self.width) / 2; y: parent.height - self.height; }
             ta := TouchArea { clicked => { Nav.go(d.id); } }
         }
         Rectangle { horizontal-stretch: 1; }

@@ -6,7 +6,7 @@ import { Icon } from "icons.slint";
 import { Cover } from "components.slint";
 import { Plan } from "plan.slint";
 import { Nav, Player } from "state.slint";
-import { Dests } from "nav.slint";
+import { Dests, SelectMark } from "nav.slint";
 
 component MiniPlayer inherits Rectangle {
     property <color> tint: Player.active ? Player.album.tint : Theme.smoke;
@@ -100,33 +100,35 @@ component MiniPlayer inherits Rectangle {
     }
 }
 
+// A tab: no container. The selected one goes bone, with the short album-coloured mark
+// along the cell's top edge, as every nav shape marks its selection.
 component Tab inherits Rectangle {
     in property <string> label;
     in property <string> icon;
     in property <bool> selected;
     callback clicked;
+    property <bool> hot: ta.pressed || (Plan.pointer && ta.has-hover);
     ta := TouchArea { clicked => { root.clicked(); } }
-    // Pill and label as one block, centred in the cell's height.
+    if root.selected: SelectMark { x: (parent.width - self.width) / 2; y: 0; }
     VerticalLayout {
         alignment: center;
         spacing: 4px;
-        padding-top: 6px;
+        padding-top: 4px;
         padding-bottom: 6px;
         HorizontalLayout {
             alignment: center;
-            Rectangle {
-                width: 56px;
-                height: 30px;
-                border-radius: 15px;
-                background: root.selected ? Theme.bone.with-alpha(0.14) : (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.bone.with-alpha(0.08) : transparent;
-                animate background { duration: 150ms; }
-                Icon { name: root.icon; size: 24px; weight: root.selected ? 2px : 1.75px; color: root.selected ? Theme.bone : Theme.ash; }
+            Icon {
+                name: root.icon;
+                size: 24px;
+                weight: root.selected ? 2px : 1.75px;
+                color: root.selected || root.hot ? Theme.bone : Theme.ash;
             }
         }
         Text {
             text: root.label;
             font-size: Theme.t-xs;
-            font-weight: root.selected ? 700 : 500;
+            // Same weight both ways, so the label never jumps; colour carries the state.
+            font-weight: 600;
             color: root.selected ? Theme.bone : Theme.ash;
             horizontal-alignment: center;
         }
@@ -139,8 +141,19 @@ export component Dock inherits Rectangle {
     in property <length> inset-bottom;
     in property <bool> show-mini: true;
     property <color> tint: Player.active ? Player.album.tint : Theme.panel;
-    // One surface: the panel tone with the sounding album's tint mixed in.
-    background: Theme.panel.mix(root.tint, 0.88);
+    // A neutral panel; the album's light only behind the mini-player, and a hairline
+    // between the player and the tabs.
+    background: Theme.panel;
+    if Player.active && root.show-mini: Rectangle {
+        y: 0;
+        height: root.mini-h;
+        background: @linear-gradient(180deg, root.tint.with-alpha(0.16) 0%, root.tint.with-alpha(0.06) 100%);
+    }
+    if root.show-mini: Rectangle {
+        y: root.mini-h;
+        height: 1px;
+        background: Theme.bone.with-alpha(0.07);
+    }
     if root.show-mini: MiniPlayer { y: 0; height: root.mini-h; }
     // Five equal cells across the full width.
     property <length> cell: root.width / Dests.all.length;
