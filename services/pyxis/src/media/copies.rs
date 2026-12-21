@@ -354,11 +354,11 @@ pub(super) fn set_permission(
     record.revision += 1;
     record.updated_by = updated_by.into();
     record.updated_at = now();
-    local
-        .put_record(account, &record)
+    let file_row = crate::db::store::Store::write(schema::MEDIA_FILES, id.to_string(), &record)
+        .map_err(MediaStoreError::from)
         .map_err(MediaError::from)?;
     candidates
-        .set_replication(account, id, now_replication, updated_by)
+        .set_replication(account, id, file_row, now_replication, updated_by)
         .map_err(MediaError::from)?;
     Ok(now_replication)
 }

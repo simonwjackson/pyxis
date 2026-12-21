@@ -98,7 +98,9 @@ fn classify_account(
     let rows: Vec<MediaFileRecord> = store
         .list::<MediaFileRecord>(schema::MEDIA_FILES, account)?
         .into_iter()
-        .filter(|r| r.provenance.is_none() && r.provenance_evidence.is_none())
+        .filter(|r| {
+            r.provenance.is_none() && r.provenance_evidence.is_none() && r.replication.is_none()
+        })
         .collect();
     if rows.is_empty() {
         return Ok(());

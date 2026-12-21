@@ -475,19 +475,25 @@ impl CandidateRepository {
         &self,
         account: &AccountId,
         media_file_id: &str,
+        file_row: StoreWrite,
         replication: Replication,
         updated_by: &str,
     ) -> Result<(), CandidateError> {
         let _guard = self.mutation.lock().expect("candidate mutation poisoned");
+        let mut writes = vec![file_row];
         for candidate in self.list(account)? {
             if matches!(&candidate.location, CandidateLocation::Local { media_file_id: id } if id == media_file_id)
             {
                 let mut record = candidate_record(&candidate, updated_by);
                 record.replication = Some(replication);
-                self.store
-                    .put(schema::TRACK_CANDIDATES, account, &candidate.id, &record)?;
+                writes.push(Store::write(
+                    schema::TRACK_CANDIDATES,
+                    candidate.id,
+                    &record,
+                )?);
             }
         }
+        self.store.put_mixed_batch(account, &writes)?;
         Ok(())
     }
 
