@@ -1,6 +1,6 @@
 /// The rollback trial: upgrade a copy and write to it, keep those writes as a recovery
-/// file, restore the pre-upgrade copy under the deployed binary, replay the writes twice,
-/// then upgrade the restored copy again.
+/// file, and test the deployed binary on that store. Then restore the pre-upgrade copy,
+/// replay the writes twice under the deployed binary and upgrade the copy again.
 
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -174,6 +174,39 @@ const ids = (store: Collections, name: string) => new Set(Object.keys(store[name
 const added = (before: Collections, after: Collections, name: string) =>
   [...ids(after, name)].filter((id) => !ids(before, name).has(id))
 
+/// No restore between binaries. Check the old binary can read the upgraded journal,
+/// commit a playlist and serve it on a second start with the same device token.
+async function inPlace(data: string, bins: Binaries, writes: Writes) {
+  const deployed = trialCore("rollback-in-place", bins.deployed, data, bins)
+  deployed.start()
+  try {
+    const readyMs = await deployed.ready(120_000, false)
+    const tokens = await grant(deployed)
+    const held = await journal(deployed, tokens.api)
+    const kept = new Set(held.map(canonical))
+    if (!writes.listens.length || !writes.listens.every((entry) => kept.has(canonical(entry)))) {
+      throw new Error("in-place rollback lost upgraded listens")
+    }
+    const created = (await deployed.must(
+      "library.playlist.create",
+      { title: "in-place rollback", trackIds: writes.playlist?.created ?? [] },
+      tokens.device,
+    )) as { id: string }
+    await deployed.stop()
+    deployed.start()
+    const reopenedMs = await deployed.ready(120_000, false)
+    const lists = (await deployed.must("library.playlists.list", {}, tokens.device)) as {
+      id: string
+    }[]
+    if (!lists.some((item) => item.id === created.id)) {
+      throw new Error("in-place rollback lost its playlist on reopen")
+    }
+    return { readyMs, reopenedMs, listensKept: writes.listens.length, playlistKept: true }
+  } finally {
+    await deployed.stop()
+  }
+}
+
 export async function rollback({ source, work, bins, pre, log }: Args) {
   log("rollback: upgrade a copy and write to it")
   const upgradedData = freshCopy(source, work, "rollback-upgraded")
@@ -187,6 +220,9 @@ export async function rollback({ source, work, bins, pre, log }: Args) {
   // The recovery file: what changed after the upgrade, kept beside the upgraded copy.
   const recovery = join(work, "rollback-upgraded", "post-upgrade-writes.json")
   writeFileSync(recovery, JSON.stringify(writes, null, 2), { mode: 0o600 })
+
+  log("rollback: deployed binary writes and reopens the upgraded copy in place")
+  const inPlaceResult = await inPlace(upgradedData, bins, writes)
 
   log("rollback: restore the pre-upgrade copy under the deployed binary")
   const restoredData = freshCopy(source, work, "rollback-restored")
@@ -219,6 +255,7 @@ export async function rollback({ source, work, bins, pre, log }: Args) {
       album: writes.album !== null,
       playlist: writes.playlist !== null,
     },
+    inPlace: inPlaceResult,
     recoveryFile: recovery,
     deployedReadyMs: readyMs,
     replay: {
