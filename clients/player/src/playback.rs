@@ -304,12 +304,14 @@ impl<F: Fn(Update)> Host<F> {
                 a.pause(true);
             }
         }
+        // Publish the final clock first. A console may seek immediately on Pause,
+        // and a later report would invalidate the seek revision.
+        if pausing {
+            self.report().await?;
+        }
         self.session
             .apply(&self.client, d.command, d.directive_id)
             .await?;
-        if pausing && self.session.transport == Transport::Paused {
-            self.report().await?;
-        }
         if !self.selected.is_empty() {
             return Ok(());
         }

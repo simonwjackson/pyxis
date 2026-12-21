@@ -174,3 +174,14 @@ async fn remote_probe() {
     drop(b);
     a.wait("disconnected session retained",|u|matches!(u,Update::Sessions(rows,_) if rows.iter().any(|s|s.id==remote && !s.reachable))).await;
 }
+
+#[test]
+fn output_handoff_is_a_visible_refusal_not_a_play_command() {
+    let reply: Response<Session> = serde_json::from_str(
+        r#"{"_tag":"session.handoff","outcome":{"status":"outputUnsupported"}}"#,
+    )
+    .unwrap();
+    assert!(
+        matches!(reply.resolve("session.handoff"),Err(Error::Session(text)) if text.contains("speaker"))
+    );
+}
