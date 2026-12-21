@@ -8,6 +8,9 @@ import { Album, Track, Avail } from "types.slint";
 import { Library, Mock } from "fixtures.slint";
 import { Tracks } from "tracks.slint";
 import { Nav, Player } from "state.slint";
+import { Core, Load } from "core.slint";
+import { Data } from "data.slint";
+import { FeedNote } from "feed.slint";
 
 // How a track plays, as a word with a mark where the word alone is not enough.
 export component AvailLabel inherits HorizontalLayout {
@@ -191,7 +194,7 @@ component Meta inherits VerticalLayout {
         max-height: (root.lines > 1 ? 2 : 1) * 24px;
     }
     Text {
-        text: (root.album.year > 0 ? root.album.year + ", " : "") + root.tracks.length + " tracks, " + root.album.length;
+        text: (root.album.year > 0 ? root.album.year + ", " : "") + (root.tracks.length > 0 ? root.tracks.length : root.album.track-count) + " tracks, " + root.album.length;
         font-size: Theme.t-sm;
         color: Theme.ash;
     }
@@ -214,7 +217,7 @@ component Availability inherits HorizontalLayout {
     in property <Album> album;
     in property <[Track]> tracks;
     spacing: 12px;
-    property <int> missing: Tracks.unavailable(root.album.id);
+    property <int> missing: Data.unavailable(root.album.id);
     AvailStrip {
         y: (parent.height - self.height) / 2;
         horizontal-stretch: 1;
@@ -222,7 +225,7 @@ component Availability inherits HorizontalLayout {
         preferred-width: 320px;
         max-width: 360px;
         tracks: root.tracks;
-        total: Tracks.total(root.album.id);
+        total: Data.seconds(root.album.id);
         playing-n: Player.active && root.album.id == Player.album.id ? Player.track-n : -1;
         tint: root.album.tint;
     }
@@ -238,8 +241,10 @@ component Availability inherits HorizontalLayout {
 export component AlbumScreen inherits Rectangle {
     in property <length> cw;
     in property <length> ch;
-    property <Album> album: Mock.scenario == "album-40" ? Library.long[0] : Mock.scenario == "long-titles" ? Library.long[2] : Nav.album;
-    property <[Track]> tracks: Tracks.for-album(root.album.id);
+    // A core fills Core.album when it answers; until then the card that was tapped stands in.
+    property <Album> album: !Data.fx ? (Core.album.id == Nav.album.id ? Core.album : Nav.album) : Mock.scenario == "album-40" ? Library.long[0] : Mock.scenario == "long-titles" ? Library.long[2] : Nav.album;
+    property <bool> ready: Data.album-feed.state == Load.ready;
+    property <[Track]> tracks: root.ready ? Data.tracks(root.album.id) : [];
     property <length> pad: Plan.pad(root.cw);
     property <bool> side: root.cw >= 720px || root.short;
     // A short page keeps Play beside the cover so it never sits below the fold.
@@ -288,7 +293,7 @@ export component AlbumScreen inherits Rectangle {
                         spacing: 16px;
                         horizontal-stretch: 1;
                         Meta { album: root.album; title-size: root.title-size; tracks: root.tracks; w: root.cw - 2 * root.pad - root.cover - 28px; lines: root.short ? 1 : 3; }
-                        if !root.short: Availability { album: root.album; tracks: root.tracks; }
+                        if !root.short && root.ready: Availability { album: root.album; tracks: root.tracks; }
                         if root.short: Actions { roomy: root.cw >= 560px; album: root.album; tracks: root.tracks; }
                     }
                 }
@@ -310,14 +315,20 @@ export component AlbumScreen inherits Rectangle {
                         }
                     }
                     Meta { album: root.album; title-size: root.title-size; tracks: root.tracks; w: root.cw - 2 * root.pad; }
-                    Availability { album: root.album; tracks: root.tracks; }
+                    if root.ready: Availability { album: root.album; tracks: root.tracks; }
                 }
                 if !root.short: Actions { roomy: root.cw >= 560px; album: root.album; tracks: root.tracks; }
-                if root.short: Availability { album: root.album; tracks: root.tracks; }
+                if root.short && root.ready: Availability { album: root.album; tracks: root.tracks; }
                 Tags { tags: root.album.tags; }
             }
             Rectangle { height: 1px; background: Theme.line; }
             Rectangle { height: 8px; }
+            if !root.ready: FeedNote {
+                feed: Data.album-feed;
+                what: "tracks";
+                empty-text: "This album has no tracks yet.";
+                retried => { Core.open-album(Nav.album.id); }
+            }
             for t[i] in root.tracks: TrackRow {
                 track: t;
                 play => { Player.context = root.album.title; Player.play-tracks(root.album, root.tracks, i); }

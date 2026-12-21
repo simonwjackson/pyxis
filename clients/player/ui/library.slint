@@ -10,6 +10,9 @@ import { Nav, Player } from "state.slint";
 import { More } from "more-fixtures.slint";
 import { Mosaic, PlaylistView } from "playlist-parts.slint";
 import { TrackRow } from "album.slint";
+import { Core, Load } from "core.slint";
+import { Data } from "data.slint";
+import { FeedNote } from "feed.slint";
 
 export global LibraryView {
     in-out property <string> tab: "albums";
@@ -22,6 +25,7 @@ export global LibraryView {
         self.shelf = shelf;
         self.tag = tag;
         self.refilter();
+        Data.filter(shelf, tag);
     }
 }
 
@@ -50,7 +54,11 @@ export component LibraryScreen inherits Rectangle {
     property <length> cell: Plan.cell(root.cw);
     property <length> gap: 16px;
     property <length> row-h: root.cell + 72px;
-    property <bool> empty: Library.albums.length == 0;
+    property <bool> empty: Data.library-empty;
+    // The grid: fixture mode filters in LibraryView, a core fills Core.albums.
+    property <[Album]> grid: Data.fx ? LibraryView.albums : Core.albums;
+    property <bool> ready: Data.albums-feed.state == Load.ready;
+    property <bool> filtered: LibraryView.shelf != "" || LibraryView.tag != "";
 
     Flickable {
         content-height: col.preferred-height;
@@ -75,25 +83,33 @@ export component LibraryScreen inherits Rectangle {
                     padding-right: root.pad;
                     spacing: 8px;
                     Chip { text: "All albums"; selected: LibraryView.shelf == "" && LibraryView.tag == ""; clicked => { LibraryView.pick("", ""); } }
-                    for s in Library.shelves: Chip {
+                    for s in Data.shelves: Chip {
                         text: s.name;
                         icon: "shelf";
                         selected: LibraryView.shelf == s.id;
                         clicked => { LibraryView.pick(s.id, ""); }
                     }
-                    Rectangle { width: 1px; background: Theme.line; }
-                    for t in Library.tags: Chip {
+                    if Data.tags.length > 0: Rectangle { width: 1px; background: Theme.line; }
+                    for t in Data.tags: Chip {
                         text: t;
                         selected: LibraryView.tag == t;
                         clicked => { LibraryView.pick("", t); }
                     }
                 }
             }
-            if !root.empty && LibraryView.tab == "albums": HorizontalLayout {
+            if !root.empty && LibraryView.tab == "albums" && !root.ready: FeedNote {
+                padding-left: root.pad;
+                padding-right: root.pad;
+                feed: Data.albums-feed;
+                what: "albums";
+                empty-text: "No albums match this filter.";
+                retried => { Core.refresh(); }
+            }
+            if !root.empty && LibraryView.tab == "albums" && root.ready: HorizontalLayout {
                 padding-left: root.pad;
                 padding-right: root.pad - 8px;
                 Text {
-                    text: LibraryView.shelf == "" && LibraryView.tag == "" ? Library.total + " albums" : LibraryView.albums.length + " of " + Library.total + " albums";
+                    text: !root.filtered ? Data.albums-total + " albums" : root.grid.length + " of " + Data.albums-total + " albums";
                     font-size: Theme.t-sm;
                     color: Theme.ash;
                     vertical-alignment: center;
@@ -114,9 +130,9 @@ export component LibraryScreen inherits Rectangle {
                     sa := TouchArea { }
                 }
             }
-            if !root.empty && LibraryView.tab == "albums": Rectangle {
-                height: Math.ceil(LibraryView.albums.length / root.cols) * (root.row-h + root.gap);
-                for a[i] in LibraryView.albums: AlbumCard {
+            if !root.empty && LibraryView.tab == "albums" && root.ready: Rectangle {
+                height: Math.ceil(root.grid.length / root.cols) * (root.row-h + root.gap);
+                for a[i] in root.grid: AlbumCard {
                     x: root.pad + Math.mod(i, root.cols) * (root.cell + root.gap);
                     y: Math.floor(i / root.cols) * (root.row-h + root.gap);
                     album: a;

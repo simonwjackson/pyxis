@@ -3,6 +3,7 @@
 // session.list and the realtime `sessions` topic.
 import { Album, Avail, Track } from "types.slint";
 import { Library, Mock } from "fixtures.slint";
+import { Data } from "data.slint";
 
 export struct QueueItem {
     title: string,
@@ -31,8 +32,8 @@ export global Nav {
         self.screen = s;
         self.menu = "";
     }
-    public function open-album(a: Album) { self.album = a; self.scroll = 0; self.go("album"); }
-    public function open-artist(a: Album) { self.artist = a.artist; self.artist-album = a; self.go("artist"); }
+    public function open-album(a: Album) { self.album = a; self.scroll = 0; Data.open-album(a.id); self.go("album"); }
+    public function open-artist(a: Album) { self.artist = a.artist; self.artist-album = a; Data.open-artist(a.artist); self.go("artist"); }
     public function close-now-playing() { self.screen = self.back; }
 }
 

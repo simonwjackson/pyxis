@@ -5,6 +5,7 @@ import { Icon } from "icons.slint";
 import { Plan } from "plan.slint";
 import { PillButton } from "components.slint";
 import { Core, Connection } from "core.slint";
+import { Problem } from "feed.slint";
 
 // A labelled one-line field, in the search box's shape.
 export component Field inherits VerticalLayout {
@@ -39,29 +40,6 @@ export component Field inherits VerticalLayout {
             font-size: Theme.t-md;
             color: Theme.smoke;
             vertical-alignment: center;
-        }
-    }
-}
-
-// What went wrong, in plain words, in the search failure note's shape.
-component Problem inherits Rectangle {
-    in property <string> text;
-    height: lay.preferred-height;
-    border-radius: Theme.r-card;
-    border-width: 1px;
-    border-color: Theme.line;
-    lay := HorizontalLayout {
-        padding: 12px;
-        padding-left: 16px;
-        spacing: 12px;
-        Icon { name: "alert"; size: 20px; color: Theme.bone; }
-        Text {
-            text: root.text;
-            font-size: Theme.t-sm;
-            color: Theme.bone;
-            wrap: word-wrap;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
         }
     }
 }

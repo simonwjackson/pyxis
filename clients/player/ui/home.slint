@@ -7,6 +7,9 @@ import { Album, Station } from "types.slint";
 import { Library } from "fixtures.slint";
 import { Nav, Player } from "state.slint";
 import { LibraryView } from "library.slint";
+import { Core, Feed, Load } from "core.slint";
+import { Data } from "data.slint";
+import { FeedNote } from "feed.slint";
 
 // A horizontal row of album covers that scrolls; the cut-off cover at the edge shows more.
 component AlbumRow inherits Flickable {
@@ -41,9 +44,9 @@ component RecentStrip inherits Flickable {
         padding-left: root.pad;
         padding-right: root.pad;
         alignment: start;
-        for l[i] in Library.recent: VerticalLayout {
-            property <bool> starts-day: i == 0 || Library.recent[i - 1].day != l.day;
-            property <bool> ends-day: i == Library.recent.length - 1 || Library.recent[i + 1].day != l.day;
+        for l[i] in Data.listens: VerticalLayout {
+            property <bool> starts-day: i == 0 || Data.listens[i - 1].day != l.day;
+            property <bool> ends-day: i == Data.listens.length - 1 || Data.listens[i + 1].day != l.day;
             spacing: 12px;
             Rectangle {
                 height: 22px;
@@ -134,7 +137,7 @@ component StationRow inherits Flickable {
         padding-right: root.pad;
         spacing: 16px;
         alignment: start;
-        for s in Library.stations: StationCard { station: s; w: root.w; }
+        for s in Data.stations: StationCard { station: s; w: root.w; }
     }
 }
 
@@ -184,6 +187,11 @@ component Section inherits VerticalLayout {
     in property <length> pad;
     in property <length> size;
     in property <length> station-w;
+    // Not `ready`: a note stands in for the row.
+    in property <Feed> feed: { state: Load.ready };
+    in property <string> what;
+    in property <string> empty-text;
+    property <bool> ready: root.feed.state == Load.ready;
     callback open;
     if !root.inline: VerticalLayout {
         spacing: 12px;
@@ -195,9 +203,17 @@ component Section inherits VerticalLayout {
             openable: root.openable;
             open => { root.open(); }
         }
-        if root.kind == "recent": RecentStrip { size: root.size; pad: root.pad; compact: false; }
-        if root.kind == "albums": AlbumRow { albums: root.albums; size: root.size; pad: root.pad; }
-        if root.kind == "stations": StationRow { pad: root.pad; w: root.station-w; }
+        if !root.ready: FeedNote {
+            padding-left: root.pad;
+            padding-right: root.pad;
+            feed: root.feed;
+            what: root.what;
+            empty-text: root.empty-text;
+            retried => { Core.refresh(); }
+        }
+        if root.ready && root.kind == "recent": RecentStrip { size: root.size; pad: root.pad; compact: false; }
+        if root.ready && root.kind == "albums": AlbumRow { albums: root.albums; size: root.size; pad: root.pad; }
+        if root.ready && root.kind == "stations": StationRow { pad: root.pad; w: root.station-w; }
     }
     if root.inline: HorizontalLayout {
         padding-left: root.pad;
@@ -210,9 +226,17 @@ component Section inherits VerticalLayout {
             openable: root.openable;
             open => { root.open(); }
         }
-        if root.kind == "recent": RecentStrip { size: root.size; pad: 0; compact: true; }
-        if root.kind == "albums": AlbumRow { albums: root.albums; size: root.size; pad: 0; }
-        if root.kind == "stations": StationRow { pad: 0; w: root.station-w; }
+        if !root.ready: FeedNote {
+            padding-right: root.pad;
+            horizontal-stretch: 1;
+            feed: root.feed;
+            what: root.what;
+            empty-text: root.empty-text;
+            retried => { Core.refresh(); }
+        }
+        if root.ready && root.kind == "recent": RecentStrip { size: root.size; pad: 0; compact: true; }
+        if root.ready && root.kind == "albums": AlbumRow { albums: root.albums; size: root.size; pad: 0; }
+        if root.ready && root.kind == "stations": StationRow { pad: 0; w: root.station-w; }
     }
 }
 
@@ -222,7 +246,7 @@ export component HomeScreen inherits Rectangle {
     property <length> pad: Plan.pad(root.cw);
     property <length> size: Plan.row-cover(root.cw, root.ch);
     property <bool> inline: Plan.inline-heads(root.cw, root.ch);
-    property <bool> empty: Library.albums.length == 0;
+    property <bool> empty: Data.library-empty;
     Flickable {
         content-height: col.preferred-height;
         col := VerticalLayout {
@@ -234,28 +258,36 @@ export component HomeScreen inherits Rectangle {
             if !root.empty: Section {
                 kind: "recent"; title: "Recent listens"; openable: false;
                 inline: root.inline; pad: root.pad; size: root.size;
+                feed: Data.listens-feed; what: "recent listens";
+                empty-text: "Nothing played yet. Albums you play show up here by day.";
             }
-            if !root.empty: Section {
-                kind: "albums"; albums: Library.rotation;
-                title: Library.shelves[0].name; detail: "Shelf: " + Library.shelves[0].query;
+            // Shelves: one row each once they load; one note for the lot until then.
+            if !root.empty && Data.shelves-feed.state != Load.ready && Data.shelves-feed.state != Load.empty: Section {
+                kind: "albums"; title: "Shelves"; openable: false;
                 inline: root.inline; pad: root.pad; size: root.size;
-                open => { LibraryView.tab = "albums"; LibraryView.pick("rotation", ""); Nav.go("library"); }
+                feed: Data.shelves-feed; what: "shelves";
             }
-            if !root.empty: Section {
-                kind: "albums"; albums: Library.late-night;
-                title: Library.shelves[1].name; detail: "Shelf: " + Library.shelves[1].query;
-                inline: root.inline; pad: root.pad; size: root.size;
-                open => { LibraryView.tab = "albums"; LibraryView.pick("late", ""); Nav.go("library"); }
+            if !root.empty && Data.shelves-feed.state == Load.ready: VerticalLayout {
+                spacing: root.inline ? 20px : 36px;
+                for r in Data.home-shelves: Section {
+                    kind: "albums"; albums: r.albums;
+                    title: r.shelf.name; detail: "Shelf: " + r.shelf.query;
+                    inline: root.inline; pad: root.pad; size: root.size;
+                    open => { LibraryView.tab = "albums"; LibraryView.pick(r.shelf.id, ""); Nav.go("library"); }
+                }
             }
             Section {
                 kind: "stations"; title: "Stations"; detail: "From YouTube Music and Pandora";
                 inline: root.inline; pad: root.pad; size: root.size;
                 station-w: clamp(root.size * 1.9, 260px, 340px);
+                feed: Data.stations-feed; what: "stations";
+                empty-text: "No stations yet. Start one from an artist page.";
                 open => { Nav.go("stations"); }
             }
             if !root.empty: Section {
-                kind: "albums"; albums: Library.added; title: "Added lately";
+                kind: "albums"; albums: Data.added; title: "Added lately";
                 inline: root.inline; pad: root.pad; size: root.size;
+                feed: Data.albums-feed; what: "albums";
                 open => { Nav.go("library"); }
             }
         }
