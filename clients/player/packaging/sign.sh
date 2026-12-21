@@ -10,9 +10,12 @@ trap 'gpgconf --kill all; rm -rf "$GNUPGHOME"' EXIT
 printf '%s' "${PLAYER_GPG_KEY:?}" | base64 --decode | gpg --batch --import
 unset PLAYER_GPG_KEY
 gpg --batch --list-secret-keys "$key" >/dev/null
-public=$(gpg --batch --export "$key" | base64 -w0)
-test -n "$public"
 mkdir site
+gpg --batch --export "$key" >site/pyxis.gpg
+test -s site/pyxis.gpg
+gpg --batch --armor --export "$key" >site/pyxis.asc
+gpg --batch --dearmor <site/pyxis.asc | cmp - site/pyxis.gpg
+public=$(base64 -w0 site/pyxis.gpg)
 repo=site/repo
 ostree init --repo="$repo" --mode=archive-z2
 for arch in x86_64 aarch64; do
@@ -31,6 +34,7 @@ cat >site/pyxis.flatpakrepo <<ENTRY
 Title=Pyxis
 Url=https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/repo/
 Homepage=https://github.com/$GITHUB_REPOSITORY
+RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo
 DefaultBranch=stable
 GPGKey=$public
 ENTRY

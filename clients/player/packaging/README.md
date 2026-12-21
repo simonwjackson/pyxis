@@ -13,11 +13,11 @@ flatpak install --user pyxis io.github.simonwjackson.Pyxis
 flatpak run io.github.simonwjackson.Pyxis
 ```
 
-Use `flatpak update --user io.github.simonwjackson.Pyxis` for later versions. The remote descriptor contains the public signing key. Check its fingerprint against a separately trusted copy before installing. Keep the same key across releases.
+Use `flatpak update --user io.github.simonwjackson.Pyxis` for later versions. The remote descriptor names Flathub as `RuntimeRepo` and embeds the same public key as `pyxis.gpg`. Add Flathub explicitly as shown above if your client does not use `RuntimeRepo`. Check its fingerprint against a separately trusted copy before installing. Keep the same key across releases.
 
 Flatpak grants Wayland and DRI for graphics, network access for the core, and PulseAudio for sound, including PipeWire's Pulse server. It lets the player own `org.mpris.MediaPlayer2.pyxis` on the session bus and contact `org.freedesktop.login1` on the system bus. Logind still decides whether this login can inhibit sleep. The package requests no host home access. Its settings and artwork live under `~/.var/app/io.github.simonwjackson.Pyxis/`. The host may not be able to read a sandbox-local cover URI.
 
-Alternatively download `Pyxis-x86_64.AppImage` or `Pyxis-aarch64.AppImage` and its `.asc` from the same Pages root. Verify the signature with `gpg --verify Pyxis-x86_64.AppImage.asc Pyxis-x86_64.AppImage` using the trusted public key. Make the image executable. The AppImage bundles Opus but uses the host's glibc, ALSA, fontconfig, graphics and Wayland libraries. Use a recent Linux desktop with FUSE or run with `--appimage-extract-and-run`. It is not sandboxed and does not use Flatpak updates.
+Alternatively download `Pyxis-x86_64.AppImage` or `Pyxis-aarch64.AppImage` and its `.asc` from the same Pages root. Download [pyxis.asc](https://simonwjackson.github.io/pyxis/pyxis.asc) or the same key in [binary form](https://simonwjackson.github.io/pyxis/pyxis.gpg). Compare `gpg --show-keys --fingerprint pyxis.asc` with a fingerprint from a trusted source outside Pages. If it matches, run `gpg --import pyxis.asc` and then `gpg --verify Pyxis-x86_64.AppImage.asc Pyxis-x86_64.AppImage`. Make the image executable. The AppImage bundles Opus but uses the host's glibc, ALSA, fontconfig, graphics and Wayland libraries. Use a recent Linux desktop with FUSE or run with `--appimage-extract-and-run`. It is not sandboxed and does not use Flatpak updates.
 
 ## Local builds
 
