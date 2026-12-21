@@ -130,13 +130,14 @@ export component LibraryScreen inherits Rectangle {
                     sa := TouchArea { }
                 }
             }
-            if !root.empty && LibraryView.tab == "albums" && root.ready: Rectangle {
+            if !root.empty && LibraryView.tab == "albums" && root.ready: grid-box := Rectangle {
                 height: Math.ceil(root.grid.length / root.cols) * (root.row-h + root.gap);
                 // The albums on screen plus a row either side, so Rust loads only their covers.
                 property <length> step: root.row-h + root.gap;
                 property <length> top: -flick.content-y - self.y;
-                property <int> first-row: max(0, Math.floor(self.top / self.step) - 1);
-                property <int> end-row: Math.floor((self.top + flick.height) / self.step) + 2;
+                property <int> rows: Math.ceil(root.grid.length / root.cols);
+                property <int> first-row: min(self.rows, max(0, Math.floor(self.top / self.step) - 1));
+                property <int> end-row: min(self.rows, Math.floor((self.top + flick.height) / self.step) + 2);
                 property <int> first: min(root.grid.length, self.first-row * root.cols);
                 property <int> count: max(0, min(root.grid.length, self.end-row * root.cols) - self.first);
                 function report() { if (!Data.fx) { Core.visible-albums(self.first, self.count); } }
@@ -145,13 +146,24 @@ export component LibraryScreen inherits Rectangle {
                 changed count => { self.report(); }
                 property <[Album]> data: root.grid;
                 changed data => { self.report(); }
-                for a[i] in root.grid: AlbumCard {
-                    x: root.pad + Math.mod(i, root.cols) * (root.cell + root.gap);
-                    y: Math.floor(i / root.cols) * (root.row-h + root.gap);
-                    album: a;
-                    size: root.cell;
-                    playing: Player.active && a.id == Player.album.id;
-                    clicked => { Nav.open-album(a); }
+                // Only the rows in that range exist: a window of grid rows that slides with
+                // the scroll, each one `cols` cards wide, so a 400-album library builds
+                // a screenful of cards, not 400.
+                for k in max(0, grid-box.end-row - grid-box.first-row): Rectangle {
+                    property <int> r: grid-box.first-row + k;
+                    y: self.r * grid-box.step;
+                    height: root.row-h;
+                    for c in root.cols: AlbumCard {
+                        property <int> i: parent.r * root.cols + c;
+                        property <Album> a: root.grid[self.i];
+                        visible: self.i < root.grid.length;
+                        x: root.pad + c * (root.cell + root.gap);
+                        y: 0;
+                        album: self.a;
+                        size: root.cell;
+                        playing: Player.active && self.a.id == Player.album.id;
+                        clicked => { Nav.open-album(self.a); }
+                    }
                 }
             }
             if LibraryView.tab == "playlists": Rectangle {

@@ -92,10 +92,12 @@ export global Core {
     // Shelves: saved tag queries.
     in-out property <Feed> shelves-feed: { state: Load.loading };
     in-out property <[Shelf]> shelves;
-    // The first shelves with their albums, for Home (two rows today).
+    // The first shelves with their albums, for Home (two rows today). Home builds every
+    // card in a row, so send at most 12 albums per shelf.
     in-out property <[ShelfRow]> home-shelves;
 
     // Recent listens, newest first; `day` groups them ("Today", "Yesterday", "Tue 15").
+    // Home builds every card, so send about the last week, at most 20.
     in-out property <Feed> listens-feed: { state: Load.loading };
     in-out property <[Listen]> listens;
 
