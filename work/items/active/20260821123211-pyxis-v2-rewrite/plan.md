@@ -526,6 +526,7 @@ Settled. Do not re-open without the user asking.
 | D138 | Both transfer paths discard a bad partial but blame the last sender for a digest mismatch only when it sent the entire file. | Seed 6507 resumed at 23,354 of 79,346 bytes. A corrupt prefix caused a ten-minute rejection of the sole honest sender. Cost: a full retry before attributing a corrupt prefix. |
 | D139 | A peer that refused a version or could not be reached is not a playback source during mirror backoff. The mirror retries it after backoff. | Seeds 2733, 3897, 4073, 7104 and 41371: stale holders on removed or gone peers produced a playable listing followed by 502. Cost: after recovery, the listing may wait for the backoff interval. |
 | D140 | Refines D72: for a pass with live replies from every current peer and local verification, select the best held permitted version when nobody holds the preferred one. Report `older version in use` with both versions in media status and readiness. Recompute on each pass; never rewrite signed preferences or consider withdrawals. | Seeds 7698 and 9640: losing a newer file stranded the last older copy. Cost: a complete holder check before fallback. The older copy stays until another holder is known. |
+| D141 | On withdrawal also remove a mirror path with no file row. Derive the path from the withdrawn manifest, never from a track or an arbitrary filename. | Fresh seeds 50586 and 50605: a crash between rename and row commit left bytes on disk that the release scan could not see. The withdrawal was present on every surviving member. |
 
 ---
 

@@ -263,6 +263,21 @@ impl Engine {
             .media
             .held_files(&local_id)
             .map_err(|e| e.to_string())?;
+        // A crash after publication rename but before the row commit leaves
+        // no candidate to release. A withdrawal still owns that exact path.
+        for ((origin, version), format) in &plan.withdrawn_formats {
+            let path =
+                mirror
+                    .media
+                    .copy_path(&local_id, &origin.to_string(), version, format.as_deref());
+            if !files.iter().any(|f| f.absolute_path == path) {
+                match std::fs::remove_file(path) {
+                    Ok(()) => (),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+        }
         if !mirror.capabilities.holds_media {
             // D110: copy nothing; keep only what this core originates. A copy goes only when
             // another member holds that version, so turning this off never loses the last one.

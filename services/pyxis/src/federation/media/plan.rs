@@ -47,6 +47,7 @@ pub struct Plan {
     pub forbidden: BTreeSet<String>,
     /// Versions their origin withdrew.
     pub withdrawn: BTreeSet<VersionId>,
+    pub withdrawn_formats: BTreeMap<VersionId, Option<String>>,
     /// Manifest keys with more than one value.
     pub conflicts: BTreeSet<String>,
     /// Current, unreleased held records of members, by version.
@@ -233,6 +234,8 @@ pub fn plan_with(
     for offer in offers {
         let id = (offer.origin, offer.manifest.version.clone());
         if withdrawals.contains(&(offer.origin, id.1.clone(), offer.manifest.track.clone())) {
+            plan.withdrawn_formats
+                .insert(id.clone(), offer.manifest.format.clone());
             plan.withdrawn.insert(id);
             continue;
         }
