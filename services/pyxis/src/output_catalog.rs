@@ -201,6 +201,7 @@ impl OutputCatalog {
     }
 
     pub fn serialize_plugin<T>(&self, plugin_id: &str, operation: impl FnOnce() -> T) -> T {
+        let start = std::time::Instant::now();
         let lock = self
             .plugin_locks
             .lock()
@@ -209,7 +210,16 @@ impl OutputCatalog {
             .or_insert_with(|| Arc::new(Mutex::new(())))
             .clone();
         let _guard = lock.lock().expect("output plugin lock poisoned");
-        operation()
+        let acquired = std::time::Instant::now();
+        let result = operation();
+        drop(_guard);
+        tracing::debug!(
+            plugin_id,
+            wait_ms = acquired.duration_since(start).as_millis() as u64,
+            held_ms = acquired.elapsed().as_millis() as u64,
+            "output plugin lock"
+        );
+        result
     }
 
     pub fn serialize_target<T>(&self, output: &OutputBinding, operation: impl FnOnce() -> T) -> T {
@@ -891,14 +901,23 @@ impl OutputCatalog {
             .credentials
             .get(&auth.account_id, plugin_id)?
             .map(Value::from);
-        Ok(self.plugins.call_for_account(
+        let start = std::time::Instant::now();
+        let result = self.plugins.call_for_account(
             plugin_id,
             "output",
             operation,
             input,
             auth.account_id.as_str(),
             config,
-        )?)
+        );
+        tracing::debug!(
+            plugin_id,
+            operation,
+            elapsed_ms = start.elapsed().as_millis() as u64,
+            success = result.is_ok(),
+            "output plugin call"
+        );
+        Ok(result?)
     }
 }
 

@@ -224,6 +224,56 @@ describe("Sonos output plugin", () => {
     ).resolves.toEqual({ passed: true, checks: 4 })
   })
 
+  test("a seed can answer while discovery is pending, without leaking to other calls", async () => {
+    let release!: (locations: readonly string[]) => void
+    const pending = new Promise<readonly string[]>((resolve) => {
+      release = resolve
+    })
+    const runtime = createPluginRuntime(
+      createSonosPlugin({ ...environment(), ssdp: { discover: async () => pending } }),
+    )
+    try {
+      const request = call("discover", {}, "seed", { seedHosts: ["192.168.1.10"] })
+      expect(await runtime.handleLine(request)).toMatchObject({
+        envelope: { response: { outcome: { status: "ready" } } },
+      })
+    } finally {
+      release([])
+    }
+    expect(await runtime.handleLine(call("discover", {}))).toMatchObject({
+      envelope: { response: { outcome: { status: "unavailable" } } },
+    })
+  })
+
+  test("known rooms do not wait for discovery during command checks, state or effects", async () => {
+    let release!: (locations: readonly string[]) => void
+    const pending = new Promise<readonly string[]>((resolve) => {
+      release = resolve
+    })
+    let scans = 0
+    const runtime = createPluginRuntime(
+      createSonosPlugin({
+        ...stateEnvironment(),
+        ssdp: { discover: async () => (++scans === 1 ? [location] : pending) },
+      }),
+    )
+    const ready = { envelope: { response: { outcome: { status: "ready" } } } }
+    expect(await runtime.handleLine(call("discover", {}))).toMatchObject(ready)
+    const target = { targetId: "RINCON_KITCHEN" }
+    const operations = ["discover", "transport.state", "transport.pause", "transport.stop"]
+    const deadline = setTimeout(() => release([]), 500)
+    try {
+      for (const operation of operations) {
+        const input = operation === "discover" ? {} : target
+        expect(await runtime.handleLine(call(operation, input))).toMatchObject(ready)
+      }
+      expect(scans).toBe(2)
+    } finally {
+      clearTimeout(deadline)
+      release([location])
+    }
+  })
+
   test("discovers rooms and declares a compatible stream profile", async () => {
     const runtime = createPluginRuntime(createSonosPlugin(environment()))
 

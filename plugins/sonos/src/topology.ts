@@ -50,12 +50,13 @@ export async function discoverTopology(
   config: SonosConfig,
   environment: TopologyEnvironment,
 ): Promise<SonosTopology> {
-  const discovered = await environment.ssdp.discover(config.discoveryTimeoutMs)
-  const locations = new Set(discovered)
+  const locations = new Set<string>()
   for (const host of config.seedHosts) {
     const location = seedLocation(host)
     if (location !== undefined) locations.add(location)
   }
+  const discovered = await environment.ssdp.discover(config.discoveryTimeoutMs, locations.size > 0)
+  for (const location of discovered) locations.add(location)
 
   const devices = new Map<string, SonosDevice>()
   await Promise.all(

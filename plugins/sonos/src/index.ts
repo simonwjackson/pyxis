@@ -6,7 +6,7 @@ import {
   runPlugin,
 } from "@pyxis/plugin-sdk"
 import { SonosSoapError } from "./soap"
-import { createSsdpDiscovery } from "./ssdp"
+import { backgroundDiscovery, createSsdpDiscovery } from "./ssdp"
 import type { SonosConfig, TopologyEnvironment } from "./topology"
 import {
   SonosController,
@@ -23,8 +23,9 @@ export function createSonosPlugin(
     now: Date.now,
   },
 ) {
+  const shared = { ...environment, ssdp: backgroundDiscovery(environment.ssdp) }
   const controller = (context: CapabilityContext): SonosController =>
-    new SonosController(configOf(context.config), environment)
+    new SonosController(configOf(context.config), shared)
 
   return definePlugin({
     manifest: {

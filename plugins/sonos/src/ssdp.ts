@@ -5,10 +5,32 @@ const SSDP_PORT = 1900
 const SEARCH_TARGET = "urn:schemas-upnp-org:device:ZonePlayer:1"
 
 export interface SsdpDiscovery {
-  discover(timeoutMs: number): Promise<readonly string[]>
+  discover(timeoutMs: number, hasSeeds?: boolean): Promise<readonly string[]>
 }
 
 export type MdnsBrowser = (timeoutMs: number) => Promise<string>
+
+// Share only LAN address hints. Each operation still checks device identities and
+// asks a speaker for current group membership before choosing the coordinator.
+export function backgroundDiscovery(source: SsdpDiscovery): SsdpDiscovery {
+  let known: readonly string[] = []
+  let refresh: Promise<readonly string[]> | undefined
+  return {
+    async discover(timeoutMs, hasSeeds) {
+      refresh ??= source
+        .discover(timeoutMs)
+        .then((locations) => {
+          if (locations.length > 0) known = locations
+          return known
+        })
+        .catch(() => known)
+        .finally(() => {
+          refresh = undefined
+        })
+      return hasSeeds || known.length > 0 ? known : refresh
+    },
+  }
+}
 
 export function createSsdpDiscovery(browseMdns: MdnsBrowser = browseAvahi): SsdpDiscovery {
   return {
