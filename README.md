@@ -83,13 +83,8 @@ installs.
 <summary><b>Other ways to install the player</b></summary>
 <br>
 
-The player is version `player-v0.1.1` on the Freedesktop 25.08 runtime, which
-Flatpak gets from Flathub. If Flatpak cannot find the runtime, add Flathub and
-install again:
-
-```sh
-flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-```
+The player is version `player-v0.1.2` on the Freedesktop 25.08 runtime, which
+Flatpak fetches from Flathub by itself.
 
 Or run the player from one file. Check the AppImage against its signature
 first:
@@ -97,13 +92,14 @@ first:
 ```sh
 curl -LO https://simonwjackson.github.io/pyxis/Pyxis-x86_64.AppImage
 curl -LO https://simonwjackson.github.io/pyxis/Pyxis-x86_64.AppImage.asc
+curl -L https://simonwjackson.github.io/pyxis/pyxis.gpg | gpg --import
 gpg --verify Pyxis-x86_64.AppImage.asc Pyxis-x86_64.AppImage
 chmod +x Pyxis-x86_64.AppImage && ./Pyxis-x86_64.AppImage
 ```
 
 On an ARM64 phone, use `Pyxis-aarch64.AppImage`. The
 [package guide](clients/player/packaging/README.md) says how to check the
-signing key. The [build source](https://simonwjackson.github.io/pyxis/source.txt)
+signing key's fingerprint, `2702 17DB 244E C676 F83A CC59 EE18 7ADA 099E 4E4D`. The [build source](https://simonwjackson.github.io/pyxis/source.txt)
 names the commit that the packages come from.
 
 </details>
