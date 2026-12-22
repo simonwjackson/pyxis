@@ -14,6 +14,13 @@ use std::time::Duration;
 /// How long typing must pause before a search starts.
 pub(super) const DEBOUNCE: Duration = Duration::from_millis(250);
 
+/// How long typing must pause before the sources are asked. Library matches come from the
+/// core alone and show after DEBOUNCE; a source search costs plugin calls the core runs one
+/// at a time per source, so it waits until the person has likely stopped typing. Measured
+/// 2026-12-22 on a disposable core: a key every 400 ms with a search per key made the last
+/// search take 8-36 s against 3 s alone.
+pub(super) const SOURCE_PAUSE: Duration = Duration::from_millis(700);
+
 /// The search in flight and the songs of the results on screen, by id.
 #[derive(Default)]
 pub(super) struct State {
@@ -131,7 +138,11 @@ impl Bridge {
                 );
                 hits
             };
-            let (hits, provider) = tokio::join!(own, rpc.search(&query));
+            let sources = async {
+                tokio::time::sleep(SOURCE_PAUSE - DEBOUNCE).await;
+                rpc.search(&query).await
+            };
+            let (hits, provider) = tokio::join!(own, sources);
             tracing::debug!(
                 ms = started.elapsed().as_millis() as u64,
                 "source search answered"

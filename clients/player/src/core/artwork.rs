@@ -24,7 +24,13 @@ fn decode(bytes: Vec<u8>) -> Option<RgbaImage> {
     limits.max_image_height = Some(4096);
     limits.max_alloc = Some(64 << 20);
     reader.limits(limits);
-    Some(reader.decode().ok()?.thumbnail(256, 256).into_rgba8())
+    Some(
+        reader
+            .decode()
+            .ok()?
+            .thumbnail(COVER_PX, COVER_PX)
+            .into_rgba8(),
+    )
 }
 fn store(path: &Path, data: &[u8]) -> Option<()> {
     let root = path.parent()?;
@@ -53,32 +59,69 @@ fn store(path: &Path, data: &[u8]) -> Option<()> {
     }
     Some(())
 }
+/// Covers draw at most this size: `decode` thumbnails every picture to it.
+pub const COVER_PX: u32 = 256;
+
+/// Where to fetch one picture, and the cache file it lands in.
+struct Fetch {
+    url: reqwest::Url,
+    /// The core's own origin: the bearer token goes along.
+    own: bool,
+    /// A provider picture asked through the core's `/artwork` route, and the original
+    /// to fall back to when the core predates the route.
+    original: Option<reqwest::Url>,
+    path: Option<PathBuf>,
+}
+
 impl Client {
-    fn cover(&self, reference: &str) -> Option<(reqwest::Url, bool, Option<PathBuf>)> {
+    /// `size` asks the core for a provider picture at that many pixels (`GET /artwork`);
+    /// None fetches the reference as it is (the original).
+    fn cover(&self, reference: &str, size: Option<u32>) -> Option<Fetch> {
         let url = self.url.join(reference).ok()?;
         let own = url.origin() == self.url.origin();
         if !own && url.scheme() != "https" {
             return None;
         }
+        let (url, own, original) = match size {
+            Some(px) if !own => {
+                let mut route = self.url.join("/artwork").ok()?;
+                route
+                    .query_pairs_mut()
+                    .append_pair("src", url.as_str())
+                    .append_pair("size", &px.to_string());
+                (route, true, Some(url))
+            }
+            _ => (url, own, None),
+        };
         let key = Sha256::new()
             .chain_update(self.url.as_str())
             .chain_update(self.token.as_deref()?)
             .chain_update(url.as_str())
             .finalize();
         let path = directory().map(|p| p.join(format!("{key:x}.cover")));
-        Some((url, own, path))
+        Some(Fetch {
+            url,
+            own,
+            original,
+            path,
+        })
     }
+    /// A file URI of the original picture, for MPRIS and the lock screen.
     pub async fn art_uri(&self, reference: &str) -> Option<String> {
-        let path = self.cover(reference)?.2?;
-        self.artwork(reference).await?;
+        let fetch = self.cover(reference, None)?;
+        let path = fetch.path.clone()?;
+        self.load(fetch).await?;
         if !path.is_file() {
             return None;
         }
         Some(reqwest::Url::from_file_path(path).ok()?.into())
     }
+    /// A cover for the UI, fetched at the size it is drawn.
     pub async fn artwork(&self, reference: &str) -> Option<RgbaImage> {
-        let (url, own, path) = self.cover(reference)?;
-        let cached = path.clone();
+        self.load(self.cover(reference, Some(COVER_PX))?).await
+    }
+    async fn load(&self, fetch: Fetch) -> Option<RgbaImage> {
+        let cached = fetch.path.clone();
         if let Some(img) = tokio::task::spawn_blocking(move || {
             let file = cached?;
             if fs::metadata(&file).ok()?.len() > MAX_BYTES as u64 {
@@ -91,19 +134,12 @@ impl Client {
         {
             return Some(img);
         }
-        let mut request = self.http.get(url);
-        // Provider CDNs must never receive the core's bearer token.
-        if own {
-            request = request.bearer_auth(self.token.as_ref()?);
-        }
-        let mut response = request.send().await.ok()?.error_for_status().ok()?;
-        let mut data = Vec::new();
-        while let Some(chunk) = response.chunk().await.ok()? {
-            if data.len() + chunk.len() > MAX_BYTES {
-                return None;
-            }
-            data.extend_from_slice(&chunk);
-        }
+        let data = match self.bytes(fetch.url, fetch.own).await {
+            Some(data) => data,
+            // A core without `/artwork`: the original still draws, only larger.
+            None => self.bytes(fetch.original?, false).await?,
+        };
+        let path = fetch.path;
         tokio::task::spawn_blocking(move || {
             let img = decode(data.clone())?;
             if let Some(file) = path {
@@ -113,5 +149,60 @@ impl Client {
         })
         .await
         .ok()?
+    }
+    /// The bytes at `url`, following one redirect from the core to an HTTPS image host.
+    async fn bytes(&self, url: reqwest::Url, own: bool) -> Option<Vec<u8>> {
+        let mut request = self.http.get(url.clone());
+        // Provider CDNs must never receive the core's bearer token.
+        if own {
+            request = request.bearer_auth(self.token.as_ref()?);
+        }
+        let mut response = request.send().await.ok()?;
+        if own && response.status().is_redirection() {
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)?
+                .to_str()
+                .ok()?;
+            let next = url.join(location).ok()?;
+            if next.scheme() != "https" || next.origin() == self.url.origin() {
+                return None;
+            }
+            response = self.http.get(next).send().await.ok()?;
+        }
+        let mut response = response.error_for_status().ok()?;
+        let mut data = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if data.len() + chunk.len() > MAX_BYTES {
+                return None;
+            }
+            data.extend_from_slice(&chunk);
+        }
+        Some(data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_covers_go_through_the_core_at_cover_size_and_originals_stay_direct() {
+        let client = Client::new("http://core:8080", Some("t".into())).unwrap();
+        let original = "https://lh3.googleusercontent.com/abc=s0";
+        let fetch = client.cover(original, Some(COVER_PX)).unwrap();
+        assert!(fetch.own, "the route is the core's own origin");
+        assert_eq!(fetch.url.path(), "/artwork");
+        let query: Vec<_> = fetch.url.query_pairs().collect();
+        assert_eq!(query[0].1, original);
+        assert_eq!(query[1].1, "256");
+        assert_eq!(fetch.original.unwrap().as_str(), original);
+        let lock_screen = client.cover(original, None).unwrap();
+        assert!(!lock_screen.own && lock_screen.url.as_str() == original);
+        let library = client.cover("/library/art/1", Some(COVER_PX)).unwrap();
+        assert!(library.own && library.original.is_none());
+        assert!(client
+            .cover("http://plain.example/a.jpg", Some(COVER_PX))
+            .is_none());
     }
 }
