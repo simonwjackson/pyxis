@@ -106,12 +106,24 @@ that confirmed position only after it matches within 1000 ms (Sonos whole-second
 A failed confirmation attempts an ownership-checked rollback. Rollback failure is explicit
 `output.rollbackFailed`. No physical Sonos operation was used to test this behavior.
 
+## Artwork sizes
+
+`artworkUrl` in every listing is the source's original picture, which a library keeps.
+To draw it smaller, ask `GET /artwork?src=<artworkUrl>&size=<px>` with the bearer token.
+The core answers `302` to the same picture at `size` px on its longest side where the
+image host can resize, and to the original elsewhere; `size=0` asks for the original.
+No image bytes pass through the core. A YouTube Music cover is about 1 MB original and
+80 KB at 544 px.
+
 ## Source paging
 
 `source.search.run {query, limit?, deadlineMs?}` searches all live sources, each on its
 own. Past `deadlineMs` (default 12000, 1000 to 60000) a source is asked for no more kinds,
 and each kind it did not reach is a retryable `source.searchDeadline` in `failures`. A
-kind already asked still finishes. A source that has more
+kind already asked still finishes. A new search (no `page`) replaces the one its caller
+still has running: the older asks for no more kinds and reports each unasked kind as a
+retryable `source.searchReplaced`, so a person typing never waits behind searches for
+earlier letters. A source that has more
 results for a kind contributes a `{pluginId, kind, cursor}` descriptor to `pages`.
 Send one descriptor as `page` with the same query to read just that source and kind.
 No descriptor means the source offered no continuation for that kind.

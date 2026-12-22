@@ -189,6 +189,13 @@ pub fn router_with_web(state: AppState, web_root: Option<PathBuf>) -> Router {
         )
         .route("/realtime", get(realtime::realtime))
         .route(
+            "/artwork",
+            get(crate::artwork::artwork).layer(middleware::from_fn_with_state(
+                stream_cors.clone(),
+                origins::cors,
+            )),
+        )
+        .route(
             "/stream/:track_id",
             get(stream::stream).layer(middleware::from_fn_with_state(stream_cors, origins::cors)),
         )
