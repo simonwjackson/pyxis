@@ -939,8 +939,9 @@ pub(crate) fn register_source_tracks(
     plugin_id: &str,
     tracks: Vec<PluginSearchTrack>,
 ) -> Result<Vec<SearchTrack>, SourceCatalogError> {
-    // One durable commit for the whole page. A commit per track cost about 0.85 s each on a
-    // busy core, so a 20-track search page took 17 s (measured 2026-12-22).
+    // One commit for the whole page, made after the answer: a commit rewrites the whole
+    // database file, so its cost grows with the database (1.1-1.7 s of a new search on the
+    // real core). The tracks play at once from the candidates held until it lands.
     let inputs = tracks
         .iter()
         .map(|track| {
@@ -967,7 +968,7 @@ pub(crate) fn register_source_tracks(
         .collect::<Vec<_>>();
     let ids = inputs.iter().map(|(id, ..)| id.clone()).collect::<Vec<_>>();
     if !inputs.is_empty() {
-        media.ensure_plugin_candidates(&auth.account_id, inputs, auth.principal_id())?;
+        media.ensure_plugin_candidates_soon(&auth.account_id, inputs, auth.principal_id())?;
     }
     Ok(tracks
         .into_iter()

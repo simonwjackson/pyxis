@@ -118,6 +118,30 @@ impl Media {
             .add_plugin(account, track_id, input, updated_by)?)
     }
 
+    /// Register a listing's source recordings without waiting for the commit: they play
+    /// at once, and a writer thread makes them durable right after.
+    pub fn ensure_plugin_candidates_soon(
+        &self,
+        account: &AccountId,
+        inputs: Vec<(String, PluginCandidateInput, CandidateMetadata)>,
+        updated_by: &str,
+    ) -> Result<Vec<MediaCandidate>, MediaError> {
+        Ok(self
+            .candidates
+            .ensure_plugins_soon(account, inputs, updated_by)?)
+    }
+
+    /// Wait up to `limit` for recordings registered soon to be durable. False if not.
+    pub fn settle_candidates(&self, limit: std::time::Duration) -> bool {
+        self.candidates.settle(limit)
+    }
+
+    /// While the guard lives, recordings registered soon are not committed (tests).
+    #[doc(hidden)]
+    pub fn hold_candidate_commits(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.candidates.hold_commits()
+    }
+
     /// Register many source recordings in one durable commit. There is no one-track form:
     /// a commit per track made a search page cost a commit per result.
     pub fn ensure_plugin_candidates(

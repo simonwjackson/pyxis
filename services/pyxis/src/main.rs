@@ -176,8 +176,13 @@ async fn main() -> anyhow::Result<()> {
         Some(federation) => state.with_federation(federation.slot()),
         None => state,
     };
+    let media = state.media.clone();
     let served = api::serve(&settings, state).await;
     drop(federation);
+    // Recordings a last search registered are still being committed: finish them first.
+    if !media.settle_candidates(std::time::Duration::from_secs(10)) {
+        tracing::warn!("stopping with source candidates not yet durable");
+    }
     store.close()?;
     served
 }

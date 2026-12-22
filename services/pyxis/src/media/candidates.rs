@@ -145,20 +145,29 @@ struct CandidateRecord {
     updated_at: String,
 }
 
+// A sibling file: tests read src/media as one flat directory.
+#[path = "candidate_pending.rs"]
+mod pending;
+
 #[derive(Clone)]
 pub struct CandidateRepository {
     store: Store,
     mutation: Arc<Mutex<()>>,
+    pending: pending::Pending,
 }
+
+type Created = Vec<(MediaCandidate, CandidateRecord)>;
 
 impl CandidateRepository {
     pub fn new(store: Store) -> Self {
         CandidateRepository {
+            pending: pending::Pending::start(store.clone()),
             store,
             mutation: Arc::new(Mutex::new(())),
         }
     }
 
+    /// Register source recordings and commit them before answering.
     pub fn ensure_plugins(
         &self,
         account: &AccountId,
@@ -166,6 +175,46 @@ impl CandidateRepository {
         updated_by: &str,
     ) -> Result<Vec<MediaCandidate>, CandidateError> {
         let _guard = self.mutation.lock().expect("candidate mutation poisoned");
+        let (candidates, created) = self.plan(account, inputs, updated_by)?;
+        let records: Vec<_> = created.into_iter().map(|(c, r)| (c.id, r)).collect();
+        self.store
+            .put_batch(schema::TRACK_CANDIDATES, account, &records)?;
+        Ok(candidates)
+    }
+
+    /// Register source recordings for a listing: they play at once and become durable
+    /// right after, so the listing does not wait for a commit whose cost grows with the
+    /// database (about 1.1-1.7 s of a new search on the real core, measured 2026-12-22).
+    pub fn ensure_plugins_soon(
+        &self,
+        account: &AccountId,
+        inputs: Vec<(String, PluginCandidateInput, CandidateMetadata)>,
+        updated_by: &str,
+    ) -> Result<Vec<MediaCandidate>, CandidateError> {
+        let _guard = self.mutation.lock().expect("candidate mutation poisoned");
+        let (candidates, created) = self.plan(account, inputs, updated_by)?;
+        self.pending.add(account, created);
+        Ok(candidates)
+    }
+
+    /// Wait up to `limit` for candidates registered soon to be durable. False if not.
+    pub fn settle(&self, limit: std::time::Duration) -> bool {
+        self.pending.settle(limit)
+    }
+
+    /// While the guard lives, candidates registered soon stay in memory only (tests).
+    #[doc(hidden)]
+    pub fn hold_commits(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.pending.hold()
+    }
+
+    /// Which inputs are new or changed, without writing. Call under the mutation lock.
+    fn plan(
+        &self,
+        account: &AccountId,
+        inputs: Vec<(String, PluginCandidateInput, CandidateMetadata)>,
+        updated_by: &str,
+    ) -> Result<(Vec<MediaCandidate>, Created), CandidateError> {
         let existing = self.list(account)?;
         let mut created = Vec::new();
         let mut candidates = Vec::with_capacity(inputs.len());
@@ -181,10 +230,8 @@ impl CandidateRepository {
                 let mut candidate = candidate.clone();
                 if candidate.metadata.as_ref() != Some(&metadata) {
                     candidate.metadata = Some(metadata);
-                    created.push((
-                        candidate.id.clone(),
-                        candidate_record(&candidate, updated_by),
-                    ));
+                    let record = candidate_record(&candidate, updated_by);
+                    created.push((candidate.clone(), record));
                 }
                 candidates.push(candidate);
                 continue;
@@ -204,15 +251,11 @@ impl CandidateRepository {
                 fidelity: input.fidelity,
                 discovered_at: now(),
             };
-            created.push((
-                candidate.id.clone(),
-                candidate_record(&candidate, updated_by),
-            ));
+            let record = candidate_record(&candidate, updated_by);
+            created.push((candidate.clone(), record));
             candidates.push(candidate);
         }
-        self.store
-            .put_batch(schema::TRACK_CANDIDATES, account, &created)?;
-        Ok(candidates)
+        Ok((candidates, created))
     }
 
     pub fn add_plugin(
@@ -301,13 +344,16 @@ impl CandidateRepository {
         live_plugin_ids: &BTreeSet<String>,
         local: &LocalMediaStore,
     ) -> Result<ResolveOutcome, CandidateError> {
-        let Some(record) =
+        let stored =
             self.store
-                .get::<CandidateRecord>(schema::TRACK_CANDIDATES, account, candidate_id)?
-        else {
-            return Ok(ResolveOutcome::Unavailable);
+                .get::<CandidateRecord>(schema::TRACK_CANDIDATES, account, candidate_id)?;
+        let candidate = match stored {
+            Some(record) => MediaCandidate::try_from(record)?,
+            None => match self.pending.get(account, candidate_id) {
+                Some(candidate) => candidate,
+                None => return Ok(ResolveOutcome::Unavailable),
+            },
         };
-        let candidate = MediaCandidate::try_from(record)?;
         if candidate.track_id != aliases::canonical(&self.store, account, track_id)? {
             return Ok(ResolveOutcome::Unavailable);
         }
@@ -493,12 +539,21 @@ impl CandidateRepository {
             .collect())
     }
 
+    /// Stored candidates, then those registered soon that are not durable yet.
     fn list(&self, account: &AccountId) -> Result<Vec<MediaCandidate>, CandidateError> {
-        self.store
+        let mut candidates = self
+            .store
             .list::<CandidateRecord>(schema::TRACK_CANDIDATES, account)?
             .into_iter()
             .map(MediaCandidate::try_from)
-            .collect()
+            .collect::<Result<Vec<_>, _>>()?;
+        for waiting in self.pending.of(account) {
+            match candidates.iter_mut().find(|c| c.id == waiting.id) {
+                Some(stored) => *stored = waiting,
+                None => candidates.push(waiting),
+            }
+        }
+        Ok(candidates)
     }
 
     fn put(

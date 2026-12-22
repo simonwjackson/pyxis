@@ -127,6 +127,22 @@ everything provider-shaped lives at the edge behind a plugin protocol.
     listed with no alternatives, so `account.conflict.resolve` cannot settle it.
   - Output sessions (limit E) are not simulated: they need an output plugin process.
 
+- **A durable commit costs the size of the database (found from search, 2026-12-22).**
+  - `NativeRuntime::mutate` (proseql-native) serializes every collection and replaces the
+    whole `pyxis.yaml` durably on each commit. Registering 12 new tracks took one commit
+    of 642-683 ms on aka on a copy of the real 11.1 MB database, 1,027-1,052 ms on a
+    7.8 MB devcore copy, and 1.1-1.7 s of each new search on unzen. Every write in the
+    core pays it, not only search.
+  - Done now: listings register their tracks in memory and a writer thread commits them
+    after the answer (`ensure_plugin_candidates_soon`). New-query search on the real-size
+    copy went from 2.0-2.7 s to 1.5-2.1 s; a crash in the window loses only those
+    candidates.
+  - The systemic fix belongs in proseql-storage: an append-only change log beside the
+    snapshot, folded into a new snapshot when the log passes a size (or on close), so a
+    commit costs its own records plus one fsync. Cost: a log format, replay on open,
+    compaction, and the rollback guarantee for older binaries that read only the snapshot
+    (see `docs/artwork-cache.md`). Measure open time with a long log before landing.
+
 - **Media copy cost that grows with the library (found with D146, D147, 2026-12-22).**
   - Every store write rewrites the whole ProseQL file, and every real federation commit
     rewrites the whole `state.json`. Each published copy makes one of each, so a copy on a

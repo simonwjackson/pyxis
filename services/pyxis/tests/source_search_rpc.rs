@@ -616,6 +616,7 @@ async fn a_search_page_registers_its_tracks_in_one_commit() {
     let candidate = search_plugin().with_env("PYXIS_LAB_RESULT_COPIES", "8");
     let host = PluginHost::start(vec![candidate], HostPolicy::default()).expect("host");
     let state = AppState::open_with_plugins(store, host).expect("state");
+    let media = state.media.clone();
     let app = router(state);
     let token = claim(&app).await;
     let search = json!({
@@ -625,16 +626,22 @@ async fn a_search_page_registers_its_tracks_in_one_commit() {
 
     let before = counter.commits();
     let first = rpc(&app, search.clone(), Some(&token)).await;
-    let registered = counter.commits() - before;
     assert_eq!(
         first["outcome"]["value"]["tracks"].as_array().map(Vec::len),
         Some(8)
     );
-    // A commit per track cost about 0.85 s each on a busy core: 17 s for one page.
-    assert_eq!(registered, 1, "eight new tracks, one commit");
+    // A commit per track cost about 0.85 s each on a busy core: 17 s for one page. The
+    // page now commits once, after the answer.
+    assert!(media.settle_candidates(std::time::Duration::from_secs(10)));
+    assert_eq!(
+        counter.commits() - before,
+        1,
+        "eight new tracks, one commit"
+    );
 
     let before = counter.commits();
     rpc(&app, search, Some(&token)).await;
+    assert!(media.settle_candidates(std::time::Duration::from_secs(10)));
     assert_eq!(
         counter.commits() - before,
         0,
@@ -877,4 +884,61 @@ async fn a_newer_search_from_the_same_device_replaces_the_older_one() {
         1,
         "the replaced search asked for more: {first:?}"
     );
+}
+
+/// A search answers before its tracks are durable, and a track tapped in that window
+/// plays: playback reads the candidates still waiting for their commit.
+#[tokio::test]
+// The guard is the point: it keeps the commit window open across the request. The writer
+// is its own thread, so nothing on this runtime waits for it.
+#[allow(clippy::await_holding_lock)]
+async fn a_found_track_plays_before_its_registration_is_durable() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = Store::open(dir.path()).expect("store");
+    let counter = store.clone();
+    let host = PluginHost::start(vec![search_plugin()], HostPolicy::default()).expect("host");
+    let plugins = host.clone();
+    let state = AppState::open_with_plugins(store, host).expect("state");
+    let media = state.media.clone();
+    let app = router(state);
+    let token = claim(&app).await;
+
+    let before = counter.commits();
+    let held = media.hold_candidate_commits();
+    let result = rpc(
+        &app,
+        json!({ "_tag": "source.search.run", "payload": { "query": "Bowie", "limit": 5 } }),
+        Some(&token),
+    )
+    .await;
+    let track = &result["outcome"]["value"]["tracks"][0];
+    let track_id = track["id"].as_str().expect("track id");
+    assert_eq!(counter.commits(), before, "the answer waited for no commit");
+    assert!(matches!(
+        media
+            .resolve(&AccountId::new("default"), track_id, &plugins.live_ids())
+            .expect("resolve"),
+        ResolveOutcome::Ready(_)
+    ));
+    assert_eq!(track["playableFormat"]["status"], "atFetch", "{track}");
+
+    drop(held);
+    assert!(media.settle_candidates(std::time::Duration::from_secs(10)));
+    assert_eq!(counter.commits() - before, 1);
+    // Durable now: a core opened on the same state plays it too.
+    drop(app);
+    drop(media);
+    drop(plugins);
+    let reopened = AppState::open(counter.clone()).expect("reopen");
+    assert!(matches!(
+        reopened
+            .media
+            .resolve(
+                &AccountId::new("default"),
+                track_id,
+                &std::collections::BTreeSet::from(["search-source".to_owned()])
+            )
+            .expect("resolve"),
+        ResolveOutcome::Ready(_)
+    ));
 }
