@@ -10,7 +10,6 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use ulid::Ulid;
 
 use crate::db::schema;
 use crate::db::store::{AccountId, Store, StoreError};
@@ -27,6 +26,7 @@ use crate::plugins::host::{PluginCallError, PluginHost};
 use crate::plugins::protocol::PluginCapability;
 use crate::plugins::registry::PluginStatus;
 use crate::sessions::{SessionError, Sessions};
+use crate::transfer::StagingFile;
 
 const PROVIDER_ID: &str = "soulseek";
 const MAX_SEARCH_RESULTS: usize = 100;
@@ -651,29 +651,6 @@ impl UpgradeJobRecord {
 #[derive(Deserialize)]
 struct AccountIdentity {
     id: String,
-}
-
-struct StagingFile {
-    path: PathBuf,
-}
-
-impl StagingFile {
-    fn new(root: &Path) -> Result<Self, std::io::Error> {
-        fs::create_dir_all(root)?;
-        Ok(StagingFile {
-            path: root.join(format!("{}.partial", Ulid::new())),
-        })
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for StagingFile {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
 }
 
 fn parse_search(value: Value) -> Result<UpgradeSearchResponse, String> {

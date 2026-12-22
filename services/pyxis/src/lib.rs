@@ -28,6 +28,7 @@ pub mod source_catalog;
 mod source_cursors;
 pub mod stations;
 pub mod stream;
+mod transfer;
 
 /// Version reported by `system.status.get` and the `--version` flag.
 pub fn version() -> &'static str {

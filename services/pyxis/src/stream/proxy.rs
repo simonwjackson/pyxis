@@ -108,24 +108,22 @@ pub async fn fetch_to_cache(
         return Ok(target);
     }
 
-    let temporary = cache.temporary(key);
+    let staging = crate::transfer::StagingFile::at(cache.temporary(key));
+    let temporary = staging.path();
     let mut received = 0_u64;
-    let result = fetch_chunks(&temporary, descriptor, client, &mut received).await;
+    let result = fetch_chunks(temporary, descriptor, client, &mut received).await;
     match result {
-        Ok(()) => match tokio::fs::rename(&temporary, &target).await {
+        Ok(()) => match tokio::fs::rename(temporary, &target).await {
             Ok(()) => Ok(target),
             Err(error) => Err(FetchError {
                 error: error.into(),
                 started: true,
             }),
         },
-        Err(error) => {
-            let _ = tokio::fs::remove_file(&temporary).await;
-            Err(FetchError {
-                error,
-                started: received > 0,
-            })
-        }
+        Err(error) => Err(FetchError {
+            error,
+            started: received > 0,
+        }),
     }
 }
 

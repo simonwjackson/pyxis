@@ -512,7 +512,8 @@ async fn fetch_via_plugin(
         return Ok(target);
     }
 
-    let temporary = cache.temporary(key);
+    let staging = crate::transfer::StagingFile::at(cache.temporary(key));
+    let temporary = staging.path();
     let target_path = temporary.to_string_lossy().into_owned();
     let operation_path = target_path.clone();
     let called = tokio::task::spawn_blocking(move || {
@@ -536,64 +537,56 @@ async fn fetch_via_plugin(
             .map_err(|error| error.to_string())
     })
     .await;
-    let result = async {
-        let value = match called {
-            Ok(Ok(value)) => value,
-            Ok(Err(error)) => {
-                return Err(RpcFailure::retryable(
-                    "plugin.streamFetch",
-                    error.to_string(),
-                ));
-            }
-            Err(error) => {
-                return Err(RpcFailure::retryable(
-                    "plugin.streamFetch",
-                    error.to_string(),
-                ));
-            }
-        };
-        let response: PluginFileResponse = serde_json::from_value(value).map_err(|error| {
-            RpcFailure::permanent("plugin.invalidStreamFetch", error.to_string())
-        })?;
-        if response.kind != "local" || response.target_path != target_path {
-            return Err(RpcFailure::permanent(
-                "plugin.invalidStreamFetch",
-                "plugin did not confirm the exact core-owned target path",
-            ));
-        }
-        let metadata = tokio::fs::metadata(&temporary)
-            .await
-            .map_err(|error| RpcFailure::retryable("plugin.streamFetch", error.to_string()))?;
-        if !metadata.is_file() || metadata.len() == 0 {
+    let value = match called {
+        Ok(Ok(value)) => value,
+        Ok(Err(error)) => {
             return Err(RpcFailure::retryable(
                 "plugin.streamFetch",
-                "plugin completed without writing audio bytes",
+                error.to_string(),
             ));
         }
-        if metadata.len() > MAX_STREAM_BYTES {
-            return Err(RpcFailure::permanent(
-                "upstream.tooLarge",
-                format!("plugin wrote more than {MAX_STREAM_BYTES} bytes"),
+        Err(error) => {
+            return Err(RpcFailure::retryable(
+                "plugin.streamFetch",
+                error.to_string(),
             ));
         }
-        let file = tokio::fs::File::open(&temporary)
-            .await
-            .map_err(|error| RpcFailure::retryable("cache.io", error.to_string()))?;
-        file.sync_all()
-            .await
-            .map_err(|error| RpcFailure::retryable("cache.io", error.to_string()))?;
-        drop(file);
-        tokio::fs::rename(&temporary, &target)
-            .await
-            .map_err(|error| RpcFailure::retryable("cache.io", error.to_string()))?;
-        Ok(target.clone())
+    };
+    let response: PluginFileResponse = serde_json::from_value(value).map_err(|error| {
+        RpcFailure::permanent("plugin.invalidStreamFetch", error.to_string())
+    })?;
+    if response.kind != "local" || response.target_path != target_path {
+        return Err(RpcFailure::permanent(
+            "plugin.invalidStreamFetch",
+            "plugin did not confirm the exact core-owned target path",
+        ));
     }
-    .await;
-
-    if result.is_err() {
-        let _ = tokio::fs::remove_file(&temporary).await;
+    let metadata = tokio::fs::metadata(temporary)
+        .await
+        .map_err(|error| RpcFailure::retryable("plugin.streamFetch", error.to_string()))?;
+    if !metadata.is_file() || metadata.len() == 0 {
+        return Err(RpcFailure::retryable(
+            "plugin.streamFetch",
+            "plugin completed without writing audio bytes",
+        ));
     }
-    result
+    if metadata.len() > MAX_STREAM_BYTES {
+        return Err(RpcFailure::permanent(
+            "upstream.tooLarge",
+            format!("plugin wrote more than {MAX_STREAM_BYTES} bytes"),
+        ));
+    }
+    let file = tokio::fs::File::open(temporary)
+        .await
+        .map_err(|error| RpcFailure::retryable("cache.io", error.to_string()))?;
+    file.sync_all()
+        .await
+        .map_err(|error| RpcFailure::retryable("cache.io", error.to_string()))?;
+    drop(file);
+    tokio::fs::rename(temporary, &target)
+        .await
+        .map_err(|error| RpcFailure::retryable("cache.io", error.to_string()))?;
+    Ok(target.clone())
 }
 
 async fn serve_file(
