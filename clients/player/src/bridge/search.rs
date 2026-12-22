@@ -114,7 +114,7 @@ impl Bridge {
             let (shared, covers) = (view.search.clone(), view.clone());
             view.post(move |app| {
                 let mut state = shared.lock().unwrap();
-                if state.sequence != sequence {
+                if !state.current(sequence) {
                     return;
                 }
                 let art = show(app, &mut state, hits, provider, &library);
@@ -187,7 +187,7 @@ impl Bridge {
                 let Some(image) = image else { continue };
                 let shared = view.search.clone();
                 view.post(move |app| {
-                    if shared.lock().unwrap().sequence == sequence {
+                    if shared.lock().unwrap().current(sequence) {
                         paint(app, &item, image);
                     }
                 });
