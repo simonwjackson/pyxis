@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test"
-import { radioPlaylistId } from "./internal-api"
+import { createYtMusicInternalApi, radioPlaylistId } from "./internal-api"
 import {
   isRecord,
   parseAlbum,
@@ -729,4 +729,32 @@ test("an artist without a radio endpoint is a typed failure", async () => {
     code: "ytmusic.noArtistMix",
     retryable: false,
   })
+})
+
+test("an album row that names its OLAK playlist needs no browse to be canonical", async () => {
+  const olak = "OLAK5uy_row-names-it"
+  const row = {
+    ...albumItem.musicResponsiveListItemRenderer,
+    overlay: {
+      musicItemThumbnailOverlayRenderer: {
+        content: {
+          musicPlayButtonRenderer: {
+            playNavigationEndpoint: { watchPlaylistEndpoint: { playlistId: olak } },
+          },
+        },
+      },
+    },
+  }
+  const endpoints: string[] = []
+  const api = createYtMusicInternalApi((async (url: URL | string) => {
+    const endpoint = new URL(String(url)).pathname.split("/").pop() ?? ""
+    endpoints.push(endpoint)
+    if (endpoint === "search")
+      return Response.json({ contents: [{ musicResponsiveListItemRenderer: row }] })
+    return Response.json({ responseContext: { visitorData: "visitor" } })
+  }) as typeof fetch)
+  const page = await api.searchAlbums("heroes", 12, false, undefined)
+  expect(page.items.map((a) => a.externalId)).toEqual([olak])
+  // One browse bootstraps visitor data; none is spent per album.
+  expect(endpoints).toEqual(["browse", "search"])
 })

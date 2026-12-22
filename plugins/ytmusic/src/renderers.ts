@@ -289,12 +289,13 @@ export function parseAlbumSearch(value: unknown): readonly YtMusicAlbumSummary[]
   walk(value, (record) => {
     const renderer = record.musicResponsiveListItemRenderer
     if (!isRecord(renderer)) return
-    const externalId = stringAt(renderer, ["navigationEndpoint", "browseEndpoint", "browseId"])
-    if (
-      externalId === undefined ||
-      (!externalId.startsWith("MPRE") && !externalId.startsWith("OLAK"))
-    )
+    const browsed = stringAt(renderer, ["navigationEndpoint", "browseEndpoint", "browseId"])
+    if (browsed === undefined || (!browsed.startsWith("MPRE") && !browsed.startsWith("OLAK")))
       return
+    // A row's play button names the album's OLAK playlist, the canonical id a browse of
+    // the MPRE page would give (24 of 24 rows agreed, 2026-12-22), so most albums need
+    // no browse each.
+    const externalId = browsed.startsWith("OLAK") ? browsed : (rowAlbumId(renderer) ?? browsed)
     const columns = arrayAt(renderer, ["flexColumns"])
     const title = runTexts(columns?.[0])[0]
     if (title === undefined) return
@@ -317,6 +318,15 @@ export function parseAlbumSearch(value: unknown): readonly YtMusicAlbumSummary[]
     })
   })
   return [...albums.values()]
+}
+
+function rowAlbumId(renderer: Record<string, unknown>): string | undefined {
+  let id: string | undefined
+  walk(renderer, (node) => {
+    const playlist = stringAt(node, ["watchPlaylistEndpoint", "playlistId"])
+    if (playlist?.startsWith("OLAK5uy_")) id ??= playlist
+  })
+  return id
 }
 
 export function continuationToken(data: unknown) {

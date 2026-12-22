@@ -227,6 +227,8 @@ export function createYtMusicInternalApi(fetcher: typeof fetch = fetch): YtMusic
         cursor,
         parseAlbumSearch,
       )
+      // Only rows that did not name their OLAK id cost a browse each; the transport
+      // allows five requests a second, so twelve browses held album search ~2 s.
       const items = await Promise.all(
         page.items.map(async (album) => ({
           ...album,
