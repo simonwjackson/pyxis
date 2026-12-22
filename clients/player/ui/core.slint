@@ -3,7 +3,7 @@
 // view models of types.slint; the UI never sees raw RPC types. When `use-fixtures` is
 // true (slint-viewer, or the app started with fixtures), the screens draw the fixture
 // globals instead and nothing here is read.
-import { Album, Track, Artist, FoundAlbum, FoundTrack, SourceFailure, Listen, Shelf, Station, Session } from "types.slint";
+import { Album, Track, Artist, FoundAlbum, FoundTrack, SourceFailure, Listen, Shelf, Station, Session, Setting } from "types.slint";
 
 // Where the player stands with its core.
 export enum Connection {
@@ -38,6 +38,8 @@ export struct ShelfRow {
 export global Core {
     // True: screens draw fixture data. Rust sets it false when it runs against a core.
     in-out property <bool> use-fixtures: true;
+    // The live/sample switch in Settings asks for this; Rust sets `use-fixtures`.
+    callback set-fixtures(bool);
 
     // Connection and sign-in.
     in-out property <Connection> connection: Connection.no-core;
@@ -80,8 +82,13 @@ export global Core {
     in-out property <[Album]> artist-albums;
 
     // Search (source.search). Each source that failed appears once in `search-failures`;
-    // results from the sources that answered still show.
+    // results from the sources that answered still show. Called on every edit of the
+    // field, clearing and a recent-search tap included; Rust debounces.
     callback search(string);
+    // A provider artist from the results was opened (after Nav.open-artist), by Artist.id.
+    callback open-search-artist(string);
+    // A live song result was tapped, by FoundTrack.id.
+    callback play-search-song(string);
     in-out property <string> search-query;
     in-out property <Feed> search-feed: { state: Load.empty };
     in-out property <[FoundAlbum]> search-albums;
@@ -107,6 +114,13 @@ export global Core {
 
     // Load every library model again (the retry on an error view).
     callback refresh();
+
+    // Settings rows below the core row. A row with an `action` calls settings-action
+    // when tapped ("pair"); `settings-message` shows its answer (a pairing code) or a
+    // refusal in plain words, empty when there is nothing to say.
+    in-out property <[Setting]> settings;
+    in-out property <string> settings-message;
+    callback settings-action(string);
 
     // The Library grid's on-screen range of `albums` (first index, count), plus one row
     // above and below. Called on scroll, resize and new data, only when the range moves.

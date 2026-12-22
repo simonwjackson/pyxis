@@ -1,6 +1,6 @@
 // Data: what the screens read. One switch, Core.use-fixtures, picks the fixture
 // globals or the models Rust fills in Core; screens never read either directly.
-import { Album, Track, Artist, FoundAlbum, FoundTrack, SourceFailure, Listen, Shelf, Station, Session } from "types.slint";
+import { Album, Track, Artist, FoundAlbum, FoundTrack, SourceFailure, Listen, Shelf, Station, Session, Setting } from "types.slint";
 import { More } from "more-fixtures.slint";
 import { Core, Feed, Load, ShelfRow } from "core.slint";
 import { Library, Mock } from "fixtures.slint";
@@ -53,6 +53,13 @@ export global Data {
     public function open-artist(name: string) { if (!self.fx) { Core.open-artist(name); } }
     public function filter(shelf: string, tag: string) { if (!self.fx) { Core.filter-albums(shelf, tag); } }
     public function search(q: string) { if (!self.fx) { Core.search(q); } }
+    public function open-search-artist(id: string) { if (!self.fx && id != "") { Core.open-search-artist(id); } }
+    public function play-search-song(id: string) { if (!self.fx && id != "") { Core.play-search-song(id); } }
+
+    // Settings rows below the core row.
+    out property <[Setting]> settings: self.fx ? More.settings : Core.settings;
+    out property <string> settings-message: self.fx ? "" : Core.settings-message;
+    public function settings-action(a: string) { if (!self.fx && a != "") { Core.settings-action(a); } }
     public function set-volume(v: float) { if (!self.fx) { Core.set-volume(v); } }
 
     // A remote command is in flight: repeat commands (play, pause, volume) wait.

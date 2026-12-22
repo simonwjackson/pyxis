@@ -28,10 +28,10 @@ import { Track } from "types.slint";
 import { LibraryView } from "library.slint";
 import { Found } from "search-fixtures.slint";
 import { Core, Connection, Load, Feed, ShelfRow } from "core.slint";
-import { Artist, FoundAlbum, FoundTrack, SourceFailure, Listen, Shelf, Station, Session } from "types.slint";
+import { Artist, FoundAlbum, FoundTrack, SourceFailure, Listen, Shelf, Station, Session, Setting } from "types.slint";
 import { FirstRunScreen } from "firstrun.slint";
 import { Problem } from "feed.slint";
-export { Nav, Player, Mock, Library, Album, Avail, QueueItem, Tracks, Track, LibraryView, Core, Connection, Load, Feed, ShelfRow, Artist, FoundAlbum, FoundTrack, SourceFailure, Listen, Shelf, Station, Session }
+export { Nav, Player, Mock, Library, Album, Avail, QueueItem, Tracks, Track, LibraryView, Core, Connection, Load, Feed, ShelfRow, Artist, FoundAlbum, FoundTrack, SourceFailure, Listen, Shelf, Station, Session, Setting }
 
 export component AppWindow inherits Window {
     title: "Pyxis";
@@ -61,6 +61,8 @@ export component AppWindow inherits Window {
     in-out property <string> controlled-session-id <=> Core.controlled-session-id;
     in-out property <string> session-message <=> Core.session-message;
     in-out property <bool> session-busy <=> Core.session-busy;
+    in-out property <[Setting]> settings <=> Core.settings;
+    in-out property <string> settings-message <=> Core.settings-message;
 
     property <NavMode> nav: Plan.nav(self.width, self.height);
     property <BarMode> bar: Plan.bar(self.width, self.height);

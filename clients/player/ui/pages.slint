@@ -284,8 +284,40 @@ export component SettingsScreen inherits Rectangle {
                 vertical-alignment: bottom;
             }
             CoreRow { }
-            for s[i] in More.settings: VerticalLayout {
-                if i == 0 || More.settings[i - 1].group != s.group: Text {
+            // The live/sample switch; the core row's Connect is its other half.
+            if !Data.fx: Rectangle {
+                height: 56px;
+                max-width: 720px;
+                border-radius: Theme.r-card;
+                background: sw.pressed || (Plan.pointer && sw.has-hover) ? Theme.raised : transparent;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    Icon { name: "offline"; size: 20px; color: Theme.ash; }
+                    Text { text: "Show sample data"; font-size: Theme.t-md; color: Theme.bone; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    Text { text: "Off"; font-size: Theme.t-sm; color: Theme.ash; vertical-alignment: center; }
+                    Icon { name: "right"; size: 18px; color: Theme.smoke; }
+                }
+                sw := TouchArea { clicked => { Core.set-fixtures(true); } }
+            }
+            // The answer to a row's action (a pairing code), or why it was refused.
+            if Data.settings-message != "": Rectangle {
+                max-width: 720px;
+                height: note.preferred-height;
+                border-radius: Theme.r-card;
+                border-width: 1px;
+                border-color: Theme.line;
+                note := HorizontalLayout {
+                    padding: 12px;
+                    padding-left: 16px;
+                    Text { text: Data.settings-message; font-size: Theme.t-md; color: Theme.bone; wrap: word-wrap; }
+                }
+            }
+            for s[i] in Data.settings: VerticalLayout {
+                // A row a core can't do yet: dimmed, no action, no chevron.
+                property <bool> live-action: s.available && s.action != "";
+                if i == 0 || Data.settings[i - 1].group != s.group: Text {
                     text: s.group;
                     font-size: Theme.t-sm;
                     font-weight: 600;
@@ -297,7 +329,8 @@ export component SettingsScreen inherits Rectangle {
                     height: 56px;
                     max-width: 720px;
                     border-radius: Theme.r-card;
-                    background: (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.raised : transparent;
+                    opacity: s.available ? 1 : 0.45;
+                    background: (Data.fx || live-action) && (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.raised : transparent;
                     HorizontalLayout {
                         padding-left: 12px;
                         padding-right: 12px;
@@ -305,9 +338,12 @@ export component SettingsScreen inherits Rectangle {
                         Icon { name: s.icon; size: 20px; color: Theme.ash; }
                         Text { text: s.label; font-size: Theme.t-md; color: Theme.bone; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                         Text { text: s.value; font-size: Theme.t-sm; color: Theme.ash; vertical-alignment: center; overflow: elide; }
-                        Icon { name: "right"; size: 18px; color: Theme.smoke; }
+                        if Data.fx || live-action: Icon { name: "right"; size: 18px; color: Theme.smoke; }
                     }
-                    ta := TouchArea { }
+                    ta := TouchArea {
+                        enabled: Data.fx || live-action;
+                        clicked => { Data.settings-action(s.action); }
+                    }
                 }
             }
         }

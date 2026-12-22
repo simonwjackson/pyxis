@@ -193,8 +193,7 @@ export component CoreRow inherits Rectangle {
                 h: 36px;
                 clicked => {
                     if (Core.use-fixtures) {
-                        Core.use-fixtures = false;
-                        Core.connection = Connection.no-core;
+                        Core.set-fixtures(false);
                     } else {
                         root.asking = true;
                     }

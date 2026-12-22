@@ -1,9 +1,8 @@
 // Fake sample data for Now playing, Devices, Playlists and Bookmarks. Data file.
-import { Session, Lyric, Track, Avail } from "types.slint";
+import { Session, Lyric, Track, Avail, Setting } from "types.slint";
 import { Library, Mock } from "fixtures.slint";
 
 export struct Playlist { name: string, count: int, length: string, a: image, b: image, c: image, d: image }
-export struct Setting { group: string, label: string, value: string, icon: string }
 
 export global More {
     // Placeholder words, not the song's lyrics. Timed: -1 sung, 0 now, 1 to come.
@@ -54,14 +53,14 @@ export global More {
     ];
 
     out property <[Setting]> settings: [
-        { group: "Account", label: "Account", value: "default", icon: "person" },
-        { group: "Account", label: "Pair a new device", value: "Show a code", icon: "phone" },
-        { group: "Sources", label: "YouTube Music", value: "Connected", icon: "fetch" },
-        { group: "Sources", label: "Pandora", value: "Connected", icon: "station" },
-        { group: "Sources", label: "Source order for equal quality", value: "YouTube Music, Pandora", icon: "sort" },
-        { group: "Speakers", label: "Sonos", value: "2 rooms", icon: "speaker" },
-        { group: "This device", label: "Name", value: "asama", icon: "laptop" },
-        { group: "This device", label: "Kept on this device", value: "14 albums, 6.2 GB", icon: "pin" },
-        { group: "This device", label: "Sleep timer fade", value: "30 seconds", icon: "volume" },
+        { group: "Account", label: "Account", value: "default", icon: "person", available: true },
+        { group: "Account", label: "Pair a new device", value: "Show a code", icon: "phone", available: true },
+        { group: "Sources", label: "YouTube Music", value: "Connected", icon: "fetch", available: true },
+        { group: "Sources", label: "Pandora", value: "Connected", icon: "station", available: true },
+        { group: "Sources", label: "Source order for equal quality", value: "YouTube Music, Pandora", icon: "sort", available: true },
+        { group: "Speakers", label: "Sonos", value: "2 rooms", icon: "speaker", available: true },
+        { group: "This device", label: "Name", value: "asama", icon: "laptop", available: true },
+        { group: "This device", label: "Kept on this device", value: "14 albums, 6.2 GB", icon: "pin", available: true },
+        { group: "This device", label: "Sleep timer fade", value: "30 seconds", icon: "volume", available: true },
     ];
 }

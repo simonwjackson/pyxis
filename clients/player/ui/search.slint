@@ -29,20 +29,15 @@ export component SearchBox inherits Rectangle {
             color: Theme.bone;
             vertical-alignment: center;
             single-line: true;
-            // A core searches once typing pauses, or at once on Enter.
-            edited => { pause.running = false; pause.running = true; }
-            accepted => { pause.running = false; Data.search(Found.query); }
-        }
-        pause := Timer {
-            interval: 350ms;
-            running: false;
-            triggered => { self.running = false; Data.search(Found.query); }
+            // Every edit goes to the core, which debounces.
+            edited => { Data.search(Found.query); }
+            accepted => { Data.search(Found.query); }
         }
         if Found.query != "": IconButton {
             y: (parent.height - self.height) / 2;
             icon: "close";
             size: 18px;
-            clicked => { Found.query = ""; }
+            clicked => { Found.query = ""; Data.search(""); }
         }
     }
     if Found.query == "": Text {
@@ -120,6 +115,7 @@ component ArtistCard inherits VerticalLayout {
         pa := TouchArea {
             clicked => {
                 Nav.open-artist({ id: "", title: "", artist: root.artist.name, year: 0, art: root.artist.art, has-art: root.artist.has-art, tint: root.artist.tint, tags: [], track-count: 0, length: "", added: "" });
+                Data.open-search-artist(root.artist.id);
             }
         }
     }
@@ -179,7 +175,10 @@ component SongRow inherits Rectangle {
     ta := TouchArea {
         z: -1;
         clicked => {
-            if (!root.off) {
+            if (root.off) { return; }
+            // A core plays the result itself; fixture mode queues it here.
+            if (!Data.fx) { Data.play-search-song(root.track.id); return; }
+            if (Data.fx) {
                 Player.context = "Search";
                 Player.play-tracks(
                     { id: root.track.title, title: root.track.album != "" ? root.track.album : root.track.title, artist: root.track.artist, year: 0, art: root.track.art, has-art: root.track.has-art, tint: root.track.tint, tags: [], track-count: 1, length: root.track.duration, added: "" },
@@ -247,7 +246,7 @@ export component SearchScreen inherits Rectangle {
                         Text { text: q; font-size: Theme.t-md; color: Theme.bone; vertical-alignment: center; horizontal-stretch: 1; }
                         Icon { name: "right"; size: 18px; color: Theme.smoke; }
                     }
-                    rq := TouchArea { clicked => { Found.query = q; } }
+                    rq := TouchArea { clicked => { Found.query = q; Data.search(q); } }
                 }
             }
             if root.asked && !root.ready: HorizontalLayout {

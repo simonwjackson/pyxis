@@ -64,6 +64,8 @@ export struct Station {
 
 // RpcSourceArtistSummary.
 export struct Artist {
+    // Opaque; Core.open-search-artist takes it for a provider artist.
+    id: string,
     name: string,
     source: string,
     art: image,
@@ -88,6 +90,8 @@ export struct FoundAlbum {
 
 // RpcSearchTrack.
 export struct FoundTrack {
+    // Opaque; Core.play-search-song takes it.
+    id: string,
     title: string,
     artist: string,
     album: string,
@@ -134,4 +138,15 @@ export struct Lyric {
     state: int,
     // Start of the line in a 10:16 track; other tracks scale it to their length.
     ms: int,
+}
+
+// One Settings row. `available: false` draws it dimmed with no action; `action` is what
+// Core.settings-action receives when the row is tapped ("pair"), empty for none.
+export struct Setting {
+    group: string,
+    label: string,
+    value: string,
+    icon: string,
+    available: bool,
+    action: string,
 }
