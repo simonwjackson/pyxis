@@ -642,23 +642,45 @@ async fn a_search_page_registers_its_tracks_in_one_commit() {
     );
 }
 
-fn slow_source(id: &str, delay_ms: u64) -> PluginCandidate {
+/// A source whose search kinds answer only when the test opens them (see the laboratory).
+fn held_source(id: &str, gate: &std::path::Path) -> PluginCandidate {
     search_plugin()
         .with_env("PYXIS_LAB_ID", id)
         .with_env("PYXIS_LAB_ALBUM", "MPRE_album|Heroes|David Bowie")
         .with_env("PYXIS_LAB_ARTIST", "UC1234567890123456789012|David Bowie")
-        .with_env("PYXIS_LAB_SEARCH_DELAY_MS", delay_ms.to_string())
+        .with_env("PYXIS_LAB_SEARCH_GATE", gate.to_str().expect("gate path"))
 }
 
-#[tokio::test]
+/// Wait until every named file exists in `gate`, and say when that was.
+async fn asked(gate: &std::path::Path, files: &[&str]) -> std::time::Instant {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !files.iter().all(|f| gate.join(f).exists()) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "never asked: {files:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    std::time::Instant::now()
+}
+
+/// Sources answer side by side, and the deadline names what is late. The two sources hold
+/// every answer until the test releases it, so the outcome follows from the order of
+/// events, not from how fast this machine is:
+/// 1. Both sources are asked for tracks while neither has answered: side by side. In
+///    series, the second would never be asked while the first is held.
+/// 2. Tracks are held until the deadline has passed for certain, then released. A kind
+///    already asked still answers; neither source is asked for albums or artists, and
+///    both name those kinds as late.
+#[tokio::test(flavor = "multi_thread")]
 async fn sources_answer_side_by_side_and_the_deadline_names_what_is_late() {
+    const DEADLINE_MS: u64 = 1_000;
     let dir = tempfile::tempdir().expect("temp dir");
+    let gate = dir.path().join("gate");
+    std::fs::create_dir(&gate).expect("gate dir");
     let store = Store::open(dir.path()).expect("store");
-    // Each source takes 600 ms per kind: songs, albums, artists. In series the two would
-    // need 2.4 s for two kinds each; side by side with a 1 s deadline each asks two kinds
-    // and skips the third.
     let host = PluginHost::start(
-        vec![slow_source("slow-a", 600), slow_source("slow-b", 600)],
+        vec![held_source("slow-a", &gate), held_source("slow-b", &gate)],
         HostPolicy::default(),
     )
     .expect("host");
@@ -666,37 +688,70 @@ async fn sources_answer_side_by_side_and_the_deadline_names_what_is_late() {
     let app = router(state);
     let token = claim(&app).await;
 
-    let started = std::time::Instant::now();
-    let result = rpc(
-        &app,
-        json!({
-            "_tag": "source.search.run",
-            "payload": { "query": "Bowie", "limit": 5, "deadlineMs": 1000 }
-        }),
-        Some(&token),
-    )
-    .await;
-    let elapsed = started.elapsed();
+    let search = {
+        let (app, token) = (app.clone(), token.clone());
+        tokio::spawn(async move {
+            rpc(
+                &app,
+                json!({
+                    "_tag": "source.search.run",
+                    "payload": { "query": "Bowie", "limit": 5, "deadlineMs": DEADLINE_MS }
+                }),
+                Some(&token),
+            )
+            .await
+        })
+    };
+    // The core starts its deadline before it asks for tracks, so it has started by now.
+    let started = asked(&gate, &["slow-a.search.asked", "slow-b.search.asked"]).await;
+    tokio::time::sleep_until((started + std::time::Duration::from_millis(DEADLINE_MS)).into())
+        .await;
+    std::fs::write(gate.join("search.open"), b"").expect("open tracks");
+    // A core that ignored the deadline would ask for albums, which stay held: fail, not hang.
+    let result = tokio::time::timeout(std::time::Duration::from_secs(60), search)
+        .await
+        .expect("the search waited on a kind asked after the deadline")
+        .expect("search task");
 
     let value = &result["outcome"]["value"];
-    assert_eq!(result["outcome"]["status"], "ready");
-    assert_eq!(value["tracks"].as_array().map(Vec::len), Some(2));
-    assert_eq!(value["albums"].as_array().map(Vec::len), Some(2));
+    assert_eq!(result["outcome"]["status"], "ready", "{result}");
+    assert_eq!(
+        value["tracks"].as_array().map(Vec::len),
+        Some(2),
+        "{result}"
+    );
+    assert_eq!(value["albums"].as_array().map(Vec::len), Some(0));
     assert_eq!(value["artists"].as_array().map(Vec::len), Some(0));
     let mut late: Vec<_> = value["failures"]
         .as_array()
         .expect("failures")
         .iter()
         .map(|f| {
-            assert_eq!(f["failure"]["code"], "source.searchDeadline");
+            assert_eq!(f["failure"]["code"], "source.searchDeadline", "{f}");
             assert_eq!(f["failure"]["retryable"], true);
-            f["pluginId"].as_str().expect("plugin").to_owned()
+            format!(
+                "{}/{}",
+                f["pluginId"].as_str().expect("plugin"),
+                f["failure"]["message"].as_str().unwrap_or_default()
+            )
         })
         .collect();
     late.sort();
-    assert_eq!(late, ["slow-a", "slow-b"]);
-    assert!(
-        elapsed < std::time::Duration::from_millis(2_000),
-        "sources ran in series: {elapsed:?}"
-    );
+    let mut expected: Vec<String> = Vec::new();
+    for source in ["slow-a", "slow-b"] {
+        for kind in ["albums", "artists"] {
+            expected.push(format!(
+                "{source}/Laboratory {source} did not return {kind} in time."
+            ));
+        }
+    }
+    assert_eq!(late, expected);
+    for source in ["slow-a", "slow-b"] {
+        for op in ["album.search", "artist.search"] {
+            assert!(
+                !gate.join(format!("{source}.{op}.asked")).exists(),
+                "{source} was asked for {op} after the deadline"
+            );
+        }
+    }
 }

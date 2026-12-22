@@ -342,13 +342,16 @@ fn main() -> anyhow::Result<()> {
             )?;
             continue;
         }
-        // A slow provider: every search kind takes this long to answer.
+        // A provider the test holds: each search kind says it was asked, then answers only
+        // once the test opens that kind, so the test decides when each answer arrives.
         if call.operation.ends_with("search") {
-            if let Some(ms) = std::env::var("PYXIS_LAB_SEARCH_DELAY_MS")
-                .ok()
-                .and_then(|v| v.parse::<u64>().ok())
-            {
-                std::thread::sleep(Duration::from_millis(ms));
+            if let Ok(gate) = std::env::var("PYXIS_LAB_SEARCH_GATE") {
+                let gate = std::path::Path::new(&gate);
+                std::fs::write(gate.join(format!("{id}.{}.asked", call.operation)), b"")?;
+                let open = gate.join(format!("{}.open", call.operation));
+                while !open.exists() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
             }
         }
         let incoming_cursor = match &call.input {
