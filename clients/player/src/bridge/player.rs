@@ -1,6 +1,7 @@
 use super::Bridge;
 use crate::{
-    adapters::{album, availability, clock, model},
+    adapters::{album, availability, clock, model, song_album},
+    catalog::Catalog,
     core::{
         session::{Session, Transport},
         wire::Album,
@@ -10,7 +11,6 @@ use crate::{
     AppWindow, Core, Player, QueueItem,
 };
 use slint::{ComponentHandle, Model};
-use std::sync::Arc;
 use tokio::sync::mpsc;
 
 pub(super) fn stop(bridge: &Bridge) {
@@ -18,7 +18,7 @@ pub(super) fn stop(bridge: &Bridge) {
         task.abort();
     }
 }
-pub(super) fn install(app: &AppWindow, view: Bridge, client: Client, albums: Arc<Vec<Album>>) {
+pub(super) fn install(app: &AppWindow, view: Bridge, client: Client, catalog: Catalog) {
     let player = app.global::<Player>();
     let (tx, rx) = mpsc::unbounded_channel();
     let controls = tx.downgrade();
@@ -39,28 +39,43 @@ pub(super) fn install(app: &AppWindow, view: Bridge, client: Client, albums: Arc
     });
     let play = send.clone();
     let window = app.as_weak();
-    let library = albums.clone();
-    let request = move |id: slint::SharedString, index: usize, from_row: bool| {
+    let known = catalog.clone();
+    // Library albums and provider albums opened from Search both queue by track ids.
+    let request = move |id: slint::SharedString, index: usize| {
         let Some(app) = window.upgrade() else {
             return;
         };
-        let search = from_row && app.global::<crate::Nav>().get_screen() == "search";
-        if search
-            || !library
-                .iter()
-                .any(|a| a.id == id.as_str() && index < a.tracks.len())
+        if !known
+            .all()
+            .iter()
+            .any(|a| a.id == id.as_str() && index < a.tracks.len())
         {
             app.global::<Player>()
-                .set_playback_error("Only songs in your library play for now.".into());
+                .set_playback_error("This album has no tracks to play.".into());
             return;
         }
         play(Control::Album(id.to_string(), index));
     };
     let tracks = request.clone();
-    player.on_play_tracks(move |album, _, i| tracks(album.id, i.max(0) as usize, true));
+    player.on_play_tracks(move |album, _, i| tracks(album.id, i.max(0) as usize));
     let album = request.clone();
-    player.on_play_album(move |a| album(a.id, 0, false));
-    player.on_play_album_id(move |id| request(id, 0, false));
+    player.on_play_album(move |a| album(a.id, 0));
+    let song = request.clone();
+    player.on_play_album_id(move |id| request(id, 0));
+    let (found, window, known) = (view.clone(), app.as_weak(), catalog.clone());
+    core.on_play_search_song(move |id| {
+        let Some(value) = super::search::song(&found, id.as_str()) else {
+            if let Some(app) = window.upgrade() {
+                app.global::<Player>()
+                    .set_playback_error("That song left the results. Search again.".into());
+            }
+            return;
+        };
+        let single = song_album(value);
+        let id = single.id.clone();
+        known.remember(single);
+        song(id.into(), 0);
+    });
     let play = send.clone();
     player.on_toggle_play(move || play(Control::Toggle));
     let play = send.clone();
@@ -76,10 +91,10 @@ pub(super) fn install(app: &AppWindow, view: Bridge, client: Client, albums: Arc
     });
     let ui = view.clone();
     let task = view.runtime.spawn(async move {
-        let media = crate::desktop::Media::attach(client.clone(), albums.clone(), controls);
-        let result = playback::run(client, albums.clone(), rx, |event| {
+        let media = crate::desktop::Media::attach(client.clone(), catalog.clone(), controls);
+        let result = playback::run(client, catalog.clone(), rx, |event| {
             media.update(&event);
-            let data = albums.clone();
+            let data = catalog.all();
             ui.post(move |app| {
                 let player = app.global::<Player>();
                 match event {

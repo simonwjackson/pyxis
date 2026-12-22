@@ -19,6 +19,7 @@ pub enum Error {
     Storage,
     Address,
     NoSources,
+    Unsupported,
     Session(&'static str),
 }
 
@@ -62,6 +63,7 @@ enum Outcome<T> {
     Expired,
     PairingRequired,
     NoSources,
+    Unsupported,
 }
 
 impl<T> Response<T> {
@@ -88,6 +90,7 @@ impl<T> Response<T> {
             Outcome::InvalidCode => Err(Error::InvalidCode),
             Outcome::Expired => Err(Error::ExpiredCode),
             Outcome::NoSources => Err(Error::NoSources),
+            Outcome::Unsupported => Err(Error::Unsupported),
             Outcome::Conflict(f)
             | Outcome::Rejected(f)
             | Outcome::Invalid(f)
@@ -274,11 +277,6 @@ impl Client {
             cursor = page.next_cursor;
         }
         Ok(events)
-    }
-
-    pub async fn search(&self, query: &str) -> Result<Search> {
-        self.call("source.search.run", SearchRequest { query })
-            .await
     }
 
     pub async fn stations(&self) -> Result<Stations> {

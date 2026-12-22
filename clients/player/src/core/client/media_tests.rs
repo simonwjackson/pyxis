@@ -41,14 +41,28 @@ async fn media_probe() {
         .clone();
     let (tx, rx) = mpsc::unbounded_channel();
     let (peer, input) = mpsc::unbounded_channel();
-    let media = Media::attach(client.clone(), albums.clone(), tx.downgrade());
-    let host = tokio::spawn(playback::run(client, albums.clone(), rx, move |update| {
-        if let Update::Problem(ref s) = update {
-            eprintln!("problem: {s}");
-        }
-        media.update(&update);
-    }));
-    let second = tokio::spawn(playback::run(other, albums, input, |_| {}));
+    let media = Media::attach(
+        client.clone(),
+        crate::catalog::Catalog::new(albums.clone()),
+        tx.downgrade(),
+    );
+    let host = tokio::spawn(playback::run(
+        client,
+        crate::catalog::Catalog::new(albums.clone()),
+        rx,
+        move |update| {
+            if let Update::Problem(ref s) = update {
+                eprintln!("problem: {s}");
+            }
+            media.update(&update);
+        },
+    ));
+    let second = tokio::spawn(playback::run(
+        other,
+        crate::catalog::Catalog::new(albums),
+        input,
+        |_| {},
+    ));
     sleep(Duration::from_millis(700)).await;
     tx.send(Control::Album(album, 0)).unwrap();
     sleep(Duration::from_secs(12)).await;
@@ -92,9 +106,14 @@ async fn launch_pauses_saved_playback_without_resetting_position() {
     let restored = device.connect(address, None).await.unwrap();
     let (tx, rx) = mpsc::unbounded_channel();
     let (send, mut updates) = mpsc::unbounded_channel();
-    let task = tokio::spawn(playback::run(restored, albums, rx, move |e| {
-        let _ = send.send(e);
-    }));
+    let task = tokio::spawn(playback::run(
+        restored,
+        crate::catalog::Catalog::new(albums),
+        rx,
+        move |e| {
+            let _ = send.send(e);
+        },
+    ));
     // Check both the initial load and the fresh snapshot after realtime welcome.
     timeout(Duration::from_secs(8), async {
         let mut projections = 0;

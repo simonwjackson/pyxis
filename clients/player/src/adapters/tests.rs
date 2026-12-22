@@ -45,12 +45,12 @@ fn missing_format_does_not_hide_library_or_search_rows() {
     let search: wire::Search = serde_json::from_str(
         r#"{
         "albums":[],"artists":[],"failures":[],
-        "tracks":[{"title":"Drops","artist":"River","sourcePluginId":"source"}]
+        "tracks":[{"id":"s","title":"Drops","artist":"River","sourcePluginId":"source"}]
     }"#,
     )
     .unwrap();
     let track = tracks(&album).row_data(0).unwrap();
-    let song = results(search, &[album]).songs.row_data(0).unwrap();
+    let song = results(vec![], search, &[album]).songs.row_data(0).unwrap();
     assert!(track.r#where.is_empty());
     assert_eq!(song.r#where, track.r#where);
     assert_eq!(track.avail, Avail::Fetch);

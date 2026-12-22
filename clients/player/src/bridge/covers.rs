@@ -1,8 +1,5 @@
 use super::Bridge;
-use crate::{
-    core::{wire, Client},
-    Album, AppWindow, Core, Nav, Player,
-};
+use crate::{catalog::Catalog, core::Client, Album, AppWindow, Core, Nav, Player};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer};
 use std::{
     cell::RefCell,
@@ -13,7 +10,7 @@ use std::{
 
 #[derive(Clone)]
 pub(super) struct Covers {
-    albums: Arc<Vec<wire::Album>>,
+    catalog: Catalog,
     jobs: Rc<RefCell<HashMap<String, tokio::task::JoinHandle<()>>>>,
     bridge: Bridge,
     client: Client,
@@ -22,9 +19,9 @@ pub(super) struct Covers {
     slots: Arc<tokio::sync::Semaphore>,
 }
 impl Covers {
-    pub fn new(albums: Arc<Vec<wire::Album>>, bridge: Bridge, client: Client) -> Self {
+    pub fn new(catalog: Catalog, bridge: Bridge, client: Client) -> Self {
         Self {
-            albums,
+            catalog,
             viewport: Rc::new(std::cell::Cell::new((0, 24))),
             jobs: Default::default(),
             bridge,
@@ -81,7 +78,7 @@ impl Covers {
                 false
             }
         });
-        for a in self.albums.iter().filter(|a| wanted.contains(&a.id)) {
+        for a in self.catalog.all().iter().filter(|a| wanted.contains(&a.id)) {
             let Some(reference) = a.artwork_url.clone() else {
                 continue;
             };

@@ -1,5 +1,6 @@
 use super::*;
 use crate::core::Device;
+use std::sync::Arc;
 use tokio::sync::mpsc;
 
 #[test]
@@ -46,12 +47,19 @@ async fn remote_probe_queue_copy() {
     .await
     .unwrap();
     let (tx, rx) = mpsc::unbounded_channel();
-    let player = tokio::spawn(run(peer.clone(), albums.clone(), rx, |_| {}));
+    let player = tokio::spawn(run(
+        peer.clone(),
+        crate::catalog::Catalog::new(albums.clone()),
+        rx,
+        |_| {},
+    ));
     client.host().await.unwrap();
     let (events, mut updates) = mpsc::unbounded_channel();
-    let mut host = Host::new(client, albums.clone(), move |update| {
-        events.send(update).unwrap()
-    });
+    let mut host = Host::new(
+        client,
+        crate::catalog::Catalog::new(albums.clone()),
+        move |update| events.send(update).unwrap(),
+    );
     host.refresh(console::Refresh::Launch).await.unwrap();
     host.control(Control::Album(album.id.clone(), 1))
         .await

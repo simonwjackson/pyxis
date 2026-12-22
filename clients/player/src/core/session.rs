@@ -82,7 +82,8 @@ struct Run<'a> {
 pub struct Event {
     pub id: String,
     pub device_id: String,
-    pub album_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub album_id: Option<String>,
     pub track_id: String,
     pub listened_at: String,
     pub played_ms: u32,

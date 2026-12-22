@@ -1,5 +1,6 @@
-use crate::adapters::{failed, feed, message, model, results};
-use crate::core::{wire, Client, Device, Error};
+use crate::adapters::{failed, feed, message, model};
+use crate::catalog::Catalog;
+use crate::core::{Client, Device, Error};
 use crate::{AppWindow, Connection, Core, Feed, Load, Player};
 use slint::{ComponentHandle, Weak};
 use std::sync::{
@@ -12,13 +13,15 @@ use tokio::sync::Mutex;
 mod covers;
 mod library;
 mod player;
+mod search;
+mod settings;
 
 #[derive(Clone)]
 struct Bridge {
     window: Weak<AppWindow>,
     runtime: Handle,
     generation: Arc<AtomicUsize>,
-    search_sequence: Arc<AtomicUsize>,
+    search: search::Shared,
     device_lock: Arc<Mutex<()>>,
     playback: Arc<std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
     epoch: usize,
@@ -81,6 +84,7 @@ impl Bridge {
         self.runtime.spawn(async move {
             let _guard = session.device_lock.lock().await;
             let result = Device::local().and_then(|d| d.forget());
+            let active = session.clone();
             session.post(move |app| {
                 let ui = app.global::<Core>();
                 if let Err(e) = result {
@@ -89,9 +93,9 @@ impl Bridge {
                 ui.set_core_address("".into());
                 ui.set_connection_message("".into());
                 ui.set_connection(Connection::NoCore);
-                ui.on_search(|_| {});
                 ui.on_refresh(|| {});
-                clear_search(&ui);
+                search::clear(&active, &ui);
+                settings::clear(&ui);
                 library::clear(&ui);
                 app.global::<Player>().set_active(false);
                 let filter = app.global::<crate::LibraryView>();
@@ -99,6 +103,29 @@ impl Bridge {
                 filter.set_tag("".into());
             });
         });
+    }
+
+    /// Open the saved core, or show the address entry when none is saved.
+    fn start(&self, app: &AppWindow) {
+        app.global::<Player>().set_active(false);
+        match Device::local().and_then(|d| d.address()) {
+            Ok(Some(address)) => self.connect(address, None),
+            Ok(None) => app.global::<Core>().set_connection(Connection::NoCore),
+            Err(e) => problem(app, e, false),
+        }
+    }
+
+    /// The live/sample switch. Sample data hides the core's models without dropping them;
+    /// back to live, a player that never reached a core opens the saved one.
+    fn fixtures(&self, on: bool) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        let ui = app.global::<Core>();
+        ui.set_use_fixtures(on);
+        if !on && ui.get_connection() == Connection::NoCore {
+            self.start(&app);
+        }
     }
 
     fn ready(&self, app: &AppWindow, client: Client) {
@@ -116,7 +143,8 @@ impl Bridge {
         ui.set_listens_feed(loading());
         ui.set_shelves_feed(loading());
         ui.set_stations_feed(loading());
-        self.search(app, client.clone(), Arc::default());
+        search::install(self, app, client.clone(), Catalog::default());
+        settings::install(self, app, client.clone());
         ui.set_connection(Connection::Ready);
         let session = self.clone();
         let rpc = client.clone();
@@ -149,72 +177,13 @@ impl Bridge {
                 if matches!(albums, Err(Error::AuthRequired)) {
                     return problem(app, Error::AuthRequired, false);
                 }
-                let library =
+                let catalog =
                     library::populate(app, albums, shelves, events, active.clone(), client.clone());
-                player::install(app, active.clone(), client.clone(), library.clone());
-                active.search(app, client, library);
+                player::install(app, active.clone(), client.clone(), catalog.clone());
+                search::install(&active, app, client, catalog);
             });
         });
     }
-
-    fn search(&self, app: &AppWindow, client: Client, library: Arc<Vec<wire::Album>>) {
-        let session = self.clone();
-        let ui = app.global::<Core>();
-        let sequence = self.search_sequence.clone();
-        ui.on_search(move |query| {
-            let Some(app) = session.window.upgrade() else {
-                return;
-            };
-            let ui = app.global::<Core>();
-            let generation = sequence.fetch_add(1, Ordering::SeqCst) + 1;
-            clear_search(&ui);
-            ui.set_search_query(query.clone());
-            let query = query.trim().to_owned();
-            if query.is_empty() {
-                return;
-            }
-            ui.set_search_feed(loading());
-            let (rpc, seq, view, albums) = (
-                client.clone(),
-                sequence.clone(),
-                session.clone(),
-                library.clone(),
-            );
-            session.runtime.spawn(async move {
-                let result = rpc.search(&query).await;
-                view.post(move |app| {
-                    if seq.load(Ordering::SeqCst) != generation {
-                        return;
-                    }
-                    let ui = app.global::<Core>();
-                    match result {
-                        Ok(data) => {
-                            let rows = results(data, &albums);
-                            ui.set_search_albums(rows.albums);
-                            ui.set_search_artists(rows.artists);
-                            ui.set_search_songs(rows.songs);
-                            ui.set_search_failures(rows.failures);
-                            ui.set_search_feed(rows.feed);
-                        }
-                        Err(Error::NoSources) => ui.set_search_feed(feed(0)),
-                        Err(e) => ui.set_search_feed(failed(e)),
-                    }
-                });
-            });
-        });
-        if !ui.get_search_query().is_empty() {
-            ui.invoke_search(ui.get_search_query());
-        }
-    }
-}
-
-fn clear_search(ui: &Core<'_>) {
-    ui.set_search_query("".into());
-    ui.set_search_albums(Default::default());
-    ui.set_search_artists(Default::default());
-    ui.set_search_songs(Default::default());
-    ui.set_search_failures(Default::default());
-    ui.set_search_feed(feed(0));
 }
 
 fn loading() -> Feed {
@@ -241,19 +210,17 @@ fn problem(app: &AppWindow, error: Error, pairing: bool) {
 pub fn install(app: &AppWindow, runtime: &Runtime, preview: bool) {
     let ui = app.global::<Core>();
     ui.set_use_fixtures(preview);
-    if preview {
-        return;
-    }
-    app.global::<Player>().set_active(false);
     let bridge = Bridge {
         window: app.as_weak(),
         runtime: runtime.handle().clone(),
         generation: Default::default(),
-        search_sequence: Default::default(),
+        search: Default::default(),
         device_lock: Default::default(),
         playback: Default::default(),
         epoch: 0,
     };
+    let switch = bridge.clone();
+    ui.on_set_fixtures(move |on| switch.fixtures(on));
     let connect = bridge.clone();
     ui.on_connect(move |address| connect.connect(address.to_string(), None));
     let pair = bridge.clone();
@@ -267,9 +234,7 @@ pub fn install(app: &AppWindow, runtime: &Runtime, preview: bool) {
     });
     let forget = bridge.clone();
     ui.on_forget_core(move || forget.forget());
-    match Device::local().and_then(|d| d.address()) {
-        Ok(Some(address)) => bridge.connect(address, None),
-        Ok(None) => ui.set_connection(Connection::NoCore),
-        Err(e) => problem(app, e, false),
+    if !preview {
+        bridge.start(app);
     }
 }

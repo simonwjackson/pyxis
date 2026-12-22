@@ -2,13 +2,14 @@ mod console;
 mod remote;
 use crate::{
     audio::{Audio, Device, Status},
+    catalog::Catalog,
     core::{
         session::{Command::*, Event, Session, Transport},
         wire::{Album, Track},
         Client, Error,
     },
 };
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 use ulid::Ulid;
 
@@ -62,7 +63,7 @@ fn previous(cursor: usize, position: u32) -> usize {
 
 struct Host<F> {
     client: Client,
-    albums: Arc<Vec<Album>>,
+    catalog: Catalog,
     session: Session,
     others: std::collections::BTreeMap<String, Session>,
     selected: String,
@@ -77,10 +78,10 @@ struct Host<F> {
     failed: usize,
 }
 impl<F: Fn(Update)> Host<F> {
-    fn new(client: Client, albums: Arc<Vec<Album>>, notify: F) -> Self {
+    fn new(client: Client, catalog: Catalog, notify: F) -> Self {
         Self {
             client,
-            albums,
+            catalog,
             session: Session::default(),
             others: Default::default(),
             selected: String::new(),
@@ -156,13 +157,14 @@ impl<F: Fn(Update)> Host<F> {
         if played_ms == 0 {
             return;
         }
-        let Some((album, _)) = find(&self.albums, id) else {
+        let albums = self.catalog.all();
+        let Some((album, _)) = find(&albums, id) else {
             return;
         };
         let event = Event {
             id: Ulid::new().to_string(),
             device_id: self.session.host_device_id.clone(),
-            album_id: album.id.clone(),
+            album_id: Catalog::in_library(&album.id).then(|| album.id.clone()),
             track_id: id.into(),
             listened_at: chrono::Utc::now().to_rfc3339(),
             played_ms,
@@ -183,9 +185,11 @@ impl<F: Fn(Update)> Host<F> {
         });
     }
     fn duration(&self) -> Option<u32> {
-        self.session
-            .duration_ms
-            .or_else(|| find(&self.albums, self.session.current()?)?.1.duration_ms)
+        self.session.duration_ms.or_else(|| {
+            find(&self.catalog.all(), self.session.current()?)?
+                .1
+                .duration_ms
+        })
     }
     fn position(&self) -> u32 {
         self.audio
@@ -230,11 +234,8 @@ impl<F: Fn(Update)> Host<F> {
             }
             Control::Select(_) | Control::PlayOnSpeaker(_) | Control::Handoff(..) => unreachable!(),
             Control::Album(id, index) => {
-                let album = self
-                    .albums
-                    .iter()
-                    .find(|a| a.id == id)
-                    .ok_or(Error::Rejected)?;
+                let albums = self.catalog.all();
+                let album = albums.iter().find(|a| a.id == id).ok_or(Error::Rejected)?;
                 if index >= album.tracks.len() {
                     return Err(Error::Rejected);
                 }
@@ -400,10 +401,11 @@ impl<F: Fn(Update)> Host<F> {
             Status::Failed => {
                 tracing::error!(cursor=?self.session.cursor,"audio stream failed");
                 self.failed += 1;
+                let albums = self.catalog.all();
                 let title = self
                     .session
                     .current()
-                    .and_then(|id| find(&self.albums, id))
+                    .and_then(|id| find(&albums, id))
                     .map(|(_, t)| t.title.as_str())
                     .unwrap_or("this track");
                 (self.notify)(Update::Problem(format!("Could not play {title}.")));
@@ -428,7 +430,7 @@ impl<F: Fn(Update)> Host<F> {
 
 pub async fn run(
     client: Client,
-    albums: Arc<Vec<Album>>,
+    catalog: Catalog,
     mut input: UnboundedReceiver<Control>,
     notify: impl Fn(Update),
 ) -> Result<(), Error> {
@@ -439,7 +441,7 @@ pub async fn run(
         rpc.realtime(commands).await;
     });
     let mut seen = std::collections::VecDeque::new();
-    let mut host = Host::new(client, albums, notify);
+    let mut host = Host::new(client, catalog, notify);
     host.refresh(console::Refresh::Launch).await?;
     let mut tick = tokio::time::interval(Duration::from_millis(125));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

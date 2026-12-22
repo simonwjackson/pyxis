@@ -1,6 +1,7 @@
 mod inhibit;
 mod mpris;
 use crate::{
+    catalog::Catalog,
     core::{
         session::{Session, Transport},
         wire::Album,
@@ -8,10 +9,7 @@ use crate::{
     },
     playback::{find, Control, Update},
 };
-use std::sync::{
-    atomic::{AtomicBool, Ordering::Relaxed},
-    Arc,
-};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use tokio::sync::mpsc;
 #[derive(Default, Clone)]
 struct Snapshot {
@@ -81,7 +79,7 @@ enum Event {
     Seeked(i64),
 }
 pub struct Media {
-    albums: Arc<Vec<Album>>,
+    catalog: Catalog,
     local: AtomicBool,
     tx: mpsc::UnboundedSender<Event>,
     inhibit: tokio::sync::watch::Sender<inhibit::Intent>,
@@ -89,7 +87,7 @@ pub struct Media {
 impl Media {
     pub fn attach(
         client: Client,
-        albums: Arc<Vec<Album>>,
+        catalog: Catalog,
         controls: mpsc::WeakUnboundedSender<Control>,
     ) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
@@ -99,7 +97,7 @@ impl Media {
             }
         });
         Self {
-            albums,
+            catalog,
             local: AtomicBool::new(true),
             inhibit: inhibit::start(),
             tx,
@@ -130,7 +128,11 @@ impl Media {
                     !s.queue.is_empty(),
                     s.current().is_none(),
                 ));
-                Event::State(Snapshot::new(s, &self.albums, self.local.load(Relaxed)))
+                Event::State(Snapshot::new(
+                    s,
+                    &self.catalog.all(),
+                    self.local.load(Relaxed),
+                ))
             }
             Update::Position(ms) => Event::Position(i64::from(*ms) * 1000),
             Update::Seeked(ms) => Event::Seeked(i64::from(*ms) * 1000),

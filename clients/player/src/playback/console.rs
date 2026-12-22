@@ -286,7 +286,7 @@ impl<F: Fn(Update)> Host<F> {
             Control::Seek(f) => {
                 let duration = s
                     .duration_ms
-                    .or_else(|| find(&self.albums, s.current()?)?.1.duration_ms)
+                    .or_else(|| find(&self.catalog.all(), s.current()?)?.1.duration_ms)
                     .filter(|&d| d > 0)
                     .ok_or(Error::Session("This track has no known duration."))?;
                 vec![Seek {
@@ -308,8 +308,8 @@ impl<F: Fn(Update)> Host<F> {
                 ]
             }
             Control::Album(id, i) => {
-                let album = self
-                    .albums
+                let albums = self.catalog.all();
+                let album = albums
                     .iter()
                     .find(|a| a.id == id && i < a.tracks.len())
                     .ok_or(Error::Rejected)?;

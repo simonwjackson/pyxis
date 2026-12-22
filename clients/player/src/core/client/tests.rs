@@ -137,9 +137,14 @@ async fn output_probe() {
     let (send, rx) = tokio::sync::mpsc::unbounded_channel();
     let (updates, mut events) = tokio::sync::mpsc::unbounded_channel();
     send.send(Control::Album(album.id.clone(), 0)).unwrap();
-    let task = tokio::spawn(playback::run(client.clone(), albums, rx, move |e| {
-        let _ = updates.send(e);
-    }));
+    let task = tokio::spawn(playback::run(
+        client.clone(),
+        crate::catalog::Catalog::new(albums),
+        rx,
+        move |e| {
+            let _ = updates.send(e);
+        },
+    ));
     if std::env::var_os("PYXIS_EXPECT_OUTPUT_FAILURE").is_some() {
         let update = timeout(Duration::from_secs(12), async {
             loop {

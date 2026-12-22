@@ -2,6 +2,7 @@
 mod adapters;
 mod audio;
 mod bridge;
+mod catalog;
 mod core;
 mod desktop;
 mod fixtures;

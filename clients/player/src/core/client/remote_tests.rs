@@ -29,9 +29,14 @@ impl Player {
         let albums = Arc::new(client.albums().await.unwrap());
         let (actions, rx) = mpsc::unbounded_channel();
         let (tx, events) = mpsc::unbounded_channel();
-        tokio::spawn(playback::run(client.clone(), albums, rx, move |e| {
-            let _ = tx.send(e);
-        }));
+        tokio::spawn(playback::run(
+            client.clone(),
+            crate::catalog::Catalog::new(albums),
+            rx,
+            move |e| {
+                let _ = tx.send(e);
+            },
+        ));
         Self {
             client,
             id,

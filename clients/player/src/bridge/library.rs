@@ -1,8 +1,11 @@
 use crate::adapters::{album, failed, feed, listens, matches, model, shelf, tracks};
+use crate::catalog::Catalog;
 use crate::core::{wire, Error};
-use crate::{AppWindow, Avail, Core, ShelfRow};
+use crate::{AppWindow, Core, ShelfRow};
 use slint::{ComponentHandle, Model};
 use std::{collections::HashMap, sync::Arc};
+
+mod source;
 
 type Rows<T> = Result<Vec<T>, Error>;
 
@@ -16,6 +19,8 @@ pub fn clear(ui: &Core<'_>) {
     ui.on_set_volume(|_| {});
     ui.on_open_album(|_| {});
     ui.on_open_artist(|_| {});
+    ui.on_open_search_artist(|_| {});
+    ui.on_play_search_song(|_| {});
     ui.on_filter_albums(|_, _| {});
     ui.on_visible_albums(|_, _| {});
     ui.set_album(Default::default());
@@ -42,7 +47,7 @@ pub fn populate(
     events: Rows<wire::Event>,
     bridge: super::Bridge,
     client: crate::core::Client,
-) -> Arc<Vec<wire::Album>> {
+) -> Catalog {
     let ui = app.global::<Core>();
     let albums = match albums {
         Ok(items) => Arc::new(items),
@@ -50,10 +55,11 @@ pub fn populate(
             ui.set_albums_feed(failed(e));
             ui.set_shelves_feed(failed(e));
             ui.set_listens_feed(failed(e));
-            return Arc::default();
+            return Catalog::default();
         }
     };
-    let covers = super::covers::Covers::new(albums.clone(), bridge, client);
+    let catalog = Catalog::new(albums.clone());
+    let covers = super::covers::Covers::new(catalog.clone(), bridge.clone(), client.clone());
     ui.set_albums_total(albums.len() as i32);
     ui.set_added(model(albums.iter().take(8).map(album)));
     let mut counts = HashMap::new();
@@ -126,8 +132,11 @@ pub fn populate(
     let window = app.as_weak();
     let items = albums.clone();
     let artist = covers.clone();
+    let opened = source::Opened::default();
+    let page = opened.clone();
     ui.on_open_artist(move |name| {
         let Some(app) = window.upgrade() else { return };
+        page.artist();
         let ui = app.global::<Core>();
         let rows = model(
             items
@@ -139,26 +148,43 @@ pub fn populate(
         ui.set_artist_albums(rows);
         artist.refresh(&app);
     });
+    let source = source::Source {
+        bridge,
+        client,
+        catalog: catalog.clone(),
+        covers: covers.clone(),
+        opened,
+    };
+    let artists = source.clone();
+    ui.on_open_search_artist(move |id| artists.open_artist(id.as_str()));
     let window = app.as_weak();
     let items = albums.clone();
     ui.on_open_album(move |id| {
         let Some(app) = window.upgrade() else { return };
         let ui = app.global::<Core>();
+        if source.open_album(&app, id.as_str()) {
+            return;
+        }
         let Some(item) = items.iter().find(|a| a.id == id.as_str()) else {
             ui.set_album_feed(feed(0));
             return;
         };
-        let rows = tracks(item);
-        ui.set_album(album(item));
-        ui.set_album_seconds(rows.iter().map(|t| t.secs).sum());
-        ui.set_album_unavailable(
-            rows.iter()
-                .filter(|t| t.avail == Avail::Unavailable)
-                .count() as i32,
-        );
-        ui.set_album_tracks(rows);
-        ui.set_album_feed(feed(item.tracks.len()));
+        show_album(&ui, item);
         covers.refresh(&app);
     });
-    albums
+    catalog
+}
+
+/// Fill the open album and its tracks.
+fn show_album(ui: &Core<'_>, item: &wire::Album) {
+    let rows = tracks(item);
+    ui.set_album(album(item));
+    ui.set_album_seconds(rows.iter().map(|t| t.secs).sum());
+    ui.set_album_unavailable(
+        rows.iter()
+            .filter(|t| t.avail == crate::Avail::Unavailable)
+            .count() as i32,
+    );
+    ui.set_album_tracks(rows);
+    ui.set_album_feed(feed(item.tracks.len()));
 }

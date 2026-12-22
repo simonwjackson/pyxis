@@ -1,11 +1,11 @@
 use crate::core::{wire, Error};
-use crate::{
-    Album, Artist, Avail, Feed, FoundAlbum, FoundTrack, Listen, Load, Shelf, SourceFailure,
-    Station, Track,
-};
+use crate::{Album, Avail, Feed, Listen, Load, Shelf, Station, Track};
 use chrono::{DateTime, NaiveDate};
 use slint::{ModelRc, SharedString, VecModel};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+
+mod search;
+pub use search::{discography, results, song_album, source_album, Art, Row};
 
 pub fn model<T: Clone + 'static>(rows: impl IntoIterator<Item = T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(rows.into_iter().collect::<Vec<_>>()))
@@ -27,6 +27,7 @@ pub fn message(error: Error) -> &'static str {
         Error::Defect => "This address did not return a compatible Pyxis response.",
         Error::Storage => "Could not read or save the device settings.",
         Error::NoSources => "No music sources are connected.",
+        Error::Unsupported => "This source cannot do that.",
     }
 }
 
@@ -200,66 +201,6 @@ pub fn listens(events: Vec<wire::Event>, albums: &[wire::Album], today: NaiveDat
         .collect::<Vec<_>>();
     rows.sort_by_key(|(date, _)| std::cmp::Reverse(*date));
     rows.into_iter().take(20).map(|(_, row)| row).collect()
-}
-
-pub struct Results {
-    pub albums: ModelRc<FoundAlbum>,
-    pub artists: ModelRc<Artist>,
-    pub songs: ModelRc<FoundTrack>,
-    pub failures: ModelRc<SourceFailure>,
-    pub feed: Feed,
-}
-
-pub fn results(value: wire::Search, library: &[wire::Album]) -> Results {
-    let count = value.albums.len() + value.artists.len() + value.tracks.len();
-    let mut seen = HashSet::new();
-    Results {
-        feed: feed(count),
-        albums: model(value.albums.into_iter().map(|a| {
-            let found = library.iter().find(|item| {
-                item.title == a.title && item.artist == a.artist && item.year == a.year
-            });
-            FoundAlbum {
-                source: a.source_plugin_id.into(),
-                title: a.title.into(),
-                artist: a.artist.into(),
-                year: a.year.unwrap_or_default() as i32,
-                kind: a.release_type.unwrap_or_default().into(),
-                in_library: found.is_some(),
-                id: found.map(|a| a.id.as_str()).unwrap_or_default().into(),
-                ..Default::default()
-            }
-        })),
-        artists: model(value.artists.into_iter().map(|a| Artist {
-            source: a.source_plugin_id.into(),
-            name: a.name.into(),
-            ..Default::default()
-        })),
-        songs: model(value.tracks.into_iter().map(|t| {
-            let (avail, place) = availability(&t.playable_format);
-            FoundTrack {
-                title: t.title.into(),
-                artist: t.artist.into(),
-                album: t.album.unwrap_or_default().into(),
-                source: t.source_plugin_id.into(),
-                duration: clock(t.duration_ms),
-                avail,
-                r#where: place,
-                ..Default::default()
-            }
-        })),
-        failures: model(
-            value
-                .failures
-                .into_iter()
-                .filter(|f| seen.insert(f.plugin_id.clone()))
-                .map(|f| SourceFailure {
-                    source: f.plugin_id.into(),
-                    message: f.failure.message.into(),
-                    retryable: f.failure.retryable,
-                }),
-        ),
-    }
 }
 
 #[cfg(test)]
