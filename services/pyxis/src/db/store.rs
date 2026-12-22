@@ -79,6 +79,8 @@ pub struct Store {
     /// Durable commits since open, shared by every clone. Each commit costs a write of
     /// the database, so a caller that commits per item pays per item.
     commits: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// Records accepted but not yet durable; every read sees them (`super::held`).
+    pub(super) held: super::held::Held,
 }
 
 impl Store {
@@ -121,6 +123,7 @@ impl Store {
             runtime,
             state_dir: state_dir.to_path_buf(),
             commits: Default::default(),
+            held: Default::default(),
         })
     }
 
@@ -320,6 +323,44 @@ impl Store {
         self.apply(account, writes, &[])
     }
 
+    /// Accept records without a commit: every `get` and `list` sees them at once, and
+    /// `commit_held` makes them durable. Only for rows a crash may lose (rebuildable).
+    pub fn hold_batch<T: Serialize>(
+        &self,
+        collection: &str,
+        account: &AccountId,
+        records: &[(String, T)],
+    ) -> Result<()> {
+        for (id, record) in records {
+            let mut value = to_object(collection, record)?;
+            if let Value::Object(fields) = &mut value {
+                fields.insert("id".into(), Value::String(id.clone()));
+                fields.insert("accountId".into(), Value::String(account.as_str().into()));
+            }
+            self.held.hold(collection, id, value);
+        }
+        Ok(())
+    }
+
+    /// Commit an account's held records of a collection in one durable commit. A record
+    /// held again meanwhile stays held for the next call. Returns how many were written.
+    pub fn commit_held(&self, collection: &str, account: &AccountId) -> Result<usize> {
+        let writes = self
+            .held
+            .snapshot(collection, account.as_str())
+            .into_iter()
+            .map(|(id, value)| Store::write(collection, id, &value))
+            .collect::<Result<Vec<_>>>()?;
+        let count = writes.len();
+        self.apply_inner(account, &writes, &[], true)?;
+        Ok(count)
+    }
+
+    /// Held records of a collection not yet committed.
+    pub fn held_count(&self, collection: &str) -> usize {
+        self.held.count(collection)
+    }
+
     /// Write records and delete `(collection, id)` pairs as one durable ProseQL commit.
     /// Deletes run first. A delete of an absent id, or of another account's id, is skipped.
     pub fn apply(
@@ -328,6 +369,19 @@ impl Store {
         writes: &[StoreWrite],
         deletes: &[(String, String)],
     ) -> Result<()> {
+        self.apply_inner(account, writes, deletes, false)
+    }
+
+    /// `apply`, folding held records under the writes to their ids. Afterwards the held
+    /// records written or deleted are released; with `committing_held`, only those not
+    /// replaced while the commit ran.
+    fn apply_inner(
+        &self,
+        account: &AccountId,
+        writes: &[StoreWrite],
+        deletes: &[(String, String)],
+        committing_held: bool,
+    ) -> Result<()> {
         if writes.is_empty() && deletes.is_empty() {
             return Ok(());
         }
@@ -335,12 +389,21 @@ impl Store {
         let account_id = account.as_str().to_string();
         let mut writes = writes.to_vec();
         for write in &mut writes {
+            if write.mode == WriteMode::Merge {
+                self.held
+                    .fold(&write.collection, &write.id, &mut write.value);
+            }
             let Value::Object(fields) = &mut write.value else {
                 unreachable!("store write is not an object")
             };
             fields.insert("id".into(), Value::String(write.id.clone()));
             fields.insert("accountId".into(), Value::String(account_id.clone()));
         }
+        let written: Vec<(String, String, Value)> = writes
+            .iter()
+            .map(|w| (w.collection.clone(), w.id.clone(), w.value.clone()))
+            .collect();
+        let deleted = deletes.clone();
         self.mutate(move |database| {
             for (collection, id) in &deletes {
                 if database
@@ -396,7 +459,18 @@ impl Store {
             }
             Ok(())
         })
-        .map_err(engine)
+        .map_err(engine)?;
+        for (collection, id, value) in &written {
+            if committing_held {
+                self.held.release_if(collection, id, value);
+            } else {
+                self.held.release(collection, id);
+            }
+        }
+        for (collection, id) in &deleted {
+            self.held.release(collection, id);
+        }
+        Ok(())
     }
 
     /// Write several records in one collection as one durable ProseQL commit.
@@ -421,8 +495,12 @@ impl Store {
         account: &AccountId,
         id: &str,
     ) -> Result<Option<T>> {
-        let Some(value) = self.runtime.find_by_id(collection, id).map_err(engine)? else {
-            return Ok(None);
+        let value = match self.held.get(collection, id) {
+            Some(held) => held,
+            None => match self.runtime.find_by_id(collection, id).map_err(engine)? {
+                Some(stored) => stored,
+                None => return Ok(None),
+            },
         };
         if !belongs_to(&value, account) {
             return Ok(None);
@@ -435,7 +513,7 @@ impl Store {
         collection: &str,
         account: &AccountId,
     ) -> Result<Vec<T>> {
-        self.collect(collection)?
+        super::held::overlay(self.collect(collection)?, self.held.of(collection))
             .into_iter()
             .filter(|value| belongs_to(value, account))
             .map(|value| decode(collection, value))
@@ -445,23 +523,40 @@ impl Store {
     /// Delete several account-scoped records as one durable ProseQL commit. Records that
     /// are already absent or belong to another account are ignored.
     pub fn delete_batch(&self, account: &AccountId, records: &[(String, String)]) -> Result<usize> {
+        let held = records
+            .iter()
+            .filter(|(collection, id)| self.held_by(collection, account, id))
+            .count();
         let account = account.clone();
+        let released = records.to_vec();
         let records = records.to_vec();
-        self.mutate(move |database| {
-            let mut removed = 0;
-            for (collection, id) in &records {
-                let Some(existing) = database.find_by_id(collection, id)? else {
-                    continue;
-                };
-                if !belongs_to(&existing, &account) {
-                    continue;
+        let stored = self
+            .mutate(move |database| {
+                let mut removed = 0;
+                for (collection, id) in &records {
+                    let Some(existing) = database.find_by_id(collection, id)? else {
+                        continue;
+                    };
+                    if !belongs_to(&existing, &account) {
+                        continue;
+                    }
+                    database.delete(collection, id)?;
+                    removed += 1;
                 }
-                database.delete(collection, id)?;
-                removed += 1;
-            }
-            Ok(removed)
-        })
-        .map_err(engine)
+                Ok(removed)
+            })
+            .map_err(engine)?;
+        for (collection, id) in &released {
+            self.held.release(collection, id);
+        }
+        // A record both held and stored counts once.
+        Ok(stored.max(held))
+    }
+
+    fn held_by(&self, collection: &str, account: &AccountId, id: &str) -> bool {
+        self.held
+            .get(collection, id)
+            .is_some_and(|value| belongs_to(&value, account))
     }
 
     /// Host command receipts have no meaning once the addressed session is gone.
@@ -493,26 +588,39 @@ impl Store {
 
     /// Delete a record from an account's scope. Deleting another account's id is a no-op.
     pub fn delete(&self, collection: &str, account: &AccountId, id: &str) -> Result<bool> {
+        let held = self.held_by(collection, account, id);
         let collection_name = collection.to_string();
         let account_id = account.clone();
-        let id = id.to_string();
+        let key = id.to_string();
 
-        self.mutate(move |database| {
-            let Some(existing) = database.find_by_id(&collection_name, &id)? else {
-                return Ok(false);
-            };
-            if !belongs_to(&existing, &account_id) {
-                return Ok(false);
-            }
-            database.delete(&collection_name, &id)?;
-            Ok(true)
-        })
-        .map_err(engine)
+        let stored = self
+            .mutate(move |database| {
+                let Some(existing) = database.find_by_id(&collection_name, &key)? else {
+                    return Ok(false);
+                };
+                if !belongs_to(&existing, &account_id) {
+                    return Ok(false);
+                }
+                database.delete(&collection_name, &key)?;
+                Ok(true)
+            })
+            .map_err(engine)?;
+        if held {
+            self.held.release(collection, id);
+        }
+        Ok(stored || held)
     }
 
     // ---- internals ----------------------------------------------------------------
 
-    fn upsert(&self, collection: &str, id: &str, value: Value) -> Result<()> {
+    fn upsert(&self, collection: &str, id: &str, mut value: Value) -> Result<()> {
+        self.held.fold(collection, id, &mut value);
+        self.upsert_stored(collection, id, value)?;
+        self.held.release(collection, id);
+        Ok(())
+    }
+
+    fn upsert_stored(&self, collection: &str, id: &str, value: Value) -> Result<()> {
         let collection_name = collection.to_string();
         let id = id.to_string();
         let account_id = value
@@ -575,7 +683,7 @@ fn belongs_to(value: &Value, account: &AccountId) -> bool {
     belongs_to_id(value, account.as_str())
 }
 
-fn belongs_to_id(value: &Value, account_id: &str) -> bool {
+pub(super) fn belongs_to_id(value: &Value, account_id: &str) -> bool {
     value
         .get("accountId")
         .and_then(Value::as_str)

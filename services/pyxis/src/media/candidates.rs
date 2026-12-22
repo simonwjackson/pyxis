@@ -193,7 +193,8 @@ impl CandidateRepository {
     ) -> Result<Vec<MediaCandidate>, CandidateError> {
         let _guard = self.mutation.lock().expect("candidate mutation poisoned");
         let (candidates, created) = self.plan(account, inputs, updated_by)?;
-        self.pending.add(account, created);
+        let records: Vec<_> = created.into_iter().map(|(c, r)| (c.id, r)).collect();
+        self.pending.add(account, &records)?;
         Ok(candidates)
     }
 
@@ -344,16 +345,14 @@ impl CandidateRepository {
         live_plugin_ids: &BTreeSet<String>,
         local: &LocalMediaStore,
     ) -> Result<ResolveOutcome, CandidateError> {
-        let stored =
+        // The Store answers held (not yet durable) candidates too.
+        let Some(record) =
             self.store
-                .get::<CandidateRecord>(schema::TRACK_CANDIDATES, account, candidate_id)?;
-        let candidate = match stored {
-            Some(record) => MediaCandidate::try_from(record)?,
-            None => match self.pending.get(account, candidate_id) {
-                Some(candidate) => candidate,
-                None => return Ok(ResolveOutcome::Unavailable),
-            },
+                .get::<CandidateRecord>(schema::TRACK_CANDIDATES, account, candidate_id)?
+        else {
+            return Ok(ResolveOutcome::Unavailable);
         };
+        let candidate = MediaCandidate::try_from(record)?;
         if candidate.track_id != aliases::canonical(&self.store, account, track_id)? {
             return Ok(ResolveOutcome::Unavailable);
         }
@@ -539,21 +538,13 @@ impl CandidateRepository {
             .collect())
     }
 
-    /// Stored candidates, then those registered soon that are not durable yet.
+    /// Every candidate of the account, held ones included (the Store overlays them).
     fn list(&self, account: &AccountId) -> Result<Vec<MediaCandidate>, CandidateError> {
-        let mut candidates = self
-            .store
+        self.store
             .list::<CandidateRecord>(schema::TRACK_CANDIDATES, account)?
             .into_iter()
             .map(MediaCandidate::try_from)
-            .collect::<Result<Vec<_>, _>>()?;
-        for waiting in self.pending.of(account) {
-            match candidates.iter_mut().find(|c| c.id == waiting.id) {
-                Some(stored) => *stored = waiting,
-                None => candidates.push(waiting),
-            }
-        }
-        Ok(candidates)
+            .collect()
     }
 
     fn put(

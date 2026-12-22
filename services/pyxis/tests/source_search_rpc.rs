@@ -374,6 +374,9 @@ async fn declared_catalog_pages_are_bounded_and_query_sealed() {
 }
 
 #[tokio::test]
+// The guard keeps the commit window open across the requests; the writer is its own
+// thread, so nothing on this runtime waits for it.
+#[allow(clippy::await_holding_lock)]
 async fn related_tracks_are_playable_but_not_saved_and_discography_pages_bind_artist() {
     let dir = tempfile::tempdir().unwrap();
     let reads = json!({"track.related":{"items":[{"source":"lab","externalId":"recording","title":"Related","artist":"Artist"}],"cursor":"next"},"artist.discography":{"items":[{"externalId":"release","title":"Single","artist":"Artist","releaseType":"single"}],"cursor":"next"}});
@@ -382,8 +385,13 @@ async fn related_tracks_are_playable_but_not_saved_and_discography_pages_bind_ar
         HostPolicy::default(),
     )
     .unwrap();
-    let app = router(AppState::open_with_plugins(Store::open(dir.path()).unwrap(), host).unwrap());
+    let state = AppState::open_with_plugins(Store::open(dir.path()).unwrap(), host).unwrap();
+    let media = state.media.clone();
+    let app = router(state);
     let token = claim(&app).await;
+    // The related track is not durable before library.tracks.get reads it: that read must
+    // see it anyway (it once raced the commit and read nothing).
+    let held = media.hold_candidate_commits();
     let read = |tag: &str, id: &str| json!({"_tag":tag,"payload":{"pluginId":"search-source","externalId":id}});
     let page = rpc(&app, read("source.track.related", "seed"), Some(&token)).await;
     let track = &page["outcome"]["value"]["items"][0];
@@ -398,6 +406,7 @@ async fn related_tracks_are_playable_but_not_saved_and_discography_pages_bind_ar
     assert!(lookup["outcome"]["value"]["tracks"][0]
         .get("albumId")
         .is_none());
+    drop(held);
     let page = rpc(
         &app,
         read("source.artist.discography", "artist"),
@@ -941,4 +950,65 @@ async fn a_found_track_plays_before_its_registration_is_durable() {
             .expect("resolve"),
         ResolveOutcome::Ready(_)
     ));
+}
+
+/// Guard: a track whose registration is still held (not durable) answers every public
+/// read of a track id the same as a stored one. Each read goes through the Store, which
+/// overlays held rows; a new read that bypassed it would fail here.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_held_track_is_visible_through_every_public_read() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = Store::open(dir.path()).expect("store");
+    let host = PluginHost::start(vec![search_plugin()], HostPolicy::default()).expect("host");
+    let plugins = host.clone();
+    let state = AppState::open_with_plugins(store, host).expect("state");
+    let media = state.media.clone();
+    let app = router(state);
+    let token = claim(&app).await;
+    let account = AccountId::new("default");
+
+    let held = media.hold_candidate_commits();
+    let found = rpc(
+        &app,
+        json!({ "_tag": "source.search.run", "payload": { "query": "Bowie", "limit": 5 } }),
+        Some(&token),
+    )
+    .await;
+    let id = found["outcome"]["value"]["tracks"][0]["id"]
+        .as_str()
+        .expect("track id")
+        .to_owned();
+
+    // library.tracks.get: the label a held candidate carries.
+    let lookup = rpc(
+        &app,
+        json!({"_tag":"library.tracks.get","payload":{"trackIds":[id]}}),
+        Some(&token),
+    )
+    .await;
+    let track = &lookup["outcome"]["value"]["tracks"][0];
+    assert_eq!(track["title"], "Heroes", "{lookup}");
+    assert_eq!(track["durationMs"], 372000, "{lookup}");
+    // /stream and output sessions resolve one track.
+    assert!(matches!(
+        media
+            .resolve(&account, &id, &plugins.live_ids())
+            .expect("resolve"),
+        ResolveOutcome::Ready(_)
+    ));
+    // Listings, playable formats and fidelity upgrades resolve many.
+    let many = media
+        .resolve_many(&account, [id.as_str()], &plugins.live_ids())
+        .expect("resolve many");
+    assert!(matches!(many.get(&id), Some(ResolveOutcome::Ready(_))));
+    drop(held);
+    assert!(media.settle_candidates(std::time::Duration::from_secs(10)));
+    let again = rpc(
+        &app,
+        json!({"_tag":"library.tracks.get","payload":{"trackIds":[id]}}),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(again["outcome"]["value"]["tracks"][0]["title"], "Heroes");
 }

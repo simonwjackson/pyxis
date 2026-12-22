@@ -1,30 +1,23 @@
-//! Candidates a listing registered that are not durable yet.
+//! The writer that makes held candidates durable.
 //!
-//! A durable commit rewrites the whole database file, so its cost grows with the
-//! database. A search page should not wait for it: its tracks become playable at once,
-//! from memory, and a writer thread commits them right after, every waiting page in one
-//! commit. Reads (`list`, `resolve_id`) see a pending candidate like a stored one. A crash
-//! in that window loses only candidates, which the next search registers again.
-use std::collections::HashMap;
+//! A commit rewrites the whole database file, so its cost grows with the database. A
+//! listing (search page, track read, station batch) should not wait for it: its candidates
+//! are held in the Store (`Store::hold_batch`), where every read sees them, and this
+//! writer commits them right after, all waiting rows of an account in one commit. A crash
+//! in that window loses only candidates, which the next listing registers again.
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 
 use crate::db::schema;
 use crate::db::store::{AccountId, Store};
 
-use super::{CandidateRecord, MediaCandidate};
-
-#[derive(Default)]
-struct Waiting {
-    /// By account, then candidate id: the newest record for each.
-    rows: HashMap<String, HashMap<String, (MediaCandidate, CandidateRecord)>>,
-    /// Commits running now; `settle` waits until none run and nothing waits.
-    writing: usize,
-}
+use super::CandidateRecord;
 
 #[derive(Clone)]
 pub(super) struct Pending {
-    waiting: Arc<(Mutex<Waiting>, Condvar)>,
+    store: Store,
+    /// Commits running now, and the signal `settle` waits on.
+    writing: Arc<(Mutex<usize>, Condvar)>,
     wake: Sender<AccountId>,
     /// Held by tests that need the window between answer and commit to stay open.
     gate: Arc<Mutex<()>>,
@@ -35,127 +28,90 @@ impl Pending {
     pub(super) fn start(store: Store) -> Self {
         let (wake, woken) = mpsc::channel();
         let pending = Pending {
-            waiting: Default::default(),
+            store: store.clone(),
+            writing: Default::default(),
             wake,
             gate: Default::default(),
         };
-        let (waiting, gate) = (pending.waiting.clone(), pending.gate.clone());
+        let (writing, gate) = (pending.writing.clone(), pending.gate.clone());
         std::thread::Builder::new()
             .name("pyxis-candidate-writer".into())
-            .spawn(move || write_loop(store, waiting, gate, woken))
+            .spawn(move || write_loop(store, writing, gate, woken))
             .expect("start candidate writer");
         pending
     }
 
-    /// Hold rows until the writer commits them. Call under the candidate mutation lock.
-    pub(super) fn add(&self, account: &AccountId, rows: Vec<(MediaCandidate, CandidateRecord)>) {
+    /// Hold rows in the Store until the writer commits them. Call under the candidate
+    /// mutation lock.
+    pub(super) fn add(
+        &self,
+        account: &AccountId,
+        rows: &[(String, CandidateRecord)],
+    ) -> Result<(), crate::db::store::StoreError> {
         if rows.is_empty() {
-            return;
+            return Ok(());
         }
-        let mut waiting = self.waiting.0.lock().expect("pending candidates poisoned");
-        let held = waiting.rows.entry(account.as_str().into()).or_default();
-        for (candidate, record) in rows {
-            held.insert(candidate.id.clone(), (candidate, record));
-        }
-        drop(waiting);
+        self.store
+            .hold_batch(schema::TRACK_CANDIDATES, account, rows)?;
         let _ = self.wake.send(account.clone());
+        Ok(())
     }
 
-    /// The account's candidates that are not durable yet.
-    pub(super) fn of(&self, account: &AccountId) -> Vec<MediaCandidate> {
-        let waiting = self.waiting.0.lock().expect("pending candidates poisoned");
-        waiting
-            .rows
-            .get(account.as_str())
-            .map(|held| held.values().map(|(c, _)| c.clone()).collect())
-            .unwrap_or_default()
-    }
-
-    pub(super) fn get(&self, account: &AccountId, id: &str) -> Option<MediaCandidate> {
-        let waiting = self.waiting.0.lock().expect("pending candidates poisoned");
-        waiting
-            .rows
-            .get(account.as_str())?
-            .get(id)
-            .map(|(c, _)| c.clone())
-    }
-
-    /// Wait up to `limit` until every pending candidate is durable (shutdown, tests).
+    /// Wait up to `limit` until every held candidate is durable (shutdown, tests).
     /// False when some are still waiting.
     pub(super) fn settle(&self, limit: std::time::Duration) -> bool {
-        let (lock, done) = &*self.waiting;
+        let (lock, done) = &*self.writing;
         let deadline = crate::ambient::instant() + limit;
-        let mut waiting = lock.lock().expect("pending candidates poisoned");
-        while waiting.writing > 0 || waiting.rows.values().any(|held| !held.is_empty()) {
+        let mut writing = lock.lock().expect("candidate writer poisoned");
+        while *writing > 0 || self.store.held_count(schema::TRACK_CANDIDATES) > 0 {
             let left = deadline.saturating_duration_since(crate::ambient::instant());
             if left.is_zero() {
                 return false;
             }
-            waiting = done
-                .wait_timeout(waiting, left)
-                .expect("pending candidates poisoned")
+            // The writer signals after each commit; poll too, a hold may need a retry.
+            let wait = left.min(std::time::Duration::from_millis(50));
+            writing = done
+                .wait_timeout(writing, wait)
+                .expect("candidate writer poisoned")
                 .0;
         }
         true
     }
 
     pub(super) fn hold(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.gate.lock().expect("candidate gate poisoned")
+        self.gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
 fn write_loop(
     store: Store,
-    waiting: Arc<(Mutex<Waiting>, Condvar)>,
+    writing: Arc<(Mutex<usize>, Condvar)>,
     gate: Arc<Mutex<()>>,
     woken: Receiver<AccountId>,
 ) {
-    let (lock, done) = &*waiting;
+    let (lock, done) = &*writing;
     while let Ok(account) = woken.recv() {
-        drop(gate.lock().expect("candidate gate poisoned"));
-        // Rows are decided; readers see them in `rows` until removed, so the commit needs
-        // no mutation lock and never holds up a listing that registers more.
-        let batch: Vec<(String, CandidateRecord)> = {
-            let mut state = lock.lock().expect("pending candidates poisoned");
-            state.writing += 1;
-            state
-                .rows
-                .get(account.as_str())
-                .map(|held| {
-                    held.iter()
-                        .map(|(id, (_, record))| (id.clone(), record.clone()))
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
+        // A test that panicked while holding the gate only poisons it; keep writing.
+        drop(
+            gate.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        *lock.lock().expect("candidate writer poisoned") += 1;
         let started = crate::ambient::instant();
-        let result = if batch.is_empty() {
-            Ok(())
-        } else {
-            store.put_batch(schema::TRACK_CANDIDATES, &account, &batch)
-        };
-        let mut state = lock.lock().expect("pending candidates poisoned");
-        state.writing -= 1;
-        match result {
-            Ok(()) => {
-                if let Some(held) = state.rows.get_mut(account.as_str()) {
-                    for (id, _) in &batch {
-                        held.remove(id);
-                    }
-                }
-                if !batch.is_empty() {
-                    tracing::debug!(
-                        rows = batch.len(),
-                        ms = (crate::ambient::instant() - started).as_millis() as u64,
-                        "pending candidates committed"
-                    );
-                }
-            }
-            // The rows stay readable; the next registration for the account retries.
-            Err(error) => {
-                tracing::warn!(%error, rows = batch.len(), "pending candidates not committed")
-            }
+        let result = store.commit_held(schema::TRACK_CANDIDATES, &account);
+        match &result {
+            Ok(0) => {}
+            Ok(rows) => tracing::debug!(
+                rows,
+                ms = (crate::ambient::instant() - started).as_millis() as u64,
+                "held candidates committed"
+            ),
+            // The rows stay held and readable; the next registration retries.
+            Err(error) => tracing::warn!(%error, "held candidates not committed"),
         }
+        *lock.lock().expect("candidate writer poisoned") -= 1;
         done.notify_all();
     }
 }
