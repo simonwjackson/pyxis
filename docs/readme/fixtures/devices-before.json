@@ -1,0 +1,60 @@
+{
+  "screen": "devices",
+  "fixtures": false,
+  "connection": "ready",
+  "controlled-session-id": "",
+  "sessions": [
+    {
+      "id": "living",
+      "name": "Living Room",
+      "kind": "Sonos speaker",
+      "icon": "speaker",
+      "reachable": true,
+      "output": true,
+      "transport": "idle",
+      "queue-count": 0
+    },
+    {
+      "id": "unzen",
+      "name": "unzen",
+      "kind": "Desktop",
+      "icon": "desktop",
+      "reachable": true,
+      "transport": "paused",
+      "title": "The City Keeps Its Lights On",
+      "artist": "The Night Post",
+      "art": "art/a20.jpg",
+      "has-art": true,
+      "tint": "#E8B070",
+      "queue-count": 10,
+      "position": "2:10 of 4:44",
+      "output": false
+    },
+    {
+      "id": "kitchen",
+      "name": "Kitchen",
+      "kind": "Sonos speaker",
+      "icon": "speaker",
+      "reachable": true,
+      "output": true,
+      "transport": "idle",
+      "queue-count": 0
+    },
+    {
+      "id": "pixel",
+      "name": "Pixel",
+      "kind": "Phone",
+      "icon": "phone",
+      "reachable": false,
+      "transport": "paused",
+      "title": "Drift",
+      "artist": "Solstice Radio",
+      "art": "art/a18.jpg",
+      "has-art": true,
+      "tint": "#F59A90",
+      "queue-count": 10,
+      "last-seen": "Last seen 3 days ago",
+      "output": false
+    }
+  ]
+}

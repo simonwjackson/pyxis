@@ -87,3 +87,33 @@ s/Dawn_to_Dusk/Morning_Side/g
 # The released player shows a track as on the core, from a plugin or unavailable.
 # Tracks held by another device are a fixture-only state, so show them as plugin tracks.
 s/avail: Avail\.device, where: "unzen"/avail: Avail.fetch, where: "YouTube Music"/g
+
+# Labels as the released player writes them (clients/player/src/adapters.rs):
+# a local file is its format and bitrate, a track to fetch has no label,
+# a listen note is the last track heard, and "added" is the ISO date.
+s/"FLAC 24\/96"/"FLAC 2450 kbps"/g
+s/"FLAC 24\/48"/"FLAC 1430 kbps"/g
+s/"FLAC 24\/44\.1"/"FLAC 1320 kbps"/g
+s/"FLAC 16\/44\.1"/"FLAC 880 kbps"/g
+s/"MP3 320"/"MP3 320 kbps"/g
+s/(avail: Avail\.fetch, where: )"[^"]*"/\1""/g
+s/(self\.all\[0\], day: "Today", note: )"[^"]*"/\1"Halfway Lit"/
+s/(self\.all\[19\], day: "Today", note: )"[^"]*"/\1"Small Hours, Large Rooms"/
+s/(self\.all\[1\], day: "Yesterday", note: )"[^"]*"/\1"The Sound of Moving In"/
+s/(self\.all\[17\], day: "Yesterday", note: )"[^"]*"/\1"Low Tide Hours"/
+s/(self\.all\[12\], day: "Yesterday", note: )"[^"]*"/\1"Slack Water"/
+s/(self\.all\[2\], day: "Thu", note: )"[^"]*"/\1"The Season Turns"/
+s/(self\.all\[6\], day: "Thu", note: )"[^"]*"/\1"Pale Signal"/
+s/(self\.all\[9\], day: "Wed", note: )"[^"]*"/\1"Northbound"/
+s/added: "Jan ([0-9]{4})"/added: "\1-01-14"/g
+s/added: "Feb ([0-9]{4})"/added: "\1-02-09"/g
+s/added: "Mar ([0-9]{4})"/added: "\1-03-21"/g
+s/added: "Apr ([0-9]{4})"/added: "\1-04-03"/g
+s/added: "May ([0-9]{4})"/added: "\1-05-17"/g
+s/added: "Jun ([0-9]{4})"/added: "\1-06-28"/g
+s/added: "Jul ([0-9]{4})"/added: "\1-07-11"/g
+s/added: "Aug ([0-9]{4})"/added: "\1-08-02"/g
+s/added: "Sep ([0-9]{4})"/added: "\1-09-19"/g
+s/added: "Oct ([0-9]{4})"/added: "\1-10-06"/g
+s/added: "Nov ([0-9]{4})"/added: "\1-11-24"/g
+s/added: "Dec ([0-9]{4})"/added: "\1-12-12"/g

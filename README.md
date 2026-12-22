@@ -28,7 +28,7 @@ Pick up your phone and take over the living room. The player controls any
 other device or Sonos speaker, and it can move the music to itself.
 
 <p align="center">
-  <img src="docs/readme/remote.png" width="100%" alt="Two phone screens. Now playing shows Halcyon Rooms on the Living Room speaker. Devices shows the phone controlling Living Room, a Sonos speaker, with a button to move the music to the phone.">
+  <img src="docs/readme/remote.gif" width="390" alt="The Devices screen on a phone that plays Halcyon Rooms. A tap on Play phone's music here on Living Room, a Sonos speaker, starts the music there: Living Room shows it playing and controlled, the phone says it is controlling Living Room, and the bar shows Living Room.">
 </p>
 
 ## Always the best copy

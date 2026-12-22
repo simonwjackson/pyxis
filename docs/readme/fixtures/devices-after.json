@@ -1,0 +1,66 @@
+{
+  "screen": "devices",
+  "fixtures": false,
+  "connection": "ready",
+  "controlled-session-id": "living",
+  "sessions": [
+    {
+      "id": "living",
+      "name": "Living Room",
+      "kind": "Sonos speaker",
+      "icon": "speaker",
+      "reachable": true,
+      "output": true,
+      "transport": "playing",
+      "title": "Halcyon Rooms",
+      "artist": "Vessel Bloom",
+      "art": "art/a01.jpg",
+      "has-art": true,
+      "tint": "#F2A0A8",
+      "queue-count": 7,
+      "position": "0:00 of 9:14"
+    },
+    {
+      "id": "unzen",
+      "name": "unzen",
+      "kind": "Desktop",
+      "icon": "desktop",
+      "reachable": true,
+      "transport": "paused",
+      "title": "The City Keeps Its Lights On",
+      "artist": "The Night Post",
+      "art": "art/a20.jpg",
+      "has-art": true,
+      "tint": "#E8B070",
+      "queue-count": 10,
+      "position": "2:10 of 4:44",
+      "output": false
+    },
+    {
+      "id": "kitchen",
+      "name": "Kitchen",
+      "kind": "Sonos speaker",
+      "icon": "speaker",
+      "reachable": true,
+      "output": true,
+      "transport": "idle",
+      "queue-count": 0
+    },
+    {
+      "id": "pixel",
+      "name": "Pixel",
+      "kind": "Phone",
+      "icon": "phone",
+      "reachable": false,
+      "transport": "paused",
+      "title": "Drift",
+      "artist": "Solstice Radio",
+      "art": "art/a18.jpg",
+      "has-art": true,
+      "tint": "#F59A90",
+      "queue-count": 10,
+      "last-seen": "Last seen 3 days ago",
+      "output": false
+    }
+  ]
+}
