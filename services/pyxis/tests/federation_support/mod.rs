@@ -179,6 +179,11 @@ impl Core {
         self.child.is_some()
     }
 
+    /// The process id of the running core.
+    pub fn pid(&self) -> u32 {
+        self.child.as_ref().expect("core runs").id()
+    }
+
     /// Send a signal by name (`STOP`, `CONT`) to the running process: `STOP` makes a core
     /// that hangs without closing a single socket.
     pub fn signal(&self, name: &str) {
