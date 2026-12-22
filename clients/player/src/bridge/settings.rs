@@ -12,6 +12,7 @@ use slint::ComponentHandle;
 use std::sync::{Arc, Mutex};
 
 mod actions;
+mod pending;
 
 type Answer<T> = Result<T, Error>;
 
@@ -213,37 +214,41 @@ pub(super) fn clear(ui: &Core<'_>) {
     ui.set_settings_message("".into());
 }
 
-/// This device's name as the core last accepted it.
-pub(super) type Name = Arc<Mutex<String>>;
-
 pub(super) fn install(bridge: &Bridge, app: &AppWindow, client: Client) {
     let ui = app.global::<Core>();
     clear(&ui);
-    let name: Name = Arc::new(Mutex::new(client.device_name.clone()));
-    let (view, rpc, current) = (bridge.clone(), client.clone(), name.clone());
+    let edits: pending::Shared =
+        Arc::new(Mutex::new(pending::Edits::new(client.device_name.clone())));
+    let (view, rpc, state) = (bridge.clone(), client.clone(), edits.clone());
     ui.on_settings_action(move |action| match action.as_str() {
         "pair" => view.pair(rpc.clone()),
-        "source-order" => view.reorder(rpc.clone(), current.clone()),
+        "source-order" => view.reorder(rpc.clone(), state.clone()),
         other => tracing::warn!(action = other, "unknown settings action"),
     });
-    let (view, rpc, current) = (bridge.clone(), client.clone(), name.clone());
+    let (view, rpc, state) = (bridge.clone(), client.clone(), edits.clone());
     ui.on_settings_edit(move |action, text| match action.as_str() {
-        "rename" => view.rename(rpc.clone(), current.clone(), text.to_string()),
+        "rename" => view.rename(rpc.clone(), state.clone(), text.to_string()),
         other => tracing::warn!(action = other, "unknown settings edit"),
     });
-    bridge.reload(client, name);
+    bridge.reload(client, edits);
 }
 
 impl Bridge {
-    /// Read the facts again and redraw the rows.
-    fn reload(&self, client: Client, name: Name) {
+    /// Read the facts again and redraw the rows, keeping the values of saves in flight.
+    fn reload(&self, client: Client, edits: pending::Shared) {
         let view = self.clone();
         self.runtime.spawn(async move {
             let facts = Facts::read(&client).await;
-            let device = name.lock().unwrap().clone();
             view.post(move |app| {
-                app.global::<Core>()
-                    .set_settings(model(rows(&facts, &device)));
+                let mut state = edits.lock().unwrap();
+                if let (Ok(plugins), Ok(priority)) = (&facts.plugins, &facts.priority) {
+                    state.order = source_order(priority, plugins)
+                        .into_iter()
+                        .map(|id| (id.clone(), order_names(&[id], plugins)))
+                        .collect();
+                }
+                let rows = state.overlay(rows(&facts, &state.name));
+                app.global::<Core>().set_settings(model(rows));
             });
         });
     }
