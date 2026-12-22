@@ -38,6 +38,22 @@ fn store(path: &Path, data: &[u8]) -> Option<()> {
     let mut file = tempfile::NamedTempFile::new_in(root).ok()?;
     file.write_all(data).ok()?;
     file.persist(path).ok()?;
+    // Trimming reads every file's metadata (272 on asama); once per PRUNE_EVERY writes
+    // keeps the cache near its bound without that cost on each cover.
+    static WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    if WRITES
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        .is_multiple_of(PRUNE_EVERY)
+    {
+        prune(root);
+    }
+    Some(())
+}
+
+const PRUNE_EVERY: usize = 64;
+
+/// Delete the oldest covers past 128 MiB.
+fn prune(root: &Path) -> Option<()> {
     let mut files = fs::read_dir(root)
         .ok()?
         .flatten()
@@ -121,6 +137,7 @@ impl Client {
         self.load(self.cover(reference, Some(COVER_PX))?).await
     }
     async fn load(&self, fetch: Fetch) -> Option<RgbaImage> {
+        let started = std::time::Instant::now();
         let cached = fetch.path.clone();
         if let Some(img) = tokio::task::spawn_blocking(move || {
             let file = cached?;
@@ -132,6 +149,10 @@ impl Client {
         .await
         .ok()?
         {
+            tracing::debug!(
+                ms = started.elapsed().as_millis() as u64,
+                "cover from cache"
+            );
             return Some(img);
         }
         let data = match self.bytes(fetch.url, fetch.own).await {
@@ -139,8 +160,9 @@ impl Client {
             // A core without `/artwork`: the original still draws, only larger.
             None => self.bytes(fetch.original?, false).await?,
         };
-        let path = fetch.path;
-        tokio::task::spawn_blocking(move || {
+        let fetched = started.elapsed();
+        let (path, bytes) = (fetch.path, data.len());
+        let img = tokio::task::spawn_blocking(move || {
             let img = decode(data.clone())?;
             if let Some(file) = path {
                 store(&file, &data);
@@ -148,7 +170,14 @@ impl Client {
             Some(img)
         })
         .await
-        .ok()?
+        .ok()?;
+        tracing::debug!(
+            bytes,
+            fetch_ms = fetched.as_millis() as u64,
+            total_ms = started.elapsed().as_millis() as u64,
+            "cover fetched"
+        );
+        img
     }
     /// The bytes at `url`, following one redirect from the core to an HTTPS image host.
     async fn bytes(&self, url: reqwest::Url, own: bool) -> Option<Vec<u8>> {

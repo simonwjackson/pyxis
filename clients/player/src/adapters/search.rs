@@ -30,6 +30,8 @@ pub enum Row {
 pub struct Art {
     pub row: Row,
     pub index: usize,
+    /// The row's id, so a cover finds its row after the rows were rebuilt.
+    pub id: String,
     pub reference: String,
 }
 
@@ -37,6 +39,7 @@ fn art(row: Row, index: usize, reference: &Option<String>) -> Option<Art> {
     Some(Art {
         row,
         index,
+        id: String::new(),
         reference: reference.clone()?,
     })
 }
@@ -114,6 +117,13 @@ pub fn results(hits: Vec<wire::Album>, provider: wire::Search, library: &[wire::
     let songs: Vec<FoundTrack> = provider.tracks.iter().map(found_track).collect();
     for (i, t) in provider.tracks.iter().enumerate() {
         covers.extend(art(Row::Song, i, &t.artwork_url));
+    }
+    for cover in &mut covers {
+        cover.id = match cover.row {
+            Row::Album => albums[cover.index].id.to_string(),
+            Row::Artist => artists[cover.index].id.to_string(),
+            Row::Song => songs[cover.index].id.to_string(),
+        };
     }
     let mut seen = HashSet::new();
     Results {

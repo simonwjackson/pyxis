@@ -54,6 +54,8 @@ fn library_hits_come_first_and_provider_copies_of_library_albums_open_the_librar
         .iter()
         .map(|a| (a.row, a.index, a.reference.as_str()))
         .collect();
+    let ids: Vec<_> = rows.art.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["source:ytmusic:MP2", "source:ytmusic:UC9"]);
     assert_eq!(
         covers,
         [

@@ -27,6 +27,9 @@ pub(super) struct State {
     sequence: usize,
     task: Option<tokio::task::JoinHandle<()>>,
     songs: HashMap<String, wire::Song>,
+    /// Cover loads for the results on screen, and the pictures they already asked for.
+    art: Vec<tokio::task::JoinHandle<()>>,
+    asked: std::collections::HashSet<String>,
 }
 
 pub(super) type Shared = Arc<Mutex<State>>;
@@ -53,6 +56,18 @@ impl State {
 
     pub(super) fn current(&self, sequence: usize) -> bool {
         self.sequence == sequence
+    }
+
+    /// Load the covers of rows just shown, except pictures this search already asked for:
+    /// library rows get theirs with the library answer, not after the sources answer.
+    fn start_art(&mut self, bridge: &Bridge, client: Client, sequence: usize, art: Vec<Art>) {
+        let fresh: Vec<Art> = art
+            .into_iter()
+            .filter(|item| self.asked.insert(item.reference.clone()))
+            .collect();
+        if !fresh.is_empty() {
+            self.art.push(bridge.load_art(client, sequence, fresh));
+        }
     }
 }
 
@@ -83,6 +98,10 @@ fn cancel(state: &mut State) -> usize {
     if let Some(task) = state.task.take() {
         task.abort();
     }
+    for task in state.art.drain(..) {
+        task.abort();
+    }
+    state.asked.clear();
     state.songs.clear();
     state.sequence += 1;
     state.sequence
@@ -119,16 +138,17 @@ impl Bridge {
             // Library matches answer in about 100 ms; sources can take seconds. Show the
             // library as soon as it answers, then everything once the sources do.
             let started = std::time::Instant::now();
-            let early = (view.clone(), library.clone());
+            let early = (view.clone(), library.clone(), rpc.clone());
             let own = async {
                 let hits = rpc.library_search(&query).await;
                 if let Ok(rows) = &hits {
-                    let (rows, (view, library)) = (rows.clone(), early);
-                    let shared = view.search.clone();
+                    let (rows, (view, library, client)) = (rows.clone(), early);
+                    let (shared, covers) = (view.search.clone(), view.clone());
                     view.post(move |app| {
                         let mut state = shared.lock().unwrap();
                         if state.current(sequence) {
-                            show(app, &mut state, Ok(rows), None, &library);
+                            let art = show(app, &mut state, Ok(rows), None, &library);
+                            state.start_art(&covers, client, sequence, art);
                         }
                     });
                 }
@@ -153,8 +173,9 @@ impl Bridge {
                 if !state.current(sequence) {
                     return;
                 }
+                state.task = None;
                 let art = show(app, &mut state, hits, Some(provider), &library);
-                state.task = (!art.is_empty()).then(|| covers.load_art(rpc, sequence, art));
+                state.start_art(&covers, rpc, sequence, art);
             });
         });
     }
@@ -204,6 +225,16 @@ fn show(
     }
     let rows = results(hits, provider, library);
     state.songs = rows.found.into_iter().map(|s| (s.id.clone(), s)).collect();
+    // Rows already on screen keep the covers they painted.
+    keep_art(
+        &ui.get_search_albums(),
+        &rows.albums,
+        |a| (a.id.clone(), a.art.clone(), a.has_art),
+        |a, art| {
+            a.art = art;
+            a.has_art = true;
+        },
+    );
     ui.set_search_albums(rows.albums);
     ui.set_search_artists(rows.artists);
     ui.set_search_songs(rows.songs);
@@ -225,18 +256,34 @@ impl Bridge {
         art: Vec<Art>,
     ) -> tokio::task::JoinHandle<()> {
         let view = self.clone();
+        let queued = std::time::Instant::now();
         self.runtime.spawn(async move {
             let loads = art.into_iter().take(ART_LIMIT).map(|item| {
                 let client = client.clone();
-                async move { (client.artwork(&item.reference).await, item) }
+                async move {
+                    let start = queued.elapsed();
+                    let image = client.artwork(&item.reference).await;
+                    (image, item, start)
+                }
             });
             let mut loads = futures_util::stream::iter(loads).buffer_unordered(4);
-            while let Some((image, item)) = loads.next().await {
-                let Some(image) = image else { continue };
+            while let Some((image, item, start)) = loads.next().await {
+                let loaded = queued.elapsed();
+                let Some(image) = image else {
+                    tracing::debug!(id = %item.id, "search cover failed");
+                    continue;
+                };
                 let shared = view.search.clone();
                 view.post(move |app| {
                     if shared.lock().unwrap().current(sequence) {
                         paint(app, &item, image);
+                        tracing::debug!(
+                            id = %item.id,
+                            started_ms = start.as_millis() as u64,
+                            loaded_ms = loaded.as_millis() as u64,
+                            painted_ms = queued.elapsed().as_millis() as u64,
+                            "search cover painted"
+                        );
                     }
                 });
             }
@@ -253,25 +300,79 @@ fn paint(app: &AppWindow, item: &Art, image: image::RgbaImage) {
     let art = Image::from_rgba8(buffer);
     let ui = app.global::<Core>();
     match item.row {
-        Row::Album => patch(ui.get_search_albums(), item.index, |a| {
-            a.art = art;
-            a.has_art = true;
-        }),
-        Row::Artist => patch(ui.get_search_artists(), item.index, |a| {
-            a.art = art;
-            a.has_art = true;
-        }),
-        Row::Song => patch(ui.get_search_songs(), item.index, |a| {
-            a.art = art;
-            a.has_art = true;
-        }),
+        Row::Album => patch(
+            ui.get_search_albums(),
+            item.index,
+            &item.id,
+            |a| a.id.clone(),
+            |a| {
+                a.art = art;
+                a.has_art = true;
+            },
+        ),
+        Row::Artist => patch(
+            ui.get_search_artists(),
+            item.index,
+            &item.id,
+            |a| a.id.clone(),
+            |a| {
+                a.art = art;
+                a.has_art = true;
+            },
+        ),
+        Row::Song => patch(
+            ui.get_search_songs(),
+            item.index,
+            &item.id,
+            |a| a.id.clone(),
+            |a| {
+                a.art = art;
+                a.has_art = true;
+            },
+        ),
     }
 }
 
-fn patch<T: Clone + 'static>(rows: slint::ModelRc<T>, index: usize, change: impl FnOnce(&mut T)) {
-    if let Some(mut row) = rows.row_data(index) {
+/// Copy painted covers from rows on screen to the same rows (by id) in their replacement.
+fn keep_art<T: Clone + 'static>(
+    old: &slint::ModelRc<T>,
+    new: &slint::ModelRc<T>,
+    read: impl Fn(&T) -> (slint::SharedString, Image, bool),
+    write: impl Fn(&mut T, Image),
+) {
+    let painted: HashMap<_, _> = old
+        .iter()
+        .map(|row| read(&row))
+        .filter(|(_, _, has)| *has)
+        .map(|(id, art, _)| (id, art))
+        .collect();
+    for i in 0..new.row_count() {
+        let Some(mut row) = new.row_data(i) else {
+            continue;
+        };
+        if let Some(art) = painted.get(&read(&row).0) {
+            write(&mut row, art.clone());
+            new.set_row_data(i, row);
+        }
+    }
+}
+
+/// Change the row whose id is `id`, wherever it sits now; `index` is where it was made.
+fn patch<T: Clone + 'static>(
+    rows: slint::ModelRc<T>,
+    index: usize,
+    id: &str,
+    row_id: impl Fn(&T) -> slint::SharedString,
+    change: impl FnOnce(&mut T),
+) {
+    let at = match rows.row_data(index) {
+        Some(row) if row_id(&row) == id => Some(index),
+        _ => rows.iter().position(|row| row_id(&row) == id),
+    };
+    if let Some(i) = at {
+        let mut row = rows.row_data(i).expect("row");
         change(&mut row);
-        rows.set_row_data(index, row);
+        rows.set_row_data(i, row);
     }
 }
 

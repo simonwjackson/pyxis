@@ -139,3 +139,63 @@ async fn search_and_settings_probe() {
         Err(Error::Changed)
     ));
 }
+
+/// Read-only timing against a real core, from a copy of a signed-in device.json:
+/// when do a search's library covers arrive, compared with the source search?
+/// Run: PYXIS_DEVICE_JSON=~/.config/pyxis-player/device.json cargo test real_core_cover_timing -- --ignored --nocapture
+#[tokio::test]
+#[ignore = "reads a real core with a copied device token"]
+async fn real_core_cover_timing() {
+    use futures_util::StreamExt;
+    let source = std::env::var("PYXIS_DEVICE_JSON").unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let config = temp.path().join("config");
+    std::fs::create_dir_all(config.join("pyxis-player")).unwrap();
+    std::fs::copy(&source, config.join("pyxis-player/device.json")).unwrap();
+    // A cold cover cache, as for a search not seen before.
+    std::env::set_var("XDG_CACHE_HOME", temp.path().join("cache"));
+    let device = Device::at(config);
+    let address = device.address().unwrap().unwrap();
+    let client = device.connect(&address, None).await.unwrap();
+    for query in ["football", "radiohead"] {
+        let started = std::time::Instant::now();
+        let (hits, provider) = tokio::join!(
+            async {
+                let hits = client.library_search(query).await.unwrap();
+                (hits, started.elapsed())
+            },
+            async {
+                tokio::time::sleep(super::search::SOURCE_PAUSE - super::search::DEBOUNCE).await;
+                let found = client.search(query).await;
+                (
+                    found.map(|f| f.albums.len()).unwrap_or(0),
+                    started.elapsed(),
+                )
+            }
+        );
+        let ((hits, library_at), (provider_albums, provider_at)) = (hits, provider);
+        let covers: Vec<_> = hits.iter().filter_map(|a| a.artwork_url.clone()).collect();
+        let loaded = std::time::Instant::now();
+        let mut times = futures_util::stream::iter(covers.iter().map(|reference| {
+            let client = client.clone();
+            async move {
+                let image = client.artwork(reference).await;
+                (image.is_some(), loaded.elapsed())
+            }
+        }))
+        .buffer_unordered(4)
+        .collect::<Vec<_>>()
+        .await;
+        times.sort_by_key(|(_, t)| *t);
+        let painted = times.iter().filter(|(ok, _)| *ok).count();
+        let last = times.last().map_or(0, |(_, t)| t.as_millis());
+        eprintln!(
+            "{query}: library {} albums at {} ms; {} covers loaded {painted} in {last} ms after it; \
+             sources ({provider_albums} albums) at {} ms",
+            hits.len(),
+            library_at.as_millis(),
+            covers.len(),
+            provider_at.as_millis()
+        );
+    }
+}

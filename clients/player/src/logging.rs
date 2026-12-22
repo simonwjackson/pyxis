@@ -29,7 +29,7 @@ pub fn init() -> io::Result<()> {
         .with_ansi(false)
         .with_writer(Mutex::new(file))
         .with_env_filter(EnvFilter::new(
-            "info,pyxis_player::audio=debug,pyxis_player::core=debug",
+            "info,pyxis_player::audio=debug,pyxis_player::core=debug,pyxis_player::bridge=debug",
         ))
         .try_init()
         .map_err(io::Error::other)?;
