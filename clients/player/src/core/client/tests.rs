@@ -241,3 +241,12 @@ async fn output_probe() {
     assert_eq!(opus.status(), Status::Finished);
     assert!(opus.elapsed() >= 11900);
 }
+
+#[test]
+fn each_rpc_waits_as_long_as_the_core_promises() {
+    use std::time::Duration;
+    assert_eq!(deadline("library.albums.query"), Duration::from_secs(20));
+    assert_eq!(deadline("source.album.get"), Duration::from_secs(32));
+    // The search deadline, then the one provider call the core may still finish.
+    assert_eq!(deadline("source.search.run"), Duration::from_secs(40));
+}

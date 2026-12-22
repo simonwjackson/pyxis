@@ -172,6 +172,7 @@ impl Client {
         let mut req = self
             .http
             .post(self.url.clone())
+            .timeout(deadline(tag))
             .header("x-pyxis-contract", CONTRACT)
             .json(&Request { _tag: tag, payload });
         if let Some(token) = &self.token {
@@ -281,6 +282,24 @@ impl Client {
 
     pub async fn stations(&self) -> Result<Stations> {
         self.call("source.station.list", Empty {}).await
+    }
+}
+
+/// The core's own plugin call timeout (`HostPolicy::call_timeout`): one provider call may
+/// take this long before the core gives up on it.
+const PLUGIN_CALL: Duration = Duration::from_secs(30);
+/// Room for the core's own work and the network around one answer.
+const MARGIN: Duration = Duration::from_secs(2);
+
+/// How long one RPC may take, from what the core promises for it. Reads of the core's own
+/// state get 20 s, which covers a cold library page (12.7 s measured on asama). A provider
+/// read waits for one plugin call. A search waits for its own deadline, after which the
+/// core may still finish the provider call already asked.
+pub(super) fn deadline(tag: &str) -> Duration {
+    match tag {
+        "source.search.run" => super::source::SEARCH_DEADLINE + PLUGIN_CALL + MARGIN,
+        tag if tag.starts_with("source.") => PLUGIN_CALL + MARGIN,
+        _ => Duration::from_secs(20),
     }
 }
 

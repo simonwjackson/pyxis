@@ -6,6 +6,10 @@ type Result<T> = std::result::Result<T, Error>;
 /// Results per kind and source for one search. Search shows one row of each kind.
 const SEARCH_LIMIT: u32 = 12;
 
+/// How long the core may spend asking sources (`deadlineMs`). Library matches show at
+/// once; provider results that miss this come back as retryable failures.
+pub(super) const SEARCH_DEADLINE: std::time::Duration = std::time::Duration::from_secs(8);
+
 /// A provider entity (album or artist) as one opaque string for the UI.
 ///
 /// Library ids never start with `source:`, so one string field can carry either kind.
@@ -41,6 +45,7 @@ impl Client {
         let request = SearchRequest {
             query,
             limit: SEARCH_LIMIT,
+            deadline_ms: SEARCH_DEADLINE.as_millis() as u32,
         };
         self.call("source.search.run", request).await
     }

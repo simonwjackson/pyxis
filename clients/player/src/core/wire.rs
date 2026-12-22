@@ -127,9 +127,11 @@ pub struct Listen {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct SearchRequest<'a> {
     pub query: &'a str,
     pub limit: u32,
+    pub deadline_ms: u32,
 }
 
 #[derive(Serialize)]

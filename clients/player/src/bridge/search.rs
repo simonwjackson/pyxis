@@ -109,15 +109,40 @@ impl Bridge {
         }
         let (rpc, view, library) = (client.clone(), self.clone(), catalog.library().clone());
         state.schedule(&self.runtime, move |sequence| async move {
-            let (hits, provider) = tokio::join!(rpc.library_search(&query), rpc.search(&query));
-            tracing::debug!(query, "search answered");
+            // Library matches answer in about 100 ms; sources can take seconds. Show the
+            // library as soon as it answers, then everything once the sources do.
+            let started = std::time::Instant::now();
+            let early = (view.clone(), library.clone());
+            let own = async {
+                let hits = rpc.library_search(&query).await;
+                if let Ok(rows) = &hits {
+                    let (rows, (view, library)) = (rows.clone(), early);
+                    let shared = view.search.clone();
+                    view.post(move |app| {
+                        let mut state = shared.lock().unwrap();
+                        if state.current(sequence) {
+                            show(app, &mut state, Ok(rows), None, &library);
+                        }
+                    });
+                }
+                tracing::debug!(
+                    ms = started.elapsed().as_millis() as u64,
+                    "library search answered"
+                );
+                hits
+            };
+            let (hits, provider) = tokio::join!(own, rpc.search(&query));
+            tracing::debug!(
+                ms = started.elapsed().as_millis() as u64,
+                "source search answered"
+            );
             let (shared, covers) = (view.search.clone(), view.clone());
             view.post(move |app| {
                 let mut state = shared.lock().unwrap();
                 if !state.current(sequence) {
                     return;
                 }
-                let art = show(app, &mut state, hits, provider, &library);
+                let art = show(app, &mut state, hits, Some(provider), &library);
                 state.task = (!art.is_empty()).then(|| covers.load_art(rpc, sequence, art));
             });
         });
@@ -130,12 +155,20 @@ fn show(
     app: &AppWindow,
     state: &mut State,
     hits: Answer<Vec<wire::Album>>,
-    provider: Answer<wire::Search>,
+    // None while the sources are still searching.
+    provider: Option<Answer<wire::Search>>,
     library: &[wire::Album],
 ) -> Vec<Art> {
     let ui = app.global::<Core>();
-    let (hits, provider) = match (hits, provider) {
+    let pending = provider.is_none();
+    let (hits, provider) = match (hits, provider.unwrap_or(Ok(wire::Search::default()))) {
         (Err(e), Err(_)) | (Err(e @ Error::AuthRequired), _) => {
+            clear_rows(&ui);
+            ui.set_search_feed(failed(e));
+            return vec![];
+        }
+        // Sources failed and the library has nothing: the failure is the answer, with retry.
+        (Ok(hits), Err(e)) if hits.is_empty() && e != Error::NoSources => {
             clear_rows(&ui);
             ui.set_search_feed(failed(e));
             return vec![];
@@ -154,6 +187,10 @@ fn show(
             (vec![], found)
         }
     };
+    // The library answered first and found nothing: keep waiting for the sources.
+    if pending && hits.is_empty() {
+        return vec![];
+    }
     let rows = results(hits, provider, library);
     state.songs = rows.found.into_iter().map(|s| (s.id.clone(), s)).collect();
     ui.set_search_albums(rows.albums);
