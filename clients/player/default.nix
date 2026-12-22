@@ -18,7 +18,7 @@ in rustPlatform.buildRustPackage {
   version = (lib.importTOML ./Cargo.toml).package.version;
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.unions [ ./Cargo.lock ./Cargo.toml ./build.rs ./src ./ui ./player.svg ];
+    fileset = lib.fileset.unions [ ./Cargo.lock ./Cargo.toml ./build.rs ./src ./ui ./player.svg ./packaging/io.github.simonwjackson.Pyxis.yml ];
   };
   cargoLock.lockFile = ./Cargo.lock;
   nativeBuildInputs = [ pkg-config cmake makeWrapper ];

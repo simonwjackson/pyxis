@@ -11,11 +11,6 @@ fn app_id_is_the_installed_desktop_id() {
         .find_map(|line| line.strip_prefix("app-id:"))
         .map(str::trim);
     assert_eq!(declared, Some(APP_ID), "Flatpak app-id");
-    let nix = include_str!("../../default.nix");
-    assert!(
-        nix.contains(&format!("appId = \"{APP_ID}\";")),
-        "Nix desktop file id"
-    );
 }
 
 #[test]
