@@ -87,6 +87,8 @@ pub struct PluginInvocation {
     pub timeout: Option<Duration>,
     pub(crate) download: Option<(std::path::PathBuf, crate::transfer::Progress)>,
     pub cancellation: Option<Arc<AtomicBool>>,
+    /// The caller left: when the plugin is free for this call, skip it instead.
+    pub abandoned: Option<Arc<AtomicBool>>,
 }
 
 pub enum SupervisorCommand {
@@ -184,6 +186,18 @@ fn supervise(
             }) => {
                 let timeout = invocation.timeout.unwrap_or(policy.call_timeout);
                 let started = Instant::now();
+                if invocation
+                    .abandoned
+                    .as_ref()
+                    .is_some_and(|abandoned| abandoned.load(Ordering::SeqCst))
+                {
+                    tracing::debug!(plugin = %id, operation = %invocation.operation, "plugin call skipped: its caller left");
+                    let _ = reply.send(Err(PluginCallError::Unavailable {
+                        plugin_id: id.clone(),
+                        reason: "the caller left before the plugin took the call".into(),
+                    }));
+                    continue;
+                }
                 let outcome = call_process(&mut running, &id, &mut invocation, timeout);
                 tracing::debug!(
                     plugin = %id,

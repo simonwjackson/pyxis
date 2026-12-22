@@ -5,4 +5,5 @@ pub mod dispatch;
 pub mod realtime;
 pub mod transport;
 
+pub(crate) mod abandon;
 pub(crate) mod retirement;

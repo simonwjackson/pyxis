@@ -49,8 +49,14 @@ pub async fn rpc(
 
     // Authentication scans hash-only records in ProseQL, and dispatch can write. Keep the
     // entire synchronous path off the async runtime rather than wrapping each store call.
-    let response =
-        tokio::task::spawn_blocking(move || answer(&state, request, bearer.as_deref())).await;
+    // Dropped with this future when the client goes away before the answer.
+    let caller = crate::rpc::abandon::Caller::new();
+    let mark = caller.mark();
+    let response = tokio::task::spawn_blocking(move || {
+        crate::rpc::abandon::within(mark, || answer(&state, request, bearer.as_deref()))
+    })
+    .await;
+    drop(caller);
 
     Json(match response {
         Ok(response) => response,

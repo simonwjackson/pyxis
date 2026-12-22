@@ -180,6 +180,7 @@ pub(super) fn source_search_run(
             request.exact_match.unwrap_or(false),
             request.page.as_ref(),
             std::time::Duration::from_millis(deadline.into()),
+            crate::rpc::abandon::current(),
         )
         .and_then(|outcome| {
             let ids = match &outcome {

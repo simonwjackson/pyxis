@@ -755,3 +755,126 @@ async fn sources_answer_side_by_side_and_the_deadline_names_what_is_late() {
         }
     }
 }
+
+/// A player drops its older search when the person types on. The core then asks the
+/// source for no more kinds: a plugin takes one call at a time, and calls for nobody would
+/// hold up the search the person is waiting for.
+#[tokio::test]
+async fn a_search_whose_caller_left_asks_the_source_for_nothing_more() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let gate = dir.path().join("gate");
+    std::fs::create_dir(&gate).expect("gate dir");
+    let store = Store::open(dir.path()).expect("store");
+    let calls = dir.path().join("calls.log");
+    let source =
+        held_source("held", &gate).with_env("PYXIS_LAB_CALL_LOG", calls.to_str().expect("path"));
+    let host = PluginHost::start(vec![source], HostPolicy::default()).expect("host");
+    let state = AppState::open_with_plugins(store, host).expect("state");
+    let app = router(state);
+    let token = claim(&app).await;
+
+    let dropped = {
+        let (app, token) = (app.clone(), token.clone());
+        tokio::spawn(async move {
+            rpc(
+                &app,
+                json!({ "_tag": "source.search.run", "payload": { "query": "Bowie", "limit": 5 } }),
+                Some(&token),
+            )
+            .await
+        })
+    };
+    asked(&gate, &["held.search.asked"]).await;
+    // The client goes away while the source still holds the songs.
+    dropped.abort();
+    let _ = dropped.await;
+    std::fs::write(gate.join("search.open"), b"").expect("open tracks");
+    // Albums and artists stay open for the next search; none may be asked for the first.
+    std::fs::write(gate.join("album.search.open"), b"").expect("open albums");
+    std::fs::write(gate.join("artist.search.open"), b"").expect("open artists");
+
+    let next = rpc(
+        &app,
+        json!({ "_tag": "source.search.run", "payload": { "query": "Heroes", "limit": 5 } }),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(next["outcome"]["status"], "ready", "{next}");
+    assert_eq!(
+        next["outcome"]["value"]["albums"].as_array().map(Vec::len),
+        Some(1)
+    );
+    let log = std::fs::read_to_string(&calls).expect("call log");
+    let first: Vec<_> = log.lines().filter(|l| l.contains("Bowie")).collect();
+    assert_eq!(
+        first.len(),
+        1,
+        "the dropped search asked for more: {first:?}"
+    );
+    assert!(first[0].starts_with("search|"), "{first:?}");
+    assert!(log
+        .lines()
+        .any(|l| l.starts_with("album.search|") && l.contains("Heroes")));
+}
+
+/// A person types on: the device's newer search replaces its older one, which asks for
+/// nothing more and names what it skipped, even when the older request is still open.
+#[tokio::test]
+async fn a_newer_search_from_the_same_device_replaces_the_older_one() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let gate = dir.path().join("gate");
+    std::fs::create_dir(&gate).expect("gate dir");
+    let calls = dir.path().join("calls.log");
+    let source =
+        held_source("held", &gate).with_env("PYXIS_LAB_CALL_LOG", calls.to_str().expect("path"));
+    let host = PluginHost::start(vec![source], HostPolicy::default()).expect("host");
+    let app = router(
+        AppState::open_with_plugins(Store::open(dir.path()).expect("store"), host).expect("state"),
+    );
+    let token = claim(&app).await;
+    let search = |query: &'static str| {
+        let (app, token) = (app.clone(), token.clone());
+        tokio::spawn(async move {
+            rpc(
+                &app,
+                json!({ "_tag": "source.search.run", "payload": { "query": query, "limit": 5 } }),
+                Some(&token),
+            )
+            .await
+        })
+    };
+    let older = search("Bowie");
+    asked(&gate, &["held.search.asked"]).await;
+    let newer = search("Heroes");
+    // The newer search registers before it can ask: its songs call waits behind the
+    // older one, which the plugin still holds. Give its dispatch time to start.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!older.is_finished());
+    std::fs::write(gate.join("search.open"), b"").expect("open tracks");
+    std::fs::write(gate.join("album.search.open"), b"").expect("open albums");
+    std::fs::write(gate.join("artist.search.open"), b"").expect("open artists");
+    let (older, newer) = (older.await.expect("older"), newer.await.expect("newer"));
+
+    assert_eq!(
+        newer["outcome"]["value"]["albums"].as_array().map(Vec::len),
+        Some(1)
+    );
+    let skipped: Vec<_> = older["outcome"]["value"]["failures"]
+        .as_array()
+        .expect("failures")
+        .iter()
+        .map(|f| f["failure"]["code"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(
+        skipped,
+        ["source.searchReplaced", "source.searchReplaced"],
+        "{older}"
+    );
+    let log = std::fs::read_to_string(&calls).expect("call log");
+    let first: Vec<_> = log.lines().filter(|l| l.contains("Bowie")).collect();
+    assert_eq!(
+        first.len(),
+        1,
+        "the replaced search asked for more: {first:?}"
+    );
+}

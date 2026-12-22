@@ -212,6 +212,12 @@ pub struct SourceCatalog {
     media: Media,
     credentials: CredentialVault,
     cursors: SourceCursors,
+    /// The fresh search each caller (device or API token) has running, by principal id.
+    running: std::sync::Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>,
+        >,
+    >,
 }
 
 impl SourceCatalog {
@@ -221,9 +227,27 @@ impl SourceCatalog {
             media,
             cursors: credentials.source_cursors(),
             credentials,
+            running: Default::default(),
         }
     }
 
+    /// A new search from a caller replaces the one it still has running: a person who
+    /// typed another letter no longer wants the older answer. The older search's `stop`
+    /// is set, so it asks its sources for nothing more. Continuation pages never replace.
+    fn replace_running(
+        &self,
+        principal: &str,
+        stop: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        let mut running = self.running.lock().expect("running searches poisoned");
+        if let Some(older) = running.insert(principal.into(), stop.clone()) {
+            if !std::sync::Arc::ptr_eq(&older, stop) {
+                older.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn search(
         &self,
         auth: &AuthContext,
@@ -232,6 +256,7 @@ impl SourceCatalog {
         exact_match: bool,
         page: Option<&RpcSearchPage>,
         deadline: std::time::Duration,
+        abandoned: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<SearchOutcome, SourceCatalogError> {
         let mut selectors = serde_json::json!({ "query": query });
         if exact_match {
@@ -271,8 +296,12 @@ impl SourceCatalog {
         // Each source answers on its own thread: a plugin process takes one call at a time,
         // so sources in series would add their times. Inside one source, kinds still run in
         // order; the deadline stops asking for more and names the kinds left unasked.
+        if page.is_none() {
+            self.replace_running(auth.principal_id(), &abandoned);
+        }
         let deadline = std::time::Instant::now() + deadline;
-        let (selectors, continuation) = (&selectors, continuation.as_deref());
+        let (selectors, continuation, abandoned) =
+            (&selectors, continuation.as_deref(), &abandoned);
         let answers = std::thread::scope(|scope| {
             let workers: Vec<_> = sources
                 .iter()
@@ -286,6 +315,7 @@ impl SourceCatalog {
                             limit,
                             page,
                             deadline,
+                            abandoned,
                         )
                     })
                 })
@@ -320,6 +350,7 @@ impl SourceCatalog {
         limit: u32,
         page: Option<&RpcSearchPage>,
         deadline: std::time::Instant,
+        abandoned: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<SourceResults, SourceCatalogError> {
         let mut found = SourceResults::default();
         let bound = limit as usize;
@@ -342,6 +373,13 @@ impl SourceCatalog {
             {
                 continue;
             }
+            // A newer search replaced this one, or its caller left: asking would only
+            // delay the search the person waits for.
+            if abandoned.load(std::sync::atomic::Ordering::SeqCst) {
+                tracing::debug!(plugin = %source.id, ?kind, "search stopped before asking");
+                found.failures.push(stopped_search(source, kind));
+                continue;
+            }
             if std::time::Instant::now() >= deadline {
                 found.failures.push(late_search(source, kind));
                 continue;
@@ -357,6 +395,7 @@ impl SourceCatalog {
                 kind,
                 input,
                 config.clone(),
+                abandoned,
                 &mut found.failures,
             ) else {
                 continue;
@@ -428,6 +467,7 @@ impl SourceCatalog {
     /// Asks one source for one kind of result. A source that does not implement the operation
     /// contributes nothing and reports nothing: refusing an unimplemented kind is a capability
     /// boundary, and calling it a failure would put an error beside every honest result.
+    #[allow(clippy::too_many_arguments)]
     fn search_kind(
         &self,
         auth: &AuthContext,
@@ -435,15 +475,17 @@ impl SourceCatalog {
         kind: RpcSearchKind,
         input: serde_json::Value,
         config: Option<serde_json::Value>,
+        abandoned: &std::sync::Arc<std::sync::atomic::AtomicBool>,
         failures: &mut Vec<SearchFailure>,
     ) -> Option<PluginSearchPage> {
-        let output = match self.plugins.call_for_account(
+        let output = match self.plugins.call_for_account_unless_abandoned(
             plugin_id,
             "source",
             kind.operation(),
             input,
             auth.account_id.as_str(),
             config,
+            abandoned.clone(),
         ) {
             Ok(output) => output,
             Err(error) => {
@@ -802,17 +844,37 @@ fn late_search(
     source: &crate::plugins::registry::PluginInfo,
     kind: RpcSearchKind,
 ) -> SearchFailure {
-    let what = match kind {
-        RpcSearchKind::Tracks => "songs",
-        RpcSearchKind::Albums => "albums",
-        RpcSearchKind::Artists => "artists",
-        RpcSearchKind::Playlists => "playlists",
-    };
+    let what = kind_words(kind);
     SearchFailure {
         plugin_id: source.id.clone(),
         code: "source.searchDeadline".into(),
         message: format!("{} did not return {what} in time.", source.name),
         retryable: true,
+    }
+}
+
+/// A kind left unasked because a newer search from the same caller replaced this one.
+fn stopped_search(
+    source: &crate::plugins::registry::PluginInfo,
+    kind: RpcSearchKind,
+) -> SearchFailure {
+    SearchFailure {
+        code: "source.searchReplaced".into(),
+        message: format!(
+            "A newer search replaced this one before {} was asked for {}.",
+            source.name,
+            kind_words(kind)
+        ),
+        ..late_search(source, kind)
+    }
+}
+
+fn kind_words(kind: RpcSearchKind) -> &'static str {
+    match kind {
+        RpcSearchKind::Tracks => "songs",
+        RpcSearchKind::Albums => "albums",
+        RpcSearchKind::Artists => "artists",
+        RpcSearchKind::Playlists => "playlists",
     }
 }
 

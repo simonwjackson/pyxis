@@ -147,7 +147,11 @@ impl PluginHost {
         input: Value,
     ) -> Result<Value, PluginCallError> {
         self.call_with_context(
-            plugin_id, capability, operation, input, None, None, None, None, None,
+            plugin_id,
+            capability,
+            operation,
+            input,
+            CallOptions::default(),
         )
     }
 
@@ -160,17 +164,35 @@ impl PluginHost {
         account_id: &str,
         config: Option<Value>,
     ) -> Result<Value, PluginCallError> {
-        self.call_with_context(
-            plugin_id,
-            capability,
-            operation,
-            input,
-            Some(account_id.to_string()),
+        let options = CallOptions {
+            account_id: Some(account_id.to_string()),
             config,
-            None,
-            None,
-            None,
-        )
+            ..Default::default()
+        };
+        self.call_with_context(plugin_id, capability, operation, input, options)
+    }
+
+    /// As `call_for_account`, for a caller that may leave: once `abandoned` is set, a call
+    /// still waiting for the plugin is answered `unavailable` without running. A plugin
+    /// takes one call at a time, so a call nobody waits for delays every call behind it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn call_for_account_unless_abandoned(
+        &self,
+        plugin_id: &str,
+        capability: &str,
+        operation: &str,
+        input: Value,
+        account_id: &str,
+        config: Option<Value>,
+        abandoned: Arc<AtomicBool>,
+    ) -> Result<Value, PluginCallError> {
+        let options = CallOptions {
+            account_id: Some(account_id.to_string()),
+            config,
+            abandoned: Some(abandoned),
+            ..Default::default()
+        };
+        self.call_with_context(plugin_id, capability, operation, input, options)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -185,17 +207,14 @@ impl PluginHost {
         timeout: Duration,
         cancellation: Arc<AtomicBool>,
     ) -> Result<Value, PluginCallError> {
-        self.call_with_context(
-            plugin_id,
-            capability,
-            operation,
-            input,
-            Some(account_id.to_string()),
+        let options = CallOptions {
+            account_id: Some(account_id.to_string()),
             config,
-            Some(timeout),
-            Some(cancellation),
-            None,
-        )
+            timeout: Some(timeout),
+            cancellation: Some(cancellation),
+            ..Default::default()
+        };
+        self.call_with_context(plugin_id, capability, operation, input, options)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -209,32 +228,33 @@ impl PluginHost {
         limits: TransferLimits,
         cancellation: Arc<AtomicBool>,
     ) -> Result<Value, PluginCallError> {
-        self.call_with_context(
-            plugin_id,
-            "provider",
-            "upgrade.download",
-            input,
-            Some(account_id.to_string()),
-            Some(config),
-            Some(limits.total),
-            Some(cancellation),
-            Some((path, limits)),
-        )
+        let options = CallOptions {
+            account_id: Some(account_id.to_string()),
+            config: Some(config),
+            timeout: Some(limits.total),
+            cancellation: Some(cancellation),
+            download: Some((path, limits)),
+            abandoned: None,
+        };
+        self.call_with_context(plugin_id, "provider", "upgrade.download", input, options)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn call_with_context(
         &self,
         plugin_id: &str,
         capability: &str,
         operation: &str,
         input: Value,
-        account_id: Option<String>,
-        config: Option<Value>,
-        timeout: Option<Duration>,
-        cancellation: Option<Arc<AtomicBool>>,
-        download: Option<(PathBuf, TransferLimits)>,
+        options: CallOptions,
     ) -> Result<Value, PluginCallError> {
+        let CallOptions {
+            account_id,
+            config,
+            timeout,
+            cancellation,
+            download,
+            abandoned,
+        } = options;
         let capability = PluginCapability::parse(capability).ok_or_else(|| {
             PluginCallError::CapabilityUnavailable {
                 plugin_id: plugin_id.into(),
@@ -291,6 +311,7 @@ impl PluginHost {
                     timeout,
                     download: download.map(|(path, limits)| (path, limits.start())),
                     cancellation,
+                    abandoned,
                 }),
                 reply,
             })
@@ -325,6 +346,19 @@ impl Drop for PluginHost {
             let _ = sender.send(SupervisorCommand::Shutdown);
         }
     }
+}
+
+/// How one call runs besides its operation and input.
+#[derive(Default)]
+struct CallOptions {
+    account_id: Option<String>,
+    config: Option<Value>,
+    timeout: Option<Duration>,
+    /// Set: stop the call in flight by stopping the plugin process (shutdown, downloads).
+    cancellation: Option<Arc<AtomicBool>>,
+    download: Option<(PathBuf, TransferLimits)>,
+    /// Set: skip the call if nobody waits for it when the plugin is free to take it.
+    abandoned: Option<Arc<AtomicBool>>,
 }
 
 pub fn discover_candidates(plugin_dir: &Path, path: Option<&OsStr>) -> Vec<PluginCandidate> {

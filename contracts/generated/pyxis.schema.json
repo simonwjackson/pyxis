@@ -2068,7 +2068,7 @@
           "minimum": 0
         },
         "deadlineMs": {
-          "description": "How long the caller waits, in milliseconds (1000 to 60000; default 12000). Each\nsource answers on its own; once the deadline passes, a source is asked for no more\nkinds and each kind it did not reach appears in `failures` as a retryable\n`source.searchDeadline`. A kind already asked finishes, so the answer can come one\nplugin call after the deadline.",
+          "description": "How long the caller waits, in milliseconds (1000 to 60000; default 12000). Each\nsource answers on its own; once the deadline passes, a source is asked for no more\nkinds and each kind it did not reach appears in `failures` as a retryable\n`source.searchDeadline`. A kind already asked finishes, so the answer can come one\nplugin call after the deadline.\n\nA search without `page` replaces the search its caller (device or API token) still\nhas running: the older one asks for no more kinds, and each it did not reach is a\nretryable `source.searchReplaced`. A caller that wants two searches at once uses two\ntokens.",
           "type": [
             "integer",
             "null"

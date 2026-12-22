@@ -166,6 +166,11 @@ pub struct SourceSearchRequest {
     /// kinds and each kind it did not reach appears in `failures` as a retryable
     /// `source.searchDeadline`. A kind already asked finishes, so the answer can come one
     /// plugin call after the deadline.
+    ///
+    /// A search without `page` replaces the search its caller (device or API token) still
+    /// has running: the older one asks for no more kinds, and each it did not reach is a
+    /// retryable `source.searchReplaced`. A caller that wants two searches at once uses two
+    /// tokens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deadline_ms: Option<u32>,
 }
