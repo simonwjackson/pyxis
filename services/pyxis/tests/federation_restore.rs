@@ -93,7 +93,7 @@ async fn a_restored_core_keeps_every_record_of_both_starts() {
     copy_dir(a.state_dir(), backup.path());
 
     // 2. a records r while b is cut off: r reaches c only.
-    b.pause();
+    b.pause().await;
     let r = listen("after-the-copy");
     let r_id = event_id_of(&r);
     a.append(ACCOUNT, vec![r]).await;
@@ -103,7 +103,7 @@ async fn a_restored_core_keeps_every_record_of_both_starts() {
     //    which never got r.
     a.kill();
     restore(backup.path(), a.state_dir());
-    c.pause();
+    c.pause().await;
     b.heal();
     a.start().await;
     assert!(!journal(&a).await.contains(&r_id), "the copy predates r");

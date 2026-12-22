@@ -47,7 +47,7 @@ type HostSockets = Vec<federation_support::sessions::HostSocket>;
 #[tokio::test(flavor = "multi_thread")]
 async fn a_takeover_cancelled_while_the_host_is_cut_off_never_moves_the_queue() {
     let (x, y, _sockets, s, t) = playing_pair().await;
-    x.pause();
+    x.pause().await;
     assert_eq!(y.handoff(ACCOUNT, &s, &t).await, "pending");
     host_is(&y, &s, "unreachable").await;
     assert_eq!(y.cancel_handoff(ACCOUNT, &s, &t).await, "cancelled");
@@ -63,7 +63,7 @@ async fn a_takeover_cancelled_while_the_host_is_cut_off_never_moves_the_queue() 
 #[tokio::test(flavor = "multi_thread")]
 async fn continuing_from_a_cut_off_host_leaves_its_session_whole() {
     let (x, y, _sockets, s, _t) = playing_pair().await;
-    x.pause();
+    x.pause().await;
     host_is(&y, &s, "unreachable").await;
     let c = y.continue_from(ACCOUNT, &s).await;
     assert!(holds(&y, &c, &["t1", "t2"]).await);
@@ -107,7 +107,7 @@ async fn a_removal_that_reaches_a_stale_peer_late_settles_its_views() {
     eventually("y sees s", || holds(&y, &s, &["t1"])).await;
     eventually("z sees s", || holds(&z, &s, &["t1"])).await;
 
-    x.pause();
+    x.pause().await;
     let dz = z.host_socket(ACCOUNT).await;
     assert_eq!(z.handoff(ACCOUNT, &s, &tz).await, "pending");
     drop(dz);
@@ -134,7 +134,7 @@ async fn a_removal_that_reaches_a_stale_peer_late_settles_its_views() {
 async fn a_settled_entry_leaves_the_conflict_listing_without_a_restart() {
     let (x, y, _sockets, s, t) = playing_pair().await;
     // Y asks while X is cut off, then fills its target, so X's release has to wait.
-    x.pause();
+    x.pause().await;
     assert_eq!(y.handoff(ACCOUNT, &s, &t).await, "pending");
     y.play(ACCOUNT, &t, &["mine"]).await;
     x.heal();

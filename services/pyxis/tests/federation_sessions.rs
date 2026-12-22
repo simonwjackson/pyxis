@@ -56,7 +56,7 @@ async fn a_takeover_from_an_unreachable_host_waits_while_both_cores_keep_working
     let t = y.create_session(ACCOUNT, "Kitchen").await;
     sees(&y, &s, &["t1", "t2"]).await;
 
-    x.pause();
+    x.pause().await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(y.handoff(ACCOUNT, &s, &t).await, "pending");
 
@@ -118,7 +118,7 @@ async fn two_cores_take_one_session_during_a_partition_and_exactly_one_wins() {
     sees(&y, &s, &["t1"]).await;
     sees(&z, &s, &["t1"]).await;
 
-    x.pause();
+    x.pause().await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(y.handoff(ACCOUNT, &s, &ty).await, "pending");
     assert_eq!(z.handoff(ACCOUNT, &s, &tz).await, "pending");
@@ -167,7 +167,7 @@ async fn a_target_killed_between_release_and_accept_accepts_after_restart() {
     sees(&y, &s, &["t1", "t2"]).await;
 
     knows(&y, &z).await;
-    x.pause();
+    x.pause().await;
     assert_eq!(y.handoff(ACCOUNT, &s, &t).await, "pending");
     // Every write of Y, its request included, is held by a peer: Z, as X is cut off.
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -212,7 +212,7 @@ async fn a_stale_peer_rejoins_with_an_old_host_epoch_and_is_refused() {
     .await;
 
     // Z returns cut off, still at epoch 0, and asks.
-    z.pause();
+    z.pause().await;
     z.start().await;
     let _dz = z.host_socket(ACCOUNT).await;
     assert!(holds(&z, &s, &["t1"]).await, "z's view is stale");

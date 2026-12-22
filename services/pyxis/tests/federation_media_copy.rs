@@ -363,7 +363,7 @@ async fn a_paused_core_fetches_no_media_bytes_until_it_heals() {
         partial_bytes(&media(&b, ACCOUNT).await) >= 65536
     })
     .await;
-    b.pause();
+    b.pause().await;
     // A pass already in its turn finishes that turn; after it nothing moves.
     tokio::time::sleep(Duration::from_millis(500)).await;
     let held = partial_bytes(&media(&b, ACCOUNT).await);

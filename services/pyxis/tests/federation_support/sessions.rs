@@ -50,9 +50,17 @@ impl Core {
         self.state_dir().join("pause")
     }
 
-    /// Cut this running core off from every peer, without stopping it.
-    pub fn pause(&self) {
+    /// Cut this running core off from every peer, without stopping it. Returns once no sync
+    /// round or media transfer is in flight: from then on the core exchanges nothing until
+    /// it heals, however slow the machine (a round checks the pause after it registers).
+    pub async fn pause(&self) {
         std::fs::write(self.pause_path(), b"").unwrap();
+        if self.running() {
+            super::eventually("the paused core finishes its rounds in flight", || async {
+                self.ok(json!({ "op": "status" })).await["liveRounds"] == 0
+            })
+            .await;
+        }
     }
 
     pub fn heal(&self) {

@@ -8,6 +8,7 @@ use serde_json::json;
 #[tokio::test(flavor = "multi_thread")]
 async fn three_cores_survive_the_introducer_and_a_fourth_pairs_through_a_survivor() {
     let (mut a, mut b, mut c) = (Core::new("a"), Core::new("b"), Core::new("c"));
+    c.pausable();
     for core in [&mut a, &mut b, &mut c] {
         core.start().await;
         core.claim().await;
@@ -21,7 +22,9 @@ async fn three_cores_survive_the_introducer_and_a_fourth_pairs_through_a_survivo
         .await;
     }
 
-    // One listen accepted on two peers counts once everywhere.
+    // One listen accepted on two peers counts once everywhere. c is cut off while both
+    // accept it, so neither copy can reach the other first, on any machine.
+    c.pause().await;
     let first = listen("track-1");
     let id1 = event_id(&first);
     assert_eq!(
@@ -32,6 +35,7 @@ async fn three_cores_survive_the_introducer_and_a_fourth_pairs_through_a_survivo
         c.append(ACCOUNT, vec![first]).await["outcome"]["value"]["accepted"],
         1
     );
+    c.heal();
     for core in [&a, &b, &c] {
         eventually("the shared listen reaches every core once", || {
             has_exactly(core, ACCOUNT, ids(&[&id1]))
@@ -276,7 +280,7 @@ async fn a_core_pairs_a_newcomer_after_its_inviter_left_before_any_round() {
         core.start().await;
         core.claim().await;
     }
-    a.pause();
+    a.pause().await;
     pair(&a, ACCOUNT, &s, ACCOUNT).await;
     a.destroy();
     pair(&s, ACCOUNT, &n, ACCOUNT).await;
