@@ -13,6 +13,8 @@ use tokio::sync::Mutex;
 mod covers;
 mod library;
 mod player;
+#[cfg(test)]
+mod probe_tests;
 mod search;
 mod settings;
 

@@ -91,6 +91,12 @@ impl Client {
         self.call("output.targets.list", request).await
     }
 
+    /// Seed an album on a disposable core (`library.album.add`), for live probes.
+    #[cfg(test)]
+    pub async fn add_album(&self, album: serde_json::Value) -> Result<Album> {
+        self.call("library.album.add", album).await
+    }
+
     /// A one-time code another device types to join this account (`auth.pairing.create`).
     pub async fn pairing_code(&self) -> Result<PairingCode> {
         self.call("auth.pairing.create", Empty {}).await

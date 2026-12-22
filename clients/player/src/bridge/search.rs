@@ -24,6 +24,31 @@ pub(super) struct State {
 
 pub(super) type Shared = Arc<Mutex<State>>;
 
+impl State {
+    /// Make `search` the only search in flight: it starts after DEBOUNCE unless another
+    /// edit comes first, and gets the sequence its answer must still match.
+    pub(super) fn schedule<F>(
+        &mut self,
+        runtime: &tokio::runtime::Handle,
+        search: impl FnOnce(usize) -> F,
+    ) -> usize
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let sequence = cancel(self);
+        let run = search(sequence);
+        self.task = Some(runtime.spawn(async move {
+            tokio::time::sleep(DEBOUNCE).await;
+            run.await;
+        }));
+        sequence
+    }
+
+    pub(super) fn current(&self, sequence: usize) -> bool {
+        self.sequence == sequence
+    }
+}
+
 /// The song behind a `FoundTrack.id` of the results on screen.
 pub(super) fn song(bridge: &Bridge, id: &str) -> Option<wire::Song> {
     bridge.search.lock().unwrap().songs.get(id).cloned()
@@ -72,9 +97,9 @@ impl Bridge {
         let ui = app.global::<Core>();
         ui.set_search_query(text.into());
         let mut state = self.search.lock().unwrap();
-        let sequence = cancel(&mut state);
         let query = text.trim().to_owned();
         if query.is_empty() {
+            cancel(&mut state);
             clear_rows(&ui);
             return;
         }
@@ -83,8 +108,7 @@ impl Bridge {
             ui.set_search_feed(loading());
         }
         let (rpc, view, library) = (client.clone(), self.clone(), catalog.library().clone());
-        state.task = Some(self.runtime.spawn(async move {
-            tokio::time::sleep(DEBOUNCE).await;
+        state.schedule(&self.runtime, move |sequence| async move {
             let (hits, provider) = tokio::join!(rpc.library_search(&query), rpc.search(&query));
             tracing::debug!(query, "search answered");
             let (shared, covers) = (view.search.clone(), view.clone());
@@ -96,7 +120,7 @@ impl Bridge {
                 let art = show(app, &mut state, hits, provider, &library);
                 state.task = (!art.is_empty()).then(|| covers.load_art(rpc, sequence, art));
             });
-        }));
+        });
     }
 }
 
@@ -216,30 +240,62 @@ fn unanswered(part: &str, error: Error) -> wire::SourceFailure {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Type `text` one character at a time, `gap` apart, as the field's edits do.
+    pub(in crate::bridge) async fn type_text(
+        state: &Shared,
+        text: &str,
+        gap: Duration,
+        search: impl Fn(
+            usize,
+            String,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
+    ) -> usize {
+        let mut last = 0;
+        for end in 1..=text.len() {
+            let prefix = text[..end].to_owned();
+            let run = &search;
+            last = state
+                .lock()
+                .unwrap()
+                .schedule(&tokio::runtime::Handle::current(), |seq| run(seq, prefix));
+            tokio::time::sleep(gap).await;
+        }
+        last
+    }
 
     #[tokio::test]
-    async fn a_new_edit_cancels_the_waiting_search_and_retires_its_sequence() {
-        let mut state = State::default();
-        let first = cancel(&mut state);
-        let fired = Arc::new(AtomicBool::new(false));
-        let flag = fired.clone();
-        state.task = Some(tokio::spawn(async move {
-            tokio::time::sleep(DEBOUNCE).await;
-            flag.store(true, Ordering::SeqCst);
-        }));
-        state.songs.insert(
-            "old".into(),
-            serde_json::from_value(serde_json::json!({
-            "id":"old","title":"t","artist":"a","sourcePluginId":"p"}))
-            .unwrap(),
-        );
-        tokio::time::sleep(DEBOUNCE / 2).await;
-        let second = cancel(&mut state);
+    async fn fast_typing_sends_one_search_for_the_last_text() {
+        let state: Shared = Default::default();
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let log = sent.clone();
+        let last = type_text(&state, "rain", Duration::from_millis(60), move |seq, q| {
+            let log = log.clone();
+            Box::pin(async move { log.lock().unwrap().push((seq, q)) })
+        })
+        .await;
         tokio::time::sleep(DEBOUNCE * 2).await;
-        assert!(!fired.load(Ordering::SeqCst), "the stale search still ran");
-        assert!(second > first && state.task.is_none() && state.songs.is_empty());
+        assert_eq!(*sent.lock().unwrap(), [(last, "rain".to_owned())]);
+        assert!(state.lock().unwrap().current(last));
+    }
+
+    #[tokio::test]
+    async fn a_pause_longer_than_the_debounce_sends_each_text() {
+        let state: Shared = Default::default();
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        type_text(&state, "ab", DEBOUNCE * 2, move |_, _| {
+            let seen = seen.clone();
+            Box::pin(async move {
+                seen.fetch_add(1, Ordering::SeqCst);
+            })
+        })
+        .await;
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+        let older = cancel(&mut state.lock().unwrap());
+        assert!(!state.lock().unwrap().current(older - 1));
     }
 }

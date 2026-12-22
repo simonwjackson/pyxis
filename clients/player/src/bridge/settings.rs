@@ -18,7 +18,7 @@ pub(super) struct Facts {
 }
 
 impl Facts {
-    async fn read(client: &Client) -> Self {
+    pub(super) async fn read(client: &Client) -> Self {
         let (accounts, plugins, settings) = tokio::join!(
             client.accounts(),
             client.plugins(),
@@ -123,6 +123,8 @@ pub(super) fn rows(facts: &Facts, device: &str) -> Vec<Setting> {
     for (name, rooms) in &facts.speakers {
         let (value, ok) = match rooms {
             Ok(n) => (plural(*n, "room", "rooms"), true),
+            // The core answered; its output plugin could not reach any speaker.
+            Err(Error::Unreachable | Error::Timeout) => ("No speakers found".to_owned(), false),
             Err(e) => (message(*e).to_owned(), false),
         };
         rows.push(row("Speakers", name, &value, "speaker", ok));
