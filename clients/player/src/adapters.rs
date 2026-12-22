@@ -28,6 +28,7 @@ pub fn message(error: Error) -> &'static str {
         Error::Storage => "Could not read or save the device settings.",
         Error::NoSources => "No music sources are connected.",
         Error::Unsupported => "This source cannot do that.",
+        Error::Changed => "Another device changed this setting. Try again.",
     }
 }
 

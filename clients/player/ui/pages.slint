@@ -13,6 +13,7 @@ import { CoreRow } from "firstrun.slint";
 import { Core, Load } from "core.slint";
 import { Data } from "data.slint";
 import { FeedNote } from "feed.slint";
+import { SettingRow } from "settings.slint";
 
 component PageTitle inherits VerticalLayout {
     in property <string> title;
@@ -315,8 +316,6 @@ export component SettingsScreen inherits Rectangle {
                 }
             }
             for s[i] in Data.settings: VerticalLayout {
-                // A row a core can't do yet: dimmed, no action, no chevron.
-                property <bool> live-action: s.available && s.action != "";
                 if i == 0 || Data.settings[i - 1].group != s.group: Text {
                     text: s.group;
                     font-size: Theme.t-sm;
@@ -325,26 +324,7 @@ export component SettingsScreen inherits Rectangle {
                     height: 44px;
                     vertical-alignment: bottom;
                 }
-                Rectangle {
-                    height: 56px;
-                    max-width: 720px;
-                    border-radius: Theme.r-card;
-                    opacity: s.available ? 1 : 0.45;
-                    background: (Data.fx || live-action) && (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.raised : transparent;
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        spacing: 12px;
-                        Icon { name: s.icon; size: 20px; color: Theme.ash; }
-                        Text { text: s.label; font-size: Theme.t-md; color: Theme.bone; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                        Text { text: s.value; font-size: Theme.t-sm; color: Theme.ash; vertical-alignment: center; overflow: elide; }
-                        if Data.fx || live-action: Icon { name: "right"; size: 18px; color: Theme.smoke; }
-                    }
-                    ta := TouchArea {
-                        enabled: Data.fx || live-action;
-                        clicked => { Data.settings-action(s.action); }
-                    }
-                }
+                SettingRow { setting: s; }
             }
         }
     }

@@ -111,4 +111,31 @@ async fn search_and_settings_probe() {
     let note = settings::pairing_note(&code);
     eprintln!("pair: {note}");
     assert_eq!(code.code.len(), 6);
+
+    // Name edits in place through auth.device.rename.
+    let renamed = client.rename_device("  Probe phone ").await.unwrap();
+    assert_eq!(renamed, "Probe phone");
+    eprintln!("rename: {renamed}");
+    assert!(matches!(
+        client.rename_device("   ").await,
+        Err(Error::Session(_))
+    ));
+
+    // Source order: one tap moves the first source to the end; a stale revision is Changed.
+    let (now, plugins) = (
+        client.account_settings().await.unwrap(),
+        client.plugins().await.unwrap(),
+    );
+    let order = settings::source_order(&now.source_priority, &plugins);
+    let next = settings::next_order(&order);
+    let saved = client
+        .set_source_priority(now.revision, &next)
+        .await
+        .unwrap();
+    assert_eq!(saved.source_priority, next);
+    eprintln!("source order: {:?} -> {:?}", order, saved.source_priority);
+    assert!(matches!(
+        client.set_source_priority(now.revision, &order).await,
+        Err(Error::Changed)
+    ));
 }

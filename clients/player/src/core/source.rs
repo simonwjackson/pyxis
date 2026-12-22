@@ -91,6 +91,25 @@ impl Client {
         self.call("account.settings.get", Empty {}).await
     }
 
+    /// Replace the source priority, if it is still at `revision` (`account.settings.set`).
+    pub async fn set_source_priority(
+        &self,
+        revision: u32,
+        order: &[String],
+    ) -> Result<AccountSettings> {
+        let request = SettingsSet {
+            expected_revision: revision,
+            source_priority: order,
+        };
+        self.call("account.settings.set", request).await
+    }
+
+    /// Rename this device on the core (`auth.device.rename`); the core's trimmed name.
+    pub async fn rename_device(&self, name: &str) -> Result<String> {
+        let renamed: RenamedDevice = self.call("auth.device.rename", Rename { name }).await?;
+        Ok(renamed.name)
+    }
+
     pub async fn output_targets(&self, plugin: &str) -> Result<Topology> {
         let request = PluginRequest { plugin_id: plugin };
         self.call("output.targets.list", request).await

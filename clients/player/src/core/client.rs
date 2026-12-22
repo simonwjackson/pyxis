@@ -20,7 +20,17 @@ pub enum Error {
     Address,
     NoSources,
     Unsupported,
+    /// Another device changed the setting first; read it again and retry.
+    Changed,
     Session(&'static str),
+}
+
+/// A conflict carries a failure, or (account.settings.set) the settings that won.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Conflict {
+    Failure(Failure),
+    Changed(serde::de::IgnoredAny),
 }
 
 type Result<T> = std::result::Result<T, Error>;
@@ -55,7 +65,7 @@ enum Outcome<T> {
     NotHost,
     NotDevice,
     UnknownSession,
-    Conflict(Failure),
+    Conflict(Conflict),
     Unavailable(Failure),
     Rejected(Failure),
     Invalid(Failure),
@@ -91,13 +101,16 @@ impl<T> Response<T> {
             Outcome::Expired => Err(Error::ExpiredCode),
             Outcome::NoSources => Err(Error::NoSources),
             Outcome::Unsupported => Err(Error::Unsupported),
-            Outcome::Conflict(f)
+            // account.settings.set answers a stale revision with the current settings.
+            Outcome::Conflict(Conflict::Changed(_)) => Err(Error::Changed),
+            Outcome::Conflict(Conflict::Failure(f))
             | Outcome::Rejected(f)
             | Outcome::Invalid(f)
             | Outcome::Unavailable(f) => Err(match f.code.as_str() {
                 "auth.required" | "auth.invalidToken" => Error::AuthRequired,
                 "output.rendererOwnershipLost" => Error::Session("Another app controls this speaker. Choose Play to take over."),
                 "contract.mismatch" => Error::Defect,
+                "device.invalidName" => Error::Session("A name has 1 to 80 characters."),
                 _ if f.retryable => Error::Unreachable,
                 _ => Error::Rejected,
             }),

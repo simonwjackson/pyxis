@@ -54,12 +54,12 @@ export global More {
 
     out property <[Setting]> settings: [
         { group: "Account", label: "Account", value: "default", icon: "person", available: true },
-        { group: "Account", label: "Pair a new device", value: "Show a code", icon: "phone", available: true },
+        { group: "Account", label: "Pair a new device", value: "Show a code", icon: "phone", available: true, action: "pair" },
         { group: "Sources", label: "YouTube Music", value: "Connected", icon: "fetch", available: true },
         { group: "Sources", label: "Pandora", value: "Connected", icon: "station", available: true },
-        { group: "Sources", label: "Source order for equal quality", value: "YouTube Music, Pandora", icon: "sort", available: true },
+        { group: "Sources", label: "Source order for equal quality", value: "YouTube Music, Pandora", icon: "sort", available: true, action: "source-order" },
         { group: "Speakers", label: "Sonos", value: "2 rooms", icon: "speaker", available: true },
-        { group: "This device", label: "Name", value: "asama", icon: "laptop", available: true },
+        { group: "This device", label: "Name", value: "asama", icon: "laptop", available: true, action: "rename" },
         { group: "This device", label: "Kept on this device", value: "14 albums, 6.2 GB", icon: "pin", available: true },
         { group: "This device", label: "Sleep timer fade", value: "30 seconds", icon: "volume", available: true },
     ];

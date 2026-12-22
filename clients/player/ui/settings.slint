@@ -1,0 +1,73 @@
+// One Settings row. Whether a row looks tappable follows from its action alone: a row
+// with no action draws no chevron, no hover and no press, whatever it shows. `rename`
+// edits the value in place; any other action is a tap handed to Data.settings-action.
+import { Theme } from "tokens.slint";
+import { Icon } from "icons.slint";
+import { Plan } from "plan.slint";
+import { Setting } from "types.slint";
+import { Data } from "data.slint";
+
+export global SettingLook {
+    // The one rule for an interactive look; bridge/settings tests hold every row to it.
+    public pure function interactive(s: Setting) -> bool { return s.available && s.action != ""; }
+}
+
+export component SettingRow inherits Rectangle {
+    in property <Setting> setting;
+    property <bool> live: SettingLook.interactive(root.setting);
+    property <bool> editing: false;
+    height: 56px;
+    max-width: 720px;
+    border-radius: Theme.r-card;
+    opacity: root.setting.available ? 1 : 0.45;
+    background: root.editing ? Theme.raised
+        : root.live && (ta.pressed || (Plan.pointer && ta.has-hover)) ? Theme.raised : transparent;
+    // Under the row content, so a tap in the name field edits text, not the row.
+    ta := TouchArea {
+        enabled: root.live;
+        clicked => {
+            if (root.setting.action == "rename") {
+                // A tap while editing cancels; Enter in the field saves.
+                root.editing = !root.editing;
+            } else {
+                Data.settings-action(root.setting.action);
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        Icon { name: root.setting.icon; size: 20px; color: Theme.ash; }
+        Text {
+            text: root.setting.label;
+            font-size: Theme.t-md;
+            color: Theme.bone;
+            vertical-alignment: center;
+            horizontal-stretch: root.editing ? 0 : 1;
+            overflow: elide;
+        }
+        if !root.editing: Text {
+            text: root.setting.value;
+            font-size: Theme.t-sm;
+            color: Theme.ash;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.editing: field := TextInput {
+            horizontal-stretch: 1;
+            text: root.setting.value;
+            font-size: Theme.t-md;
+            color: Theme.bone;
+            vertical-alignment: center;
+            single-line: true;
+            init => { self.focus(); self.select-all(); }
+            accepted => {
+                root.editing = false;
+                Data.settings-edit(root.setting.action, self.text);
+            }
+        }
+        if root.editing: Icon { name: "close"; size: 18px; color: Theme.ash; }
+        if root.live && !root.editing: Icon { name: "right"; size: 18px; color: Theme.smoke; }
+    }
+}

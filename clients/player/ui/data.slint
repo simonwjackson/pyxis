@@ -60,6 +60,7 @@ export global Data {
     out property <[Setting]> settings: self.fx ? More.settings : Core.settings;
     out property <string> settings-message: self.fx ? "" : Core.settings-message;
     public function settings-action(a: string) { if (!self.fx && a != "") { Core.settings-action(a); } }
+    public function settings-edit(a: string, text: string) { if (!self.fx && a != "") { Core.settings-edit(a, text); } }
     public function set-volume(v: float) { if (!self.fx) { Core.set-volume(v); } }
 
     // A remote command is in flight: repeat commands (play, pause, volume) wait.

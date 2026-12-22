@@ -121,6 +121,8 @@ export global Core {
     in-out property <[Setting]> settings;
     in-out property <string> settings-message;
     callback settings-action(string);
+    // A row edited in place (action "rename": this device's name) was saved with this text.
+    callback settings-edit(string /* action */, string /* text */);
 
     // The Library grid's on-screen range of `albums` (first index, count), plus one row
     // above and below. Called on scroll, resize and new data, only when the range moves.

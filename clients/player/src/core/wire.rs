@@ -257,7 +257,25 @@ pub struct Account {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountSettings {
+    pub revision: u32,
     pub source_priority: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SettingsSet<'a> {
+    pub expected_revision: u32,
+    pub source_priority: &'a [String],
+}
+
+#[derive(Serialize)]
+pub(super) struct Rename<'a> {
+    pub name: &'a str,
+}
+
+#[derive(Deserialize)]
+pub struct RenamedDevice {
+    pub name: String,
 }
 
 #[derive(Deserialize)]

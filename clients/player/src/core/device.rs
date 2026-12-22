@@ -87,6 +87,15 @@ impl Device {
         saved.device_id = Some(id);
         self.save(&saved)
     }
+    /// Keep the name the core accepted, so the next launch shows it before signing in.
+    pub fn rename(&self, client: &Client, name: &str) -> Result<(), Error> {
+        let mut saved = self.read()?.ok_or(Error::Storage)?;
+        if saved.token != client.token {
+            return Err(Error::AuthRequired);
+        }
+        saved.name = Some(name.into());
+        self.save(&saved)
+    }
     pub fn forget(&self) -> Result<(), Error> {
         match fs::remove_file(&self.0) {
             Ok(()) => Ok(()),

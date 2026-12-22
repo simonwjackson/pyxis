@@ -1,12 +1,23 @@
-//! Settings rows below the core row, read from the core. A row the core cannot back yet
-//! stays visible with `available: false`; the device name is read-only (no rename RPC).
+//! Settings rows below the core row, read from the core.
+//!
+//! A row looks tappable only when it has an action (ui/settings.slint, SettingLook), so
+//! rows are made by three constructors: `info` shows a fact, `unbacked` shows a row the
+//! core cannot back yet (dimmed), and `act` is the only one that sets an action. Every
+//! action it may set is in ACTIONS, and `actions.rs` handles each of them.
 use super::Bridge;
 use crate::adapters::{message, model};
 use crate::core::{wire, Client, Error};
 use crate::{AppWindow, Core, Setting};
 use slint::ComponentHandle;
+use std::sync::{Arc, Mutex};
+
+mod actions;
 
 type Answer<T> = Result<T, Error>;
+
+/// Every action a row can carry. A tap hands it to `Core.settings-action`, except
+/// `rename`, which edits in place and arrives through `Core.settings-edit`.
+pub(super) const ACTIONS: [&str; 3] = ["pair", "source-order", "rename"];
 
 /// What the core said about the account, its sources and its speakers.
 pub(super) struct Facts {
@@ -45,7 +56,7 @@ fn has(plugin: &wire::Plugin, capability: &str) -> bool {
     plugin.capabilities.iter().any(|c| c == capability)
 }
 
-fn row(group: &str, label: &str, value: &str, icon: &str, available: bool) -> Setting {
+fn setting(group: &str, label: &str, value: &str, icon: &str, available: bool) -> Setting {
     Setting {
         group: group.into(),
         label: label.into(),
@@ -53,6 +64,28 @@ fn row(group: &str, label: &str, value: &str, icon: &str, available: bool) -> Se
         icon: icon.into(),
         available,
         action: Default::default(),
+    }
+}
+
+/// A fact from the core. Never tappable.
+fn info(group: &str, label: &str, value: &str, icon: &str) -> Setting {
+    setting(group, label, value, icon, true)
+}
+
+/// A row the core cannot back now (no RPC, or the read failed). Dimmed, never tappable.
+fn unbacked(group: &str, label: &str, value: &str, icon: &str) -> Setting {
+    setting(group, label, value, icon, false)
+}
+
+/// The only way a row gets an action.
+fn act(group: &str, label: &str, value: &str, icon: &str, action: &str) -> Setting {
+    debug_assert!(
+        ACTIONS.contains(&action),
+        "unhandled settings action {action}"
+    );
+    Setting {
+        action: action.into(),
+        ..info(group, label, value, icon)
     }
 }
 
@@ -69,113 +102,155 @@ fn source_state(p: &wire::Plugin) -> String {
     }
 }
 
+/// The source ids in priority order: the saved priority first, then any source it omits.
+pub(super) fn source_order(priority: &[String], plugins: &[wire::Plugin]) -> Vec<String> {
+    let sources: Vec<&wire::Plugin> = plugins.iter().filter(|p| has(p, "source")).collect();
+    let mut order: Vec<String> = priority
+        .iter()
+        .filter(|id| sources.iter().any(|p| &p.id == *id))
+        .cloned()
+        .collect();
+    for p in &sources {
+        if !order.contains(&p.id) {
+            order.push(p.id.clone());
+        }
+    }
+    order
+}
+
+/// The order after one tap on "Source order": the first source moves to the end.
+pub(super) fn next_order(order: &[String]) -> Vec<String> {
+    let mut next = order.to_vec();
+    if !next.is_empty() {
+        next.rotate_left(1);
+    }
+    next
+}
+
+pub(super) fn order_names(order: &[String], plugins: &[wire::Plugin]) -> String {
+    order
+        .iter()
+        .map(|id| {
+            let name = plugins.iter().find(|p| &p.id == id).map(|p| &p.name);
+            name.unwrap_or(id).as_str()
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn sources(rows: &mut Vec<Setting>, facts: &Facts) {
+    let plugins = match &facts.plugins {
+        Ok(plugins) => plugins,
+        Err(e) => return rows.push(unbacked("Sources", "Sources", message(*e), "fetch")),
+    };
+    let listed: Vec<_> = plugins.iter().filter(|p| has(p, "source")).collect();
+    for p in &listed {
+        rows.push(info("Sources", &p.name, &source_state(p), "fetch"));
+    }
+    if listed.is_empty() {
+        rows.push(info("Sources", "Sources", "None installed", "fetch"));
+    }
+    let label = "Source order for equal quality";
+    rows.push(match &facts.priority {
+        Ok(priority) => {
+            let order = source_order(priority, plugins);
+            let value = order_names(&order, plugins);
+            match order.len() {
+                0 => info("Sources", label, "No sources", "sort"),
+                1 => info("Sources", label, &value, "sort"),
+                _ => act("Sources", label, &value, "sort", "source-order"),
+            }
+        }
+        Err(e) => unbacked("Sources", label, message(*e), "sort"),
+    });
+}
+
 /// The rows in screen order. Pure, so the mapping is tested without a core.
 pub(super) fn rows(facts: &Facts, device: &str) -> Vec<Setting> {
     let mut rows = Vec::new();
-    let account = match &facts.accounts {
-        Ok(list) if list.len() == 1 => row("Account", "Account", &list[0].name, "person", true),
+    rows.push(match &facts.accounts {
+        Ok(list) if list.len() == 1 => info("Account", "Account", &list[0].name, "person"),
         Ok(list) => {
             let value = format!("One of {} accounts", list.len());
-            row("Account", "Account", &value, "person", true)
+            info("Account", "Account", &value, "person")
         }
-        Err(e) => row("Account", "Account", message(*e), "person", false),
-    };
-    rows.push(account);
-    rows.push(Setting {
-        action: "pair".into(),
-        ..row("Account", "Pair a new device", "Show a code", "phone", true)
+        Err(e) => unbacked("Account", "Account", message(*e), "person"),
     });
-    match &facts.plugins {
-        Ok(plugins) => {
-            let sources: Vec<_> = plugins.iter().filter(|p| has(p, "source")).collect();
-            for p in &sources {
-                rows.push(row("Sources", &p.name, &source_state(p), "fetch", true));
-            }
-            if sources.is_empty() {
-                rows.push(row("Sources", "Sources", "None installed", "fetch", true));
-            }
-            let order = match &facts.priority {
-                Ok(ids) if ids.is_empty() => Ok("Not set".to_owned()),
-                Ok(ids) => Ok(ids
-                    .iter()
-                    .map(|id| {
-                        let name = plugins.iter().find(|p| &p.id == id).map(|p| &p.name);
-                        name.unwrap_or(id).as_str()
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ")),
-                Err(e) => Err(message(*e).to_owned()),
-            };
-            let (value, ok) = match order {
-                Ok(v) => (v, true),
-                Err(v) => (v, false),
-            };
-            rows.push(row(
-                "Sources",
-                "Source order for equal quality",
-                &value,
-                "sort",
-                ok,
-            ));
-        }
-        Err(e) => rows.push(row("Sources", "Sources", message(*e), "fetch", false)),
-    }
+    rows.push(act(
+        "Account",
+        "Pair a new device",
+        "Show a code",
+        "phone",
+        "pair",
+    ));
+    sources(&mut rows, facts);
     for (name, rooms) in &facts.speakers {
-        let (value, ok) = match rooms {
-            Ok(n) => (plural(*n, "room", "rooms"), true),
+        rows.push(match rooms {
+            Ok(n) => info("Speakers", name, &plural(*n, "room", "rooms"), "speaker"),
             // The core answered; its output plugin could not reach any speaker.
-            Err(Error::Unreachable | Error::Timeout) => ("No speakers found".to_owned(), false),
-            Err(e) => (message(*e).to_owned(), false),
-        };
-        rows.push(row("Speakers", name, &value, "speaker", ok));
+            Err(Error::Unreachable | Error::Timeout) => {
+                unbacked("Speakers", name, "No speakers found", "speaker")
+            }
+            Err(e) => unbacked("Speakers", name, message(*e), "speaker"),
+        });
     }
     let name = if device.is_empty() {
         "This phone"
     } else {
         device
     };
-    rows.push(row("This device", "Name", name, "laptop", true));
+    rows.push(act("This device", "Name", name, "laptop", "rename"));
     let later = "Not available yet";
-    rows.push(row(
-        "This device",
-        "Kept on this device",
-        later,
-        "pin",
-        false,
-    ));
-    rows.push(row(
-        "This device",
-        "Sleep timer fade",
-        later,
-        "volume",
-        false,
-    ));
+    rows.push(unbacked("This device", "Kept on this device", later, "pin"));
+    rows.push(unbacked("This device", "Sleep timer fade", later, "volume"));
     rows
 }
 
 pub(super) fn clear(ui: &Core<'_>) {
     ui.on_settings_action(|_| {});
+    ui.on_settings_edit(|_, _| {});
     ui.set_settings(Default::default());
     ui.set_settings_message("".into());
 }
 
+/// This device's name as the core last accepted it.
+pub(super) type Name = Arc<Mutex<String>>;
+
 pub(super) fn install(bridge: &Bridge, app: &AppWindow, client: Client) {
     let ui = app.global::<Core>();
     clear(&ui);
-    let (view, rpc) = (bridge.clone(), client.clone());
+    let name: Name = Arc::new(Mutex::new(client.device_name.clone()));
+    let (view, rpc, current) = (bridge.clone(), client.clone(), name.clone());
     ui.on_settings_action(move |action| match action.as_str() {
         "pair" => view.pair(rpc.clone()),
+        "source-order" => view.reorder(rpc.clone(), current.clone()),
         other => tracing::warn!(action = other, "unknown settings action"),
     });
-    let view = bridge.clone();
-    bridge.runtime.spawn(async move {
-        let facts = Facts::read(&client).await;
-        let device = client.device_name.clone();
-        view.post(move |app| {
-            app.global::<Core>()
-                .set_settings(model(rows(&facts, &device)));
-        });
+    let (view, rpc, current) = (bridge.clone(), client.clone(), name.clone());
+    ui.on_settings_edit(move |action, text| match action.as_str() {
+        "rename" => view.rename(rpc.clone(), current.clone(), text.to_string()),
+        other => tracing::warn!(action = other, "unknown settings edit"),
     });
+    bridge.reload(client, name);
+}
+
+impl Bridge {
+    /// Read the facts again and redraw the rows.
+    fn reload(&self, client: Client, name: Name) {
+        let view = self.clone();
+        self.runtime.spawn(async move {
+            let facts = Facts::read(&client).await;
+            let device = name.lock().unwrap().clone();
+            view.post(move |app| {
+                app.global::<Core>()
+                    .set_settings(model(rows(&facts, &device)));
+            });
+        });
+    }
+
+    fn note(&self, text: String) {
+        self.post(move |app| app.global::<Core>().set_settings_message(text.into()));
+    }
 }
 
 /// The pairing note, with the code's expiry in local time.
@@ -191,23 +266,6 @@ pub(super) fn pairing_note(code: &wire::PairingCode) -> String {
         "Pairing code {}. On the new device, connect to this core and type the code{until}.",
         code.code
     )
-}
-
-impl Bridge {
-    fn pair(&self, client: Client) {
-        if let Some(app) = self.window.upgrade() {
-            app.global::<Core>()
-                .set_settings_message("Making a pairing code…".into());
-        }
-        let view = self.clone();
-        self.runtime.spawn(async move {
-            let note = match client.pairing_code().await {
-                Ok(code) => pairing_note(&code),
-                Err(e) => format!("Could not make a pairing code. {}", message(e)),
-            };
-            view.post(move |app| app.global::<Core>().set_settings_message(note.into()));
-        });
-    }
 }
 
 #[cfg(test)]

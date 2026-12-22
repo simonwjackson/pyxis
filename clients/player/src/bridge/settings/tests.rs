@@ -52,12 +52,20 @@ fn rows_report_the_core_and_mark_unbacked_rows_unavailable() {
     );
     assert_eq!(find(&rows, "Sonos").value, "2 rooms");
     let name = find(&rows, "Name");
-    assert!(name.available && name.action.is_empty() && name.value == "asama");
+    assert!(name.available && name.action == "rename" && name.value == "asama");
+    assert_eq!(
+        find(&rows, "Source order for equal quality").action,
+        "source-order"
+    );
     for label in ["Kept on this device", "Sleep timer fade"] {
         assert!(!find(&rows, label).available, "{label} has no backing");
     }
-    let only_pair: Vec<_> = rows.iter().filter(|r| !r.action.is_empty()).collect();
-    assert_eq!(only_pair.len(), 1);
+    let actions: Vec<_> = rows
+        .iter()
+        .map(|r| r.action.as_str())
+        .filter(|a| !a.is_empty())
+        .collect();
+    assert_eq!(actions, ["pair", "source-order", "rename"]);
 }
 
 #[test]
@@ -100,4 +108,84 @@ fn the_pairing_note_carries_the_code() {
     let note = pairing_note(&code);
     assert!(note.starts_with("Pairing code 482913."), "{note}");
     assert!(note.contains(" before "), "{note}");
+}
+
+/// The rule ui/settings.slint draws by: a row looks tappable exactly when this is true.
+fn looks_interactive(row: &Setting) -> bool {
+    row.available && !row.action.is_empty()
+}
+
+#[test]
+fn a_row_looks_tappable_only_when_it_has_an_action_that_is_handled() {
+    let full = Facts {
+        accounts: Ok(vec![account("default")]),
+        plugins: Ok(plugins()),
+        priority: Ok(vec![]),
+        speakers: vec![
+            ("Sonos".into(), Ok(1)),
+            ("Sonos 2".into(), Err(Error::Rejected)),
+        ],
+    };
+    let refused = Facts {
+        accounts: Err(Error::Unreachable),
+        plugins: Err(Error::Unreachable),
+        priority: Err(Error::Unreachable),
+        speakers: vec![],
+    };
+    for facts in [full, refused] {
+        for row in rows(&facts, "asama") {
+            // An action on a dimmed row would be a tap that looks dead.
+            assert_eq!(
+                looks_interactive(&row),
+                !row.action.is_empty(),
+                "{}",
+                row.label
+            );
+            assert!(
+                row.action.is_empty() || ACTIONS.contains(&row.action.as_str()),
+                "{} carries unhandled action {}",
+                row.label,
+                row.action
+            );
+        }
+    }
+}
+
+#[test]
+fn the_slint_row_draws_by_the_same_rule_and_settings_use_only_that_row() {
+    let row = include_str!("../../../ui/settings.slint");
+    assert!(
+        row.contains("return s.available && s.action != \"\";"),
+        "SettingLook.interactive changed; update looks_interactive with it"
+    );
+    for gate in [
+        "enabled: root.live;",
+        "if root.live && !root.editing: Icon { name: \"right\"",
+    ] {
+        assert!(row.contains(gate), "SettingRow lost `{gate}`");
+    }
+    let page = include_str!("../../../ui/pages.slint");
+    let list = page
+        .split("for s[i] in Data.settings:")
+        .nth(1)
+        .expect("settings list");
+    assert!(list.contains("SettingRow { setting: s; }"));
+    assert!(
+        !list.contains("TouchArea"),
+        "a settings row drew its own tap target"
+    );
+}
+
+#[test]
+fn source_order_puts_saved_priority_first_and_a_tap_rotates_it() {
+    let plugins = plugins();
+    let order = source_order(&["pandora".into(), "gone".into()], &plugins);
+    assert_eq!(order, ["pandora", "ytmusic"]);
+    assert_eq!(next_order(&order), ["ytmusic", "pandora"]);
+    assert_eq!(
+        order_names(&next_order(&order), &plugins),
+        "YouTube Music, Pandora"
+    );
+    assert_eq!(source_order(&[], &plugins), ["ytmusic", "pandora"]);
+    assert!(next_order(&[]).is_empty());
 }
