@@ -159,22 +159,6 @@ impl CandidateRepository {
         }
     }
 
-    pub fn ensure_plugin(
-        &self,
-        account: &AccountId,
-        track_id: &str,
-        input: PluginCandidateInput,
-        metadata: CandidateMetadata,
-        updated_by: &str,
-    ) -> Result<MediaCandidate, CandidateError> {
-        self.ensure_plugins(
-            account,
-            vec![(track_id.into(), input, metadata)],
-            updated_by,
-        )
-        .map(|mut candidates| candidates.remove(0))
-    }
-
     pub fn ensure_plugins(
         &self,
         account: &AccountId,

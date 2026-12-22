@@ -76,6 +76,9 @@ pub struct StoreWrite {
 pub struct Store {
     runtime: NativeRuntime,
     state_dir: PathBuf,
+    /// Durable commits since open, shared by every clone. Each commit costs a write of
+    /// the database, so a caller that commits per item pays per item.
+    commits: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Store {
@@ -117,6 +120,7 @@ impl Store {
         Ok(Store {
             runtime,
             state_dir: state_dir.to_path_buf(),
+            commits: Default::default(),
         })
     }
 
@@ -187,7 +191,14 @@ impl Store {
     ) -> std::result::Result<R, EngineError> {
         crate::ambient::durable(&self.state_dir)
             .map_err(|error| operation("stopped", error.to_string()))?;
+        self.commits
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.runtime.mutate(f)
+    }
+
+    /// Durable commits made through this store since it opened.
+    pub fn commits(&self) -> u64 {
+        self.commits.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn state_dir(&self) -> &Path {

@@ -342,6 +342,15 @@ fn main() -> anyhow::Result<()> {
             )?;
             continue;
         }
+        // A slow provider: every search kind takes this long to answer.
+        if call.operation.ends_with("search") {
+            if let Some(ms) = std::env::var("PYXIS_LAB_SEARCH_DELAY_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+            {
+                std::thread::sleep(Duration::from_millis(ms));
+            }
+        }
         let incoming_cursor = match &call.input {
             PluginValue::Object(input) => input.get("cursor"),
             _ => None,

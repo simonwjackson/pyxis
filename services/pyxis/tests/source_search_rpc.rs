@@ -607,3 +607,96 @@ async fn atomic_metadata_reads_send_only_the_documented_selectors() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_search_page_registers_its_tracks_in_one_commit() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = Store::open(dir.path()).expect("store");
+    let counter = store.clone();
+    let candidate = search_plugin().with_env("PYXIS_LAB_RESULT_COPIES", "8");
+    let host = PluginHost::start(vec![candidate], HostPolicy::default()).expect("host");
+    let state = AppState::open_with_plugins(store, host).expect("state");
+    let app = router(state);
+    let token = claim(&app).await;
+    let search = json!({
+        "_tag": "source.search.run",
+        "payload": { "query": "Bowie", "limit": 10 }
+    });
+
+    let before = counter.commits();
+    let first = rpc(&app, search.clone(), Some(&token)).await;
+    let registered = counter.commits() - before;
+    assert_eq!(
+        first["outcome"]["value"]["tracks"].as_array().map(Vec::len),
+        Some(8)
+    );
+    // A commit per track cost about 0.85 s each on a busy core: 17 s for one page.
+    assert_eq!(registered, 1, "eight new tracks, one commit");
+
+    let before = counter.commits();
+    rpc(&app, search, Some(&token)).await;
+    assert_eq!(
+        counter.commits() - before,
+        0,
+        "known tracks are not written again"
+    );
+}
+
+fn slow_source(id: &str, delay_ms: u64) -> PluginCandidate {
+    search_plugin()
+        .with_env("PYXIS_LAB_ID", id)
+        .with_env("PYXIS_LAB_ALBUM", "MPRE_album|Heroes|David Bowie")
+        .with_env("PYXIS_LAB_ARTIST", "UC1234567890123456789012|David Bowie")
+        .with_env("PYXIS_LAB_SEARCH_DELAY_MS", delay_ms.to_string())
+}
+
+#[tokio::test]
+async fn sources_answer_side_by_side_and_the_deadline_names_what_is_late() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = Store::open(dir.path()).expect("store");
+    // Each source takes 600 ms per kind: songs, albums, artists. In series the two would
+    // need 2.4 s for two kinds each; side by side with a 1 s deadline each asks two kinds
+    // and skips the third.
+    let host = PluginHost::start(
+        vec![slow_source("slow-a", 600), slow_source("slow-b", 600)],
+        HostPolicy::default(),
+    )
+    .expect("host");
+    let state = AppState::open_with_plugins(store, host).expect("state");
+    let app = router(state);
+    let token = claim(&app).await;
+
+    let started = std::time::Instant::now();
+    let result = rpc(
+        &app,
+        json!({
+            "_tag": "source.search.run",
+            "payload": { "query": "Bowie", "limit": 5, "deadlineMs": 1000 }
+        }),
+        Some(&token),
+    )
+    .await;
+    let elapsed = started.elapsed();
+
+    let value = &result["outcome"]["value"];
+    assert_eq!(result["outcome"]["status"], "ready");
+    assert_eq!(value["tracks"].as_array().map(Vec::len), Some(2));
+    assert_eq!(value["albums"].as_array().map(Vec::len), Some(2));
+    assert_eq!(value["artists"].as_array().map(Vec::len), Some(0));
+    let mut late: Vec<_> = value["failures"]
+        .as_array()
+        .expect("failures")
+        .iter()
+        .map(|f| {
+            assert_eq!(f["failure"]["code"], "source.searchDeadline");
+            assert_eq!(f["failure"]["retryable"], true);
+            f["pluginId"].as_str().expect("plugin").to_owned()
+        })
+        .collect();
+    late.sort();
+    assert_eq!(late, ["slow-a", "slow-b"]);
+    assert!(
+        elapsed < std::time::Duration::from_millis(2_000),
+        "sources ran in series: {elapsed:?}"
+    );
+}

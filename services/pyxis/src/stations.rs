@@ -16,7 +16,7 @@ use crate::plugins::host::PluginHost;
 use crate::plugins::protocol::StationSeedKind;
 use crate::plugins::registry::PluginStatus;
 use crate::source_catalog::{
-    call_failure, register_source_track, unimplemented_operation, valid_optional_text, valid_text,
+    call_failure, register_source_tracks, unimplemented_operation, valid_optional_text, valid_text,
     PluginSearchTrack, SearchFailure, SearchTrack, SourceCatalogError,
 };
 
@@ -292,10 +292,8 @@ impl Stations {
         let batch: PluginStationBatch = serde_json::from_value(value)
             .map_err(|error| SourceCatalogError::InvalidOutput(error.to_string()))?;
 
-        let mut tracks = Vec::new();
-        for track in batch.tracks.into_iter().take(bound as usize) {
-            tracks.push(register_source_track(&self.media, auth, plugin_id, track)?);
-        }
+        let page = batch.tracks.into_iter().take(bound as usize).collect();
+        let tracks = register_source_tracks(&self.media, auth, plugin_id, page)?;
         let cursor = scope.seal(batch.cursor)?;
         Ok(StationNextOutcome::Ready(StationBatch {
             tracks,

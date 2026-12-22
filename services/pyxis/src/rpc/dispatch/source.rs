@@ -170,6 +170,7 @@ pub(super) fn source_search_run(
         ));
     }
     let limit = request.limit.unwrap_or(10).clamp(1, 50);
+    let deadline = request.deadline_ms.unwrap_or(12_000).clamp(1_000, 60_000);
     match state
         .sources
         .search(
@@ -178,6 +179,7 @@ pub(super) fn source_search_run(
             limit,
             request.exact_match.unwrap_or(false),
             request.page.as_ref(),
+            std::time::Duration::from_millis(deadline.into()),
         )
         .and_then(|outcome| {
             let ids = match &outcome {

@@ -183,7 +183,15 @@ fn supervise(
                 reply,
             }) => {
                 let timeout = invocation.timeout.unwrap_or(policy.call_timeout);
+                let started = Instant::now();
                 let outcome = call_process(&mut running, &id, &mut invocation, timeout);
+                tracing::debug!(
+                    plugin = %id,
+                    operation = %invocation.operation,
+                    ms = started.elapsed().as_millis() as u64,
+                    ok = outcome.is_ok(),
+                    "plugin call ran"
+                );
                 let process_failed = matches!(
                     outcome,
                     Err(PluginCallError::ProcessExited { .. })

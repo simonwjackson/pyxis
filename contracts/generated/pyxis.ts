@@ -1213,6 +1213,14 @@ export interface SourceSearchRequest {
 	page?: RpcSearchPage;
 	query: string;
 	limit?: number;
+	/**
+	 * How long the caller waits, in milliseconds (1000 to 60000; default 12000). Each
+	 * source answers on its own; once the deadline passes, a source is asked for no more
+	 * kinds and each kind it did not reach appears in `failures` as a retryable
+	 * `source.searchDeadline`. A kind already asked finishes, so the answer can come one
+	 * plugin call after the deadline.
+	 */
+	deadlineMs?: number;
 }
 
 export interface SourceStationCreateRequest {

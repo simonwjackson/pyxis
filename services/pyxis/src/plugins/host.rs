@@ -278,6 +278,8 @@ impl PluginHost {
                 reason: "plugin supervisor is not running".into(),
             })?;
         let (reply, outcome) = mpsc::channel();
+        let started = std::time::Instant::now();
+        let traced = operation.to_owned();
         sender
             .send(SupervisorCommand::Call {
                 invocation: Box::new(PluginInvocation {
@@ -296,12 +298,20 @@ impl PluginHost {
                 plugin_id: plugin_id.into(),
                 reason: "plugin supervisor stopped".into(),
             })?;
-        outcome
+        let result = outcome
             .recv_timeout(timeout.unwrap_or(self.policy.call_timeout) + Duration::from_secs(1))
             .map_err(|_| PluginCallError::Unavailable {
                 plugin_id: plugin_id.into(),
                 reason: "plugin supervisor did not return a call outcome".into(),
-            })?
+            })?;
+        // Total time includes the wait behind other calls to the same plugin process.
+        tracing::debug!(
+            plugin = plugin_id,
+            operation = %traced,
+            ms = started.elapsed().as_millis() as u64,
+            "plugin call answered"
+        );
+        result
     }
 }
 

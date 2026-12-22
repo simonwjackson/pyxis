@@ -118,19 +118,8 @@ impl Media {
             .add_plugin(account, track_id, input, updated_by)?)
     }
 
-    pub fn ensure_plugin_candidate(
-        &self,
-        account: &AccountId,
-        track_id: &str,
-        input: PluginCandidateInput,
-        metadata: CandidateMetadata,
-        updated_by: &str,
-    ) -> Result<MediaCandidate, MediaError> {
-        Ok(self
-            .candidates
-            .ensure_plugin(account, track_id, input, metadata, updated_by)?)
-    }
-
+    /// Register many source recordings in one durable commit. There is no one-track form:
+    /// a commit per track made a search page cost a commit per result.
     pub fn ensure_plugin_candidates(
         &self,
         account: &AccountId,

@@ -161,6 +161,13 @@ pub struct SourceSearchRequest {
     pub query: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+    /// How long the caller waits, in milliseconds (1000 to 60000; default 12000). Each
+    /// source answers on its own; once the deadline passes, a source is asked for no more
+    /// kinds and each kind it did not reach appears in `failures` as a retryable
+    /// `source.searchDeadline`. A kind already asked finishes, so the answer can come one
+    /// plugin call after the deadline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deadline_ms: Option<u32>,
 }
 
 #[typeshare]

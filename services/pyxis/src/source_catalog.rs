@@ -231,6 +231,7 @@ impl SourceCatalog {
         limit: u32,
         exact_match: bool,
         page: Option<&RpcSearchPage>,
+        deadline: std::time::Duration,
     ) -> Result<SearchOutcome, SourceCatalogError> {
         let mut selectors = serde_json::json!({ "query": query });
         if exact_match {
@@ -267,83 +268,139 @@ impl SourceCatalog {
             return Ok(SearchOutcome::NoSources);
         }
 
-        let mut tracks = Vec::new();
-        let mut albums = Vec::new();
-        let mut artists = Vec::new();
-        let mut playlists = Vec::new();
-        let mut failures = Vec::new();
-        let mut pages = Vec::new();
-        let bound = limit as usize;
-        for source in sources {
-            let config = self
-                .credentials
-                .get(&auth.account_id, &source.id)?
-                .map(serde_json::Value::from);
+        // Each source answers on its own thread: a plugin process takes one call at a time,
+        // so sources in series would add their times. Inside one source, kinds still run in
+        // order; the deadline stops asking for more and names the kinds left unasked.
+        let deadline = std::time::Instant::now() + deadline;
+        let (selectors, continuation) = (&selectors, continuation.as_deref());
+        let answers = std::thread::scope(|scope| {
+            let workers: Vec<_> = sources
+                .iter()
+                .map(|source| {
+                    scope.spawn(move || {
+                        self.search_source(
+                            auth,
+                            source,
+                            selectors,
+                            continuation,
+                            limit,
+                            page,
+                            deadline,
+                        )
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|worker| worker.join().expect("source search worker panicked"))
+                .collect::<Vec<_>>()
+        });
+        let mut found = SourceResults::default();
+        for answer in answers {
+            found.extend(answer?);
+        }
+        Ok(SearchOutcome::Ready {
+            tracks: found.tracks,
+            albums: found.albums,
+            playlists: found.playlists,
+            artists: found.artists,
+            pages: found.pages,
+            failures: found.failures,
+        })
+    }
 
-            for kind in [
-                RpcSearchKind::Tracks,
-                RpcSearchKind::Albums,
-                RpcSearchKind::Artists,
-                RpcSearchKind::Playlists,
-            ] {
-                if page.is_some_and(|page| page.kind != kind) {
-                    continue;
+    /// One source's part of a search: each kind it serves, in order, until the deadline.
+    #[allow(clippy::too_many_arguments)]
+    fn search_source(
+        &self,
+        auth: &AuthContext,
+        source: &crate::plugins::registry::PluginInfo,
+        selectors: &serde_json::Value,
+        continuation: Option<&str>,
+        limit: u32,
+        page: Option<&RpcSearchPage>,
+        deadline: std::time::Instant,
+    ) -> Result<SourceResults, SourceCatalogError> {
+        let mut found = SourceResults::default();
+        let bound = limit as usize;
+        let config = self
+            .credentials
+            .get(&auth.account_id, &source.id)?
+            .map(serde_json::Value::from);
+        for kind in [
+            RpcSearchKind::Tracks,
+            RpcSearchKind::Albums,
+            RpcSearchKind::Artists,
+            RpcSearchKind::Playlists,
+        ] {
+            if page.is_some_and(|page| page.kind != kind) {
+                continue;
+            }
+            let operation = kind.operation();
+            if kind == RpcSearchKind::Playlists
+                && !source.source_operations.iter().any(|op| op == operation)
+            {
+                continue;
+            }
+            if std::time::Instant::now() >= deadline {
+                found.failures.push(late_search(source, kind));
+                continue;
+            }
+            let mut input = selectors.clone();
+            input["limit"] = limit.into();
+            if let Some(cursor) = continuation {
+                input["cursor"] = serde_json::json!(cursor);
+            }
+            let Some(output) = self.search_kind(
+                auth,
+                &source.id,
+                kind,
+                input,
+                config.clone(),
+                &mut found.failures,
+            ) else {
+                continue;
+            };
+            let next = match output {
+                PluginSearchPage::Tracks(output) => {
+                    let page = output.tracks.into_iter().take(bound).collect();
+                    found.tracks.extend(register_source_tracks(
+                        &self.media,
+                        auth,
+                        &source.id,
+                        page,
+                    )?);
+                    output.cursor
                 }
-                let operation = kind.operation();
-                if kind == RpcSearchKind::Playlists
-                    && !source.source_operations.iter().any(|op| op == operation)
-                {
-                    continue;
+                PluginSearchPage::Albums(output) => {
+                    if let Err(error) = validate_album_summaries(&output.albums) {
+                        found.failures.push(invalid_search(&source.id, error));
+                        continue;
+                    }
+                    found.albums.extend(
+                        output
+                            .albums
+                            .into_iter()
+                            .take(bound)
+                            .map(|album| album.into_summary(&source.id)),
+                    );
+                    output.cursor
                 }
-                let mut input = selectors.clone();
-                input["limit"] = limit.into();
-                if let Some(cursor) = &continuation {
-                    input["cursor"] = serde_json::json!(cursor);
+                PluginSearchPage::Playlists {
+                    playlists: items,
+                    cursor,
+                } => {
+                    found.playlists.extend(items.into_iter().take(bound));
+                    cursor
                 }
-                let Some(output) =
-                    self.search_kind(auth, &source.id, kind, input, config.clone(), &mut failures)
-                else {
-                    continue;
-                };
-                let next = match output {
-                    PluginSearchPage::Tracks(output) => {
-                        for track in output.tracks.into_iter().take(bound) {
-                            tracks.push(register_source_track(
-                                &self.media,
-                                auth,
-                                &source.id,
-                                track,
-                            )?);
-                        }
-                        output.cursor
+                PluginSearchPage::Artists(output) => {
+                    if let Err(error) = validate_artist_summaries(&output.artists) {
+                        found.failures.push(invalid_search(&source.id, error));
+                        continue;
                     }
-                    PluginSearchPage::Albums(output) => {
-                        if let Err(error) = validate_album_summaries(&output.albums) {
-                            failures.push(invalid_search(&source.id, error));
-                            continue;
-                        }
-                        albums.extend(
-                            output
-                                .albums
-                                .into_iter()
-                                .take(bound)
-                                .map(|album| album.into_summary(&source.id)),
-                        );
-                        output.cursor
-                    }
-                    PluginSearchPage::Playlists {
-                        playlists: items,
-                        cursor,
-                    } => {
-                        playlists.extend(items.into_iter().take(bound));
-                        cursor
-                    }
-                    PluginSearchPage::Artists(output) => {
-                        if let Err(error) = validate_artist_summaries(&output.artists) {
-                            failures.push(invalid_search(&source.id, error));
-                            continue;
-                        }
-                        artists.extend(output.artists.into_iter().take(bound).map(|artist| {
+                    found
+                        .artists
+                        .extend(output.artists.into_iter().take(bound).map(|artist| {
                             CatalogArtistSummary {
                                 external_id: artist.external_id,
                                 name: artist.name,
@@ -351,30 +408,21 @@ impl SourceCatalog {
                                 source_plugin_id: source.id.clone(),
                             }
                         }));
-                        output.cursor
-                    }
-                };
-                let scope = self
-                    .cursors
-                    .bind(&auth.account_id, &source.id, operation, &selectors);
-                if let Some(cursor) = scope.seal(next)? {
-                    pages.push(RpcSearchPage {
-                        plugin_id: source.id.clone(),
-                        kind,
-                        cursor,
-                    });
+                    output.cursor
                 }
+            };
+            let scope = self
+                .cursors
+                .bind(&auth.account_id, &source.id, operation, selectors);
+            if let Some(cursor) = scope.seal(next)? {
+                found.pages.push(RpcSearchPage {
+                    plugin_id: source.id.clone(),
+                    kind,
+                    cursor,
+                });
             }
         }
-
-        Ok(SearchOutcome::Ready {
-            tracks,
-            albums,
-            playlists,
-            artists,
-            pages,
-            failures,
-        })
+        Ok(found)
     }
 
     /// Asks one source for one kind of result. A source that does not implement the operation
@@ -566,12 +614,8 @@ impl SourceCatalog {
     ) -> SourceReadOutcome<SourcePage<crate::rpc::contract::RpcSearchTrack>> {
         match self.read_page::<PluginSearchTrack>(auth, plugin, op, selectors, window) {
             SourceReadOutcome::Ready(page) => {
-                let items = page
-                    .items
-                    .into_iter()
-                    .map(|t| register_source_track(&self.media, auth, plugin, t))
-                    .collect::<Result<Vec<_>, _>>()
-                    .and_then(|tracks| {
+                let items = register_source_tracks(&self.media, auth, plugin, page.items).and_then(
+                    |tracks| {
                         let formats = crate::rpc::dispatch::TrackFormats::read(
                             &self.media,
                             &self.plugins,
@@ -582,7 +626,8 @@ impl SourceCatalog {
                             .into_iter()
                             .map(|track| crate::rpc::dispatch::rpc_search_track(track, &formats))
                             .collect::<Vec<_>>())
-                    });
+                    },
+                );
                 match items {
                     Ok(items) => SourceReadOutcome::Ready(SourcePage {
                         items,
@@ -730,6 +775,47 @@ impl PluginAlbumSummary {
     }
 }
 
+/// What one source found for a search.
+#[derive(Default)]
+struct SourceResults {
+    tracks: Vec<SearchTrack>,
+    albums: Vec<CatalogAlbumSummary>,
+    playlists: Vec<RpcSourcePlaylist>,
+    artists: Vec<CatalogArtistSummary>,
+    failures: Vec<SearchFailure>,
+    pages: Vec<RpcSearchPage>,
+}
+
+impl SourceResults {
+    fn extend(&mut self, other: SourceResults) {
+        self.tracks.extend(other.tracks);
+        self.albums.extend(other.albums);
+        self.playlists.extend(other.playlists);
+        self.artists.extend(other.artists);
+        self.failures.extend(other.failures);
+        self.pages.extend(other.pages);
+    }
+}
+
+/// A kind the search deadline left unasked. Retryable: a later search may reach it.
+fn late_search(
+    source: &crate::plugins::registry::PluginInfo,
+    kind: RpcSearchKind,
+) -> SearchFailure {
+    let what = match kind {
+        RpcSearchKind::Tracks => "songs",
+        RpcSearchKind::Albums => "albums",
+        RpcSearchKind::Artists => "artists",
+        RpcSearchKind::Playlists => "playlists",
+    };
+    SearchFailure {
+        plugin_id: source.id.clone(),
+        code: "source.searchDeadline".into(),
+        message: format!("{} did not return {what} in time.", source.name),
+        retryable: true,
+    }
+}
+
 fn invalid_search(plugin_id: &str, error: impl ToString) -> SearchFailure {
     SearchFailure {
         plugin_id: plugin_id.into(),
@@ -780,52 +866,63 @@ fn validate_artist_summaries(artists: &[PluginArtistSummary]) -> Result<(), Sour
     Ok(())
 }
 
-/// Makes one source recording playable and returns its core identity.
+/// Makes source recordings playable and returns their core identities, in order.
 ///
 /// Registering a candidate is not saving. A candidate says "this recording can be played from
 /// this source". Source discovery and radio both need
 /// the first and must never do the second.
-pub(crate) fn register_source_track(
+pub(crate) fn register_source_tracks(
     media: &Media,
     auth: &AuthContext,
     plugin_id: &str,
-    track: PluginSearchTrack,
-) -> Result<SearchTrack, SourceCatalogError> {
-    let id = track_id(auth.account_id.as_str(), plugin_id, &track.external_id);
-    let external_id = track.external_id;
-    media.ensure_plugin_candidate(
-        &auth.account_id,
-        &id,
-        PluginCandidateInput {
-            plugin_id: plugin_id.into(),
-            external_id: external_id.clone(),
-            format: None,
-            fidelity: Fidelity {
-                lossless: false,
-                bitrate_kbps: None,
-                sample_rate_hz: None,
-            },
-        },
-        CandidateMetadata {
-            title: track.title.clone(),
-            artist: track.artist.clone(),
-            album_title: track.album.clone(),
+    tracks: Vec<PluginSearchTrack>,
+) -> Result<Vec<SearchTrack>, SourceCatalogError> {
+    // One durable commit for the whole page. A commit per track cost about 0.85 s each on a
+    // busy core, so a 20-track search page took 17 s (measured 2026-12-22).
+    let inputs = tracks
+        .iter()
+        .map(|track| {
+            (
+                track_id(auth.account_id.as_str(), plugin_id, &track.external_id),
+                PluginCandidateInput {
+                    plugin_id: plugin_id.into(),
+                    external_id: track.external_id.clone(),
+                    format: None,
+                    fidelity: Fidelity {
+                        lossless: false,
+                        bitrate_kbps: None,
+                        sample_rate_hz: None,
+                    },
+                },
+                CandidateMetadata {
+                    title: track.title.clone(),
+                    artist: track.artist.clone(),
+                    album_title: track.album.clone(),
+                    duration_ms: track.duration_ms,
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    let ids = inputs.iter().map(|(id, ..)| id.clone()).collect::<Vec<_>>();
+    if !inputs.is_empty() {
+        media.ensure_plugin_candidates(&auth.account_id, inputs, auth.principal_id())?;
+    }
+    Ok(tracks
+        .into_iter()
+        .zip(ids)
+        .map(|(track, id)| SearchTrack {
+            id,
+            external_id: track.external_id,
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            album_external_id: track.album_external_id,
             duration_ms: track.duration_ms,
-        },
-        auth.principal_id(),
-    )?;
-    Ok(SearchTrack {
-        id,
-        external_id,
-        title: track.title,
-        artist: track.artist,
-        album: track.album,
-        album_external_id: track.album_external_id,
-        duration_ms: track.duration_ms,
-        track_number: None,
-        artwork_url: track.artwork_url,
-        source_plugin_id: plugin_id.into(),
-    })
+            track_number: None,
+            artwork_url: track.artwork_url,
+            source_plugin_id: plugin_id.into(),
+        })
+        .collect())
 }
 
 /// A plugin that does not implement an operation is stating a capability boundary, not
