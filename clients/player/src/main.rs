@@ -17,6 +17,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("Cannot open player.log: {e}");
     }
     let app = AppWindow::new()?;
+    // Before the window is shown: the shell matches its launch to this window by app_id.
+    slint::set_xdg_app_id(desktop::APP_ID)?;
     let preview = std::env::args().any(|arg| arg == "--fixtures");
     let runtime = tokio::runtime::Runtime::new()?;
     bridge::install(&app, &runtime, preview);

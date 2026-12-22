@@ -1,5 +1,12 @@
+#[cfg(test)]
+mod app_id_tests;
 mod inhibit;
 mod mpris;
+
+/// The desktop id the player is installed under (Flatpak app-id, desktop file, AppStream id).
+/// The window's Wayland app_id must equal it: shells such as Denial match a launched desktop
+/// entry to its window by this id, and wait for their launch timeout when nothing matches.
+pub const APP_ID: &str = "io.github.simonwjackson.Pyxis";
 use crate::{
     catalog::Catalog,
     core::{

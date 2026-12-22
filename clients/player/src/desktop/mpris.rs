@@ -34,7 +34,7 @@ impl Root {
     }
     #[zbus(property)]
     fn desktop_entry(&self) -> &str {
-        "io.github.simonwjackson.Pyxis"
+        super::APP_ID
     }
     #[zbus(property, name = "SupportedUriSchemes")]
     fn supported_uri_schemes(&self) -> Vec<String> {
