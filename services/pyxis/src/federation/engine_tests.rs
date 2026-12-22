@@ -396,3 +396,77 @@ fn a_restored_writer_supersedes_its_own_forgotten_head() {
     assert_eq!(values(&binding), ["s2"]);
     assert!(carried(&binding, &a.id(), "sessions", &export("s2")));
 }
+
+/// A domain that exports one configured value under one key, as a domain with one
+/// unchanged local row does.
+struct OneValue(&'static [u8]);
+
+impl Domain for OneValue {
+    fn name(&self) -> &'static str {
+        "one"
+    }
+
+    fn export(&self, _: &AccountId) -> Result<Vec<Export>, crate::federation::domain::DomainError> {
+        Ok(vec![Export {
+            key: "k".into(),
+            value: self.0.to_vec(),
+            basis: Basis::OwnLatest,
+        }])
+    }
+
+    fn validate(&self, _: &str, _: &[u8]) -> Result<(), crate::federation::domain::DomainError> {
+        Ok(())
+    }
+
+    fn project(
+        &self,
+        _: &AccountId,
+        _: &str,
+        _: &[Head],
+    ) -> Result<Projection, crate::federation::domain::DomainError> {
+        Ok(Projection::Unchanged)
+    }
+}
+
+/// D146: the engine exports on every tick. A save rewrites the whole state file (megabytes
+/// on a real library), so an export the log already carries must not save at all.
+#[test]
+fn an_export_with_nothing_new_does_not_rewrite_the_state_file() {
+    use std::os::unix::fs::MetadataExt;
+    let (dir, a) = core_dir();
+    let nonce = Bytes::<32>::random();
+    let account = AccountKey::derive(&a.id(), &nonce.0);
+    let mut binding = Binding::new("default", account, nonce, a.id());
+    let founder = admission("a", 1, vec![], &binding.log).encode();
+    binding.log.write(
+        &a,
+        account,
+        MEMBERSHIP,
+        &a.id().to_string(),
+        founder,
+        &Basis::Independent,
+    );
+    binding.refresh();
+    let state = State {
+        bindings: vec![binding],
+        ..State::default()
+    };
+    state.save(&dir.path().join("federation")).unwrap();
+    let config = FederationConfig::from_env(&On).unwrap().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let domains = |_| vec![Arc::new(OneValue(b"v")) as Arc<dyn Domain>];
+    let engine = Engine::open(config, store, domains, None).unwrap();
+    let file = dir.path().join("federation/state.json");
+    let saved = || std::fs::metadata(&file).unwrap().ino();
+
+    assert_eq!(
+        engine.export(&account).unwrap(),
+        1,
+        "the first export writes"
+    );
+    let after_write = saved();
+    for _ in 0..3 {
+        assert_eq!(engine.export(&account).unwrap(), 0);
+    }
+    assert_eq!(saved(), after_write, "no save replaced the state file");
+}

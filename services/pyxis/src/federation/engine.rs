@@ -368,6 +368,19 @@ impl Engine {
             exports.extend(values.into_iter().map(|e| (domain.name(), e)));
         }
         let me = self.id();
+        // Every tick exports; an export the log already carries writes no state. A save
+        // rewrites the whole state file, so a no-op commit per tick costs its full size.
+        let fresh = self.read(|s| {
+            s.binding(account).is_some_and(|b| {
+                b.roster.is_member(&me)
+                    && exports
+                        .iter()
+                        .any(|(domain, export)| !carried(b, &me, domain, export))
+            })
+        });
+        if !fresh {
+            return Ok(0);
+        }
         let writer = &self.writer;
         let written = self.commit(|state| {
             let binding = state.binding_mut(account).ok_or("binding vanished")?;
