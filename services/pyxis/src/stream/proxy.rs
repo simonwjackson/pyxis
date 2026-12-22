@@ -9,6 +9,7 @@ use serde::Deserialize;
 use tokio::io::AsyncWriteExt;
 
 use super::cache::StreamCache;
+use crate::transfer::{Progress, TransferLimits};
 
 pub const MAX_STREAM_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const RANGE_PROBE_BYTES: u64 = 1024;
@@ -33,6 +34,10 @@ pub enum ProxyError {
     InvalidDescriptor(String),
     #[error("upstream request failed: {0}")]
     Request(String),
+    #[error("upstream audio stopped making progress")]
+    Stalled,
+    #[error("upstream audio exceeded the transfer deadline")]
+    Timeout,
     #[error("upstream returned HTTP {0}")]
     Status(u16),
     #[error("upstream stream exceeded {MAX_STREAM_BYTES} bytes")]
@@ -49,6 +54,8 @@ impl ProxyError {
     pub fn code(&self) -> &'static str {
         match self {
             ProxyError::InvalidDescriptor(_) => "plugin.invalidStream",
+            ProxyError::Stalled => "upstream.stalled",
+            ProxyError::Timeout => "upstream.timeout",
             ProxyError::Request(_) => "upstream.request",
             ProxyError::Status(_) => "upstream.status",
             ProxyError::TooLarge => "upstream.tooLarge",
@@ -62,6 +69,8 @@ impl ProxyError {
         matches!(
             self,
             ProxyError::Request(_)
+                | ProxyError::Stalled
+                | ProxyError::Timeout
                 | ProxyError::Status(429 | 500..=599)
                 | ProxyError::InvalidRange(_)
                 | ProxyError::Io(_)
@@ -127,6 +136,21 @@ pub async fn fetch_to_cache(
     }
 }
 
+async fn bounded<T>(
+    watch: &Progress,
+    wait: impl std::future::Future<Output = T>,
+) -> Result<T, ProxyError> {
+    tokio::time::timeout_at(watch.deadline(), wait)
+        .await
+        .map_err(|_| {
+            if watch.stalled() {
+                ProxyError::Stalled
+            } else {
+                ProxyError::Timeout
+            }
+        })
+}
+
 async fn fetch_chunks(
     temporary: &std::path::Path,
     descriptor: &RemoteStreamDescriptor,
@@ -137,6 +161,7 @@ async fn fetch_chunks(
     let mut file = tokio::fs::File::create(temporary).await?;
     let mut start = 0_u64;
     let mut expected_total = None;
+    let mut watch = TransferLimits::DEFAULT.start();
 
     loop {
         let window = if expected_total.is_none() {
@@ -147,14 +172,15 @@ async fn fetch_chunks(
         let requested_end = start
             .saturating_add(window - 1)
             .min(expected_total.map_or(MAX_STREAM_BYTES, |total| total - 1));
-        let response = client
+        let request = client
             .get(&descriptor.url)
             .headers(headers.clone())
             // Google media endpoints reject an unbounded GET. A bounded range also lets
             // the cache make progress without holding a multi-gigabyte response open.
             .header(RANGE, format!("bytes={start}-{requested_end}"))
-            .send()
-            .await
+            .send();
+        let response = bounded(&watch, request)
+            .await?
             .map_err(|error| ProxyError::Request(error.to_string()))?;
         let status = response.status();
         if !status.is_success() {
@@ -202,7 +228,7 @@ async fn fetch_chunks(
 
         let mut written = 0_u64;
         let mut stream = response.bytes_stream();
-        while let Some(chunk) = stream.next().await {
+        while let Some(chunk) = bounded(&watch, stream.next()).await? {
             let chunk = chunk.map_err(|error| ProxyError::Request(error.to_string()))?;
             written += u64::try_from(chunk.len()).unwrap_or(u64::MAX);
             if start.saturating_add(written) > MAX_STREAM_BYTES {
@@ -210,6 +236,7 @@ async fn fetch_chunks(
             }
             file.write_all(&chunk).await?;
             *received += u64::try_from(chunk.len()).unwrap_or(u64::MAX);
+            watch.observe(*received);
         }
         if written == 0 {
             return Err(ProxyError::Empty);

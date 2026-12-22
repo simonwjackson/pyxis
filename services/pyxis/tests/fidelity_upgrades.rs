@@ -446,3 +446,73 @@ fn equal_scores_for_unrelated_albums_stay_ambiguous() {
     let result = upgrader.run_once(Utc::now()).unwrap();
     assert!(matches!(result, UpgradeRun::Rejected { code, .. } if code == "match.ambiguous"));
 }
+
+#[test]
+fn stalled_download_releases_worker_and_removes_empty_partial() {
+    let (dir, store, _, upgrader, _, track) =
+        setup("stall|Boards of Canada|Ready Lets Go|Geogaddi|59000|flac|true|900|44100|13|true|0");
+    let upgrader = upgrader.with_download_limits(
+        std::time::Duration::from_millis(300),
+        std::time::Duration::from_secs(1),
+    );
+    let now = Utc::now();
+    assert_eq!(
+        upgrader.run_once(now).unwrap(),
+        UpgradeRun::Deferred {
+            track_id: track.clone(),
+            code: "download.stalled".into(),
+        }
+    );
+    let job = store
+        .get::<serde_json::Value>(
+            "fidelityUpgradeJobs",
+            &AccountId::new("default"),
+            &format!("soulseek:{track}"),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(job["status"], "retry");
+    assert_eq!(job["lastErrorCode"], "download.stalled");
+    assert!(job.get("leaseUntil").is_none());
+    assert_eq!(
+        std::fs::read_dir(dir.path().join("media/acquisitions"))
+            .unwrap()
+            .count(),
+        0
+    );
+    assert_eq!(upgrader.run_once(now).unwrap(), UpgradeRun::Idle);
+}
+
+#[test]
+fn expired_lease_is_reclaimed_even_outside_the_target_list() {
+    let (_dir, store, _, upgrader, _, _) = setup("");
+    let now = Utc::now();
+    let account = AccountId::new("default");
+    let id = "soulseek:removed";
+    let lease = now + chrono::Duration::minutes(1);
+    store
+        .put(
+            "fidelityUpgradeJobs",
+            &account,
+            id,
+            &serde_json::json!({
+                "providerId":"soulseek", "trackId":"removed", "status":"attempting", "attempts":2,
+                "nextAttemptAt":now.to_rfc3339(), "leaseUntil":lease.to_rfc3339(),
+                "revision":1, "updatedBy":"test", "updatedAt":now.to_rfc3339()
+            }),
+        )
+        .unwrap();
+    let read = || {
+        store
+            .get::<serde_json::Value>("fidelityUpgradeJobs", &account, id)
+            .unwrap()
+            .unwrap()
+    };
+    upgrader.run_once(now).unwrap();
+    assert_eq!(read()["status"], "attempting");
+    upgrader.run_once(lease).unwrap();
+    let job = read();
+    assert_eq!(job["status"], "pending");
+    assert!(job.get("leaseUntil").is_none());
+    assert_eq!(job["attempts"], 2);
+}

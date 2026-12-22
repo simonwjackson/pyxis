@@ -61,6 +61,9 @@ fn main() -> anyhow::Result<()> {
     if behavior == "mismatch" {
         return Ok(());
     }
+    if behavior == "stop-reading" {
+        std::thread::sleep(Duration::from_secs(4));
+    }
     if behavior == "crash-after-handshake" {
         std::process::exit(23);
     }
@@ -635,6 +638,12 @@ fn main() -> anyhow::Result<()> {
                 (std::env::var("PYXIS_LAB_UPGRADE_BYTES"), &call.input)
             {
                 if let Some(PluginValue::String(path)) = input.get("destinationPath") {
+                    if std::env::var("PYXIS_LAB_UPGRADE_CANDIDATE")
+                        .is_ok_and(|s| s.starts_with("stall|"))
+                    {
+                        std::fs::write(path, b"")?;
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                    }
                     std::fs::write(path, bytes.as_bytes())?;
                     value.insert("destinationPath".into(), PluginValue::String(path.clone()));
                     value.insert("bytes".into(), PluginValue::Unsigned(bytes.len() as u64));

@@ -153,3 +153,18 @@ fn repeated_crashes_quarantine_instead_of_restart_looping_forever() {
         .expect("plugin");
     assert!(plugin.reason.as_deref().expect("reason").contains("crash"));
 }
+
+#[test]
+fn blocked_plugin_stdin_times_out_and_restarts() {
+    let host = PluginHost::start(vec![laboratory("blocked", "stop-reading")], policy()).unwrap();
+    assert!(matches!(
+        host.call(
+            "blocked",
+            "source",
+            "search",
+            json!({ "query": "x".repeat(512 * 1024) })
+        ),
+        Err(PluginCallError::Timeout { .. })
+    ));
+    assert!(host.wait_for_status("blocked", PluginStatus::Live, Duration::from_secs(2)));
+}

@@ -18,6 +18,7 @@ use super::protocol::PluginCapability;
 use super::registry::{PluginInfo, PluginRegistry, PluginStatus};
 use super::supervisor::{self, PluginInvocation, StartOutcome, SupervisorCommand};
 pub use super::supervisor::{HostPolicy, PluginCallError};
+use crate::transfer::TransferLimits;
 
 const PLUGIN_PREFIX: &str = "pyxis-plugin-";
 
@@ -146,7 +147,7 @@ impl PluginHost {
         input: Value,
     ) -> Result<Value, PluginCallError> {
         self.call_with_context(
-            plugin_id, capability, operation, input, None, None, None, None,
+            plugin_id, capability, operation, input, None, None, None, None, None,
         )
     }
 
@@ -166,6 +167,7 @@ impl PluginHost {
             input,
             Some(account_id.to_string()),
             config,
+            None,
             None,
             None,
         )
@@ -192,6 +194,31 @@ impl PluginHost {
             config,
             Some(timeout),
             Some(cancellation),
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn download_for_account(
+        &self,
+        plugin_id: &str,
+        input: Value,
+        account_id: &str,
+        config: Value,
+        path: PathBuf,
+        limits: TransferLimits,
+        cancellation: Arc<AtomicBool>,
+    ) -> Result<Value, PluginCallError> {
+        self.call_with_context(
+            plugin_id,
+            "provider",
+            "upgrade.download",
+            input,
+            Some(account_id.to_string()),
+            Some(config),
+            Some(limits.total),
+            Some(cancellation),
+            Some((path, limits)),
         )
     }
 
@@ -206,6 +233,7 @@ impl PluginHost {
         config: Option<Value>,
         timeout: Option<Duration>,
         cancellation: Option<Arc<AtomicBool>>,
+        download: Option<(PathBuf, TransferLimits)>,
     ) -> Result<Value, PluginCallError> {
         let capability = PluginCapability::parse(capability).ok_or_else(|| {
             PluginCallError::CapabilityUnavailable {
@@ -259,6 +287,7 @@ impl PluginHost {
                     account_id,
                     config,
                     timeout,
+                    download: download.map(|(path, limits)| (path, limits.start())),
                     cancellation,
                 }),
                 reply,

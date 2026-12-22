@@ -1,6 +1,6 @@
 //! One supervisor thread per plugin process.
 //!
-//! The thread owns the child, stdin and stdout reader. Calls are sequential in v1. A
+//! The thread owns the child and its I/O workers. Calls are sequential in v1. A
 //! timeout or malformed response kills that process, fails only that call, then restarts
 //! the plugin with backoff. Three crashes inside the policy window quarantine it instead
 //! of restart-looping forever.
@@ -62,6 +62,7 @@ pub enum PluginCallError {
     },
     #[error("plugin '{plugin_id}' timed out during '{operation}'")]
     Timeout {
+        stalled: bool,
         plugin_id: String,
         operation: String,
     },
@@ -84,6 +85,7 @@ pub struct PluginInvocation {
     pub account_id: Option<String>,
     pub config: Option<Value>,
     pub timeout: Option<Duration>,
+    pub(crate) download: Option<(std::path::PathBuf, crate::transfer::Progress)>,
     pub cancellation: Option<Arc<AtomicBool>>,
 }
 
@@ -114,7 +116,7 @@ enum ProcessOutput {
 
 struct RunningPlugin {
     child: Child,
-    stdin: ChildStdin,
+    stdin: Sender<PluginRequestEnvelope>,
     output: Receiver<ProcessOutput>,
     manifest: PluginManifest,
 }
@@ -176,13 +178,12 @@ fn supervise(
                 registry.set_status(&id, PluginStatus::Stopped, None);
                 return;
             }
-            Ok(SupervisorCommand::Call { invocation, reply }) => {
-                let outcome = call_process(
-                    &mut running,
-                    &id,
-                    &invocation,
-                    invocation.timeout.unwrap_or(policy.call_timeout),
-                );
+            Ok(SupervisorCommand::Call {
+                mut invocation,
+                reply,
+            }) => {
+                let timeout = invocation.timeout.unwrap_or(policy.call_timeout);
+                let outcome = call_process(&mut running, &id, &mut invocation, timeout);
                 let process_failed = matches!(
                     outcome,
                     Err(PluginCallError::ProcessExited { .. })
@@ -353,7 +354,7 @@ fn restart_after_failure(
 fn call_process(
     running: &mut RunningPlugin,
     plugin_id: &str,
-    invocation: &PluginInvocation,
+    invocation: &mut PluginInvocation,
     timeout: Duration,
 ) -> Result<Value, PluginCallError> {
     if !running
@@ -378,7 +379,7 @@ fn call_process(
             config: invocation.config.clone().map(PluginValue::from),
         }),
     };
-    if write_line(&mut running.stdin, &envelope).is_err() {
+    if running.stdin.send(envelope).is_err() {
         return Err(PluginCallError::ProcessExited {
             plugin_id: plugin_id.into(),
             operation: invocation.operation.clone(),
@@ -399,9 +400,19 @@ fn call_process(
             });
         }
         let now = Instant::now();
+        let (deadline, stalled) = match &mut invocation.download {
+            Some((path, watch)) => {
+                if let Ok(metadata) = path.metadata() {
+                    watch.observe(metadata.len());
+                }
+                (watch.deadline().into_std(), watch.stalled())
+            }
+            None => (deadline, false),
+        };
         if now >= deadline {
             let _ = running.child.kill();
             return Err(PluginCallError::Timeout {
+                stalled,
                 plugin_id: plugin_id.into(),
                 operation: invocation.operation.clone(),
             });
@@ -473,7 +484,9 @@ fn spawn_and_handshake(
         manifest: None,
         reason: format!("could not start {}: {error}", candidate.path.display()),
     })?;
-    let mut stdin = child.stdin.take().expect("piped stdin");
+    // A child that stops reading can fill its pipe before the response timer starts.
+    // Keep writes off the supervisor so it can still kill and reap that child.
+    let stdin = request_writer(child.stdin.take().expect("piped stdin"));
     let stdout = child.stdout.take().expect("piped stdout");
     let (output_tx, output) = mpsc::channel();
     thread::spawn(move || {
@@ -507,7 +520,7 @@ fn spawn_and_handshake(
             protocol_version: PLUGIN_PROTOCOL_VERSION,
         }),
     };
-    if let Err(error) = write_line(&mut stdin, &request) {
+    if let Err(error) = stdin.send(request) {
         let _ = child.kill();
         return Err(StartFailure {
             manifest: None,
@@ -586,6 +599,18 @@ fn spawn_and_handshake(
         output,
         manifest,
     })
+}
+
+fn request_writer(mut pipe: ChildStdin) -> Sender<PluginRequestEnvelope> {
+    let (sender, requests) = mpsc::channel::<PluginRequestEnvelope>();
+    thread::spawn(move || {
+        for request in requests {
+            if write_line(&mut pipe, &request).is_err() {
+                break;
+            }
+        }
+    });
+    sender
 }
 
 fn write_line<T: serde::Serialize>(writer: &mut ChildStdin, value: &T) -> std::io::Result<()> {

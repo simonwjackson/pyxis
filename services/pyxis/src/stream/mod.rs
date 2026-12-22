@@ -552,9 +552,8 @@ async fn fetch_via_plugin(
             ));
         }
     };
-    let response: PluginFileResponse = serde_json::from_value(value).map_err(|error| {
-        RpcFailure::permanent("plugin.invalidStreamFetch", error.to_string())
-    })?;
+    let response: PluginFileResponse = serde_json::from_value(value)
+        .map_err(|error| RpcFailure::permanent("plugin.invalidStreamFetch", error.to_string()))?;
     if response.kind != "local" || response.target_path != target_path {
         return Err(RpcFailure::permanent(
             "plugin.invalidStreamFetch",

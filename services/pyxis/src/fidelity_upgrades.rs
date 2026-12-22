@@ -26,12 +26,11 @@ use crate::plugins::host::{PluginCallError, PluginHost};
 use crate::plugins::protocol::PluginCapability;
 use crate::plugins::registry::PluginStatus;
 use crate::sessions::{SessionError, Sessions};
-use crate::transfer::StagingFile;
+use crate::transfer::{StagingFile, TransferLimits};
 
 const PROVIDER_ID: &str = "soulseek";
 const MAX_SEARCH_RESULTS: usize = 100;
 const MAX_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-const DOWNLOAD_CALL_TIMEOUT: Duration = Duration::from_secs(7 * 60 * 60);
 const ACQUISITION_BUDGET_BYTES: u64 = 50 * 1024 * 1024 * 1024;
 const ATTEMPT_LEASE_SECONDS: i64 = 35 * 60;
 
@@ -93,6 +92,7 @@ pub struct FidelityUpgrader {
     sessions: Sessions,
     probe: Arc<dyn AudioProbe>,
     staging_root: PathBuf,
+    limits: TransferLimits,
     mutation: Arc<Mutex<()>>,
     cancellation: Arc<AtomicBool>,
 }
@@ -123,9 +123,17 @@ impl FidelityUpgrader {
             sessions,
             probe,
             staging_root,
+            limits: TransferLimits::DEFAULT,
             mutation: Arc::new(Mutex::new(())),
             cancellation: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// A provider can use a shorter budget, never extend the attempt past its lease.
+    pub fn with_download_limits(mut self, idle: Duration, total: Duration) -> Self {
+        self.limits.idle = self.limits.idle.min(idle);
+        self.limits.total = self.limits.total.min(total);
+        self
     }
 
     pub fn cancel(&self) {
@@ -138,21 +146,20 @@ impl FidelityUpgrader {
         }
         let _guard = self.mutation.lock().expect("fidelity upgrader poisoned");
         self.cleanup_staging()?;
+        // Reap every account before selection: the first due target ends this tick.
+        let mut accounts = Vec::new();
+        for account in self.store.list_accounts::<AccountIdentity>()? {
+            let account_id = AccountId::new(account.id);
+            let jobs = self.reclaim(&account_id, now)?;
+            accounts.push((account_id, jobs));
+        }
         if !self.provider_is_live() {
             return Ok(UpgradeRun::Idle);
         }
-
-        for account in self.store.list_accounts::<AccountIdentity>()? {
-            let account_id = AccountId::new(account.id);
+        for (account_id, jobs) in accounts {
             let Some(config) = self.credentials.get(&account_id, PROVIDER_ID)? else {
                 continue;
             };
-            let jobs = self
-                .store
-                .list::<UpgradeJobRecord>(schema::FIDELITY_UPGRADE_JOBS, &account_id)?
-                .into_iter()
-                .map(|job| (job.track_id.clone(), job))
-                .collect::<HashMap<_, _>>();
             for target in self.targets(&account_id)? {
                 let job = jobs.get(&target.track.id);
                 if !job_is_due(job, now) {
@@ -168,6 +175,35 @@ impl FidelityUpgrader {
             }
         }
         Ok(UpgradeRun::Idle)
+    }
+
+    fn reclaim(
+        &self,
+        account: &AccountId,
+        now: DateTime<Utc>,
+    ) -> Result<HashMap<String, UpgradeJobRecord>, UpgradeError> {
+        let mut jobs = HashMap::new();
+        let mut writes = Vec::new();
+        for mut job in self
+            .store
+            .list::<UpgradeJobRecord>(schema::FIDELITY_UPGRADE_JOBS, account)?
+        {
+            if job.provider_id != PROVIDER_ID {
+                continue;
+            }
+            if job.status == "attempting" && job_is_due(Some(&job), now) {
+                job.status = "pending".into();
+                job.lease_until = None;
+                job.next_attempt_at = now.to_rfc3339();
+                job.revision += 1;
+                job.updated_at = now.to_rfc3339();
+                job.updated_by = PROVIDER_DOWNLOAD_ACTOR.into();
+                writes.push(Store::upgrade_snapshot(&job.id, &job)?);
+            }
+            jobs.insert(job.track_id.clone(), job);
+        }
+        self.store.put_mixed_batch(account, &writes)?;
+        Ok(jobs)
     }
 
     /// The files that queued tracks would play, kept from eviction. A read, not playback:
@@ -281,10 +317,8 @@ impl FidelityUpgrader {
         };
 
         let staging = StagingFile::new(&self.staging_root)?;
-        let download = self.plugins.call_for_account_with_timeout(
+        let download = self.plugins.download_for_account(
             PROVIDER_ID,
-            "provider",
-            "upgrade.download",
             json!({
                 "candidateRef": selected.candidate_ref,
                 "destinationPath": staging.path(),
@@ -292,8 +326,9 @@ impl FidelityUpgrader {
                 "maxBytes": MAX_DOWNLOAD_BYTES,
             }),
             account.as_str(),
-            Some(config),
-            DOWNLOAD_CALL_TIMEOUT,
+            config,
+            staging.path().to_owned(),
+            self.limits,
             self.cancellation.clone(),
         );
         let downloaded = match download {
@@ -468,6 +503,9 @@ impl FidelityUpgrader {
         now: DateTime<Utc>,
         code: String,
     ) -> Result<UpgradeRun, UpgradeError> {
+        if matches!(code.as_str(), "download.stalled" | "provider.timeout") {
+            tracing::warn!(track_id = %job.track_id, %code, "fidelity upgrade timed out");
+        }
         job.status = "retry".into();
         job.attempts += 1;
         let delay = if code == "search.noAcceptableMatch" {
@@ -770,14 +808,12 @@ fn job_is_due(job: Option<&UpgradeJobRecord>, now: DateTime<Utc>) -> bool {
     let Some(job) = job else {
         return true;
     };
-    if job.status == "attempting"
-        && job
+    if job.status == "attempting" {
+        return job
             .lease_until
             .as_deref()
             .and_then(|lease| DateTime::parse_from_rfc3339(lease).ok())
-            .is_some_and(|lease| lease.with_timezone(&Utc) > now)
-    {
-        return false;
+            .is_none_or(|lease| lease.with_timezone(&Utc) <= now);
     }
     DateTime::parse_from_rfc3339(&job.next_attempt_at)
         .map(|due| due.with_timezone(&Utc) <= now)
@@ -801,6 +837,7 @@ fn bounded_code(code: &str) -> String {
 fn plugin_error_code(error: &PluginCallError) -> String {
     match error {
         PluginCallError::Plugin { code, .. } => bounded_code(code),
+        PluginCallError::Timeout { stalled: true, .. } => "download.stalled".into(),
         PluginCallError::Timeout { .. } => "provider.timeout".into(),
         PluginCallError::ProcessExited { .. } => "provider.exited".into(),
         PluginCallError::Unavailable { .. } => "provider.unavailable".into(),
