@@ -210,6 +210,9 @@ pub(crate) async fn initiate<D: Dialer>(
     }
     let link = dialer.member(engine, peer, SYNC_ALPN).await?;
     let live = Live::register(engine, peer, account);
+    if engine.paused() {
+        return Err("paused".into());
+    }
     // A cached connection to a peer that restarted can look open until QUIC idles it
     // out. A silent Hello drops it, so the next round dials afresh.
     let opened = tokio::time::timeout(HELLO_TIMEOUT, async {
@@ -351,6 +354,11 @@ where
         return Ok(());
     }
     let live = Live::register(engine, peer, account);
+    // A pause that began before this round registered stops it here: a paused core with no
+    // live round exchanges no record until it heals (D148).
+    if engine.paused() {
+        return Err("paused".into());
+    }
     note_peer(engine, &account, peer, &held, addrs);
     wire::send(&mut send, &hello(engine, account))
         .await

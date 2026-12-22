@@ -254,6 +254,13 @@ impl Engine {
     /// Node, address, bindings with members, and outgoing joins.
     pub fn status(&self) -> Value {
         let me = self.id();
+        let live: usize = self
+            .live
+            .lock()
+            .expect("live rounds poisoned")
+            .values()
+            .map(Vec::len)
+            .sum();
         let addr = self.endpoint.get().map(super::network::own_addr);
         self.read(|s| {
             let bindings: Vec<Value> = s
@@ -291,6 +298,8 @@ impl Engine {
                 .collect();
             json!({
                 "node": me.to_string(),
+                // Sync rounds and media transfers in flight, with any peer.
+                "liveRounds": live,
                 "addrs": addr.map(|a| a.ip_addrs().map(ToString::to_string).collect::<Vec<_>>()),
                 "bindings": bindings,
                 "joins": joins,
