@@ -100,9 +100,9 @@ def masthead(theme):
     dh = dw * 900 / 1440
     px, py, pw = 560, 250, 282
     ph = pw * 844 / 390
-    lines = wrap(REG, "Keep your music library on your own server.", 34, 440)
+    lines = ["Your music,", "in one library you own."]
     promise = "".join(text(REG, l, 96, 556 + i * 46, 34, t["sub"]) for i, l in enumerate(lines))
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="Pyxis. Keep your music library on your own server.">
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="Pyxis. Your music, in one library you own.">
 <defs>
   <radialGradient id="glow" cx="1040" cy="500" r="380" gradientUnits="userSpaceOnUse" gradientTransform="translate(1040 500) scale(1.6 1) translate(-1040 -500)">
     <stop offset="0" stop-color="{TINT}" stop-opacity="{t["glow_alpha"]}"/>
@@ -210,6 +210,18 @@ def rounded(im, radius, border="#3A3733"):
     return im
 
 
+
+
+def photo_svg(path, width, label):
+    """A photograph with rounded corners, as an SVG, so its edges sit on either theme."""
+    im = Image.open(path)
+    h = round(im.height * width / im.width)
+    uri = jpeg_uri(path, width, quality=82)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {h}" width="{width}" height="{h}" role="img" aria-label="{label}">'
+            f'<clipPath id="r"><rect width="{width}" height="{h}" rx="18"/></clipPath>'
+            f'<image href="{uri}" width="{width}" height="{h}" clip-path="url(#r)"/></svg>\n')
+
+
 def screens():
     album = rounded(Image.open(f"{RAW}/album-desktop.png"), 16)
     album.save(f"{OUT}/album.png", optimize=True)
@@ -220,6 +232,9 @@ def screens():
     pair.paste(a, (0, 0), a)
     pair.paste(b, (a.width + gap, 0), b)
     pair.save(f"{OUT}/remote.png", optimize=True)
+    rounded(Image.open(f"{RAW}/search-desktop.png"), 16).save(f"{OUT}/search.png", optimize=True)
+    with open(f"{OUT}/server.svg", "w") as f:
+        f.write(photo_svg(f"{OUT}/fixtures/server.jpg", 1200, "A small home server on a bookshelf beside a row of records and a lamp."))
 
 
 def main():

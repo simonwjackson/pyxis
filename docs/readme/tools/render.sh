@@ -35,6 +35,7 @@ shots=(
 	"now-playing-phone 390x844 {\"screen\":\"now-playing\"}"
 	"album-desktop 1000x930 {\"screen\":\"album\"}"
 	"devices-phone 390x844 {\"screen\":\"devices\"}"
+	"search-desktop 1000x700 {\"screen\":\"search\"}"
 )
 for shot in "${shots[@]}"; do
 	read -r name size json <<<"$shot"

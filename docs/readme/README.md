@@ -7,11 +7,14 @@ else's music.
 | File | What it is |
 | --- | --- |
 | `masthead-dark.svg`, `masthead-light.svg` | The opening: name, promise, desktop Home and phone Now playing |
+| `search.png` | One search across YouTube Music and Pandora |
 | `album.png` | An album on a 1000 px wide window |
+| `server.svg` | A home server on a bookshelf, a generated photo with rounded corners |
 | `remote.png` | A phone that controls a Sonos room: Now playing and Devices |
 | `shape-dark.svg`, `shape-light.svg` | How plugins, the core and players fit together |
 | `fixtures/art/` | The 16 covers: photographs generated with gpt-image-2, 480 px JPEG |
-| `fixtures/covers.tsv` | The prompt for each cover |
+| `fixtures/server.jpg` | The source of `server.svg` |
+| `fixtures/covers.tsv` | The prompt for each cover and for the server photo |
 | `fixtures/names.sed` | Made-up names for every album, artist and visible track |
 | `fixtures/tints.sed` | Each cover's colour |
 | `fixtures/art.sed` | Albums that share another album's cover |

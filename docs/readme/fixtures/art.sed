@@ -15,4 +15,4 @@ s/art\/a29\.jpg/art\/a10.jpg/g
 s/art\/a30\.jpg/art\/a13.jpg/g
 s/art\/a31\.jpg/art\/a08.jpg/g
 s/art\/a32\.jpg/art\/a04.jpg/g
-s/art\/a33\.jpg/art\/a03.jpg/g
+s/art\/a33\.jpg/art\/a09.jpg/g

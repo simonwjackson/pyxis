@@ -37,6 +37,7 @@ s/Something to Write Home About/Postcards from Nowhere/g
 s/You Won't Get What You Want/Nothing Arrives on Time/g
 s/Selected Ambient Works 85–92/Tape Studies 1–12/g
 s/American Football/Little Kestrel/g
+s/american football/little kestrel/g
 s/Transatlanticism/Ferry Lights/g
 s/Speak for Yourself/Say It Plainly/g
 s/Material Control/Hard Weather/g
