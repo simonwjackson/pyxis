@@ -98,3 +98,60 @@ async fn a_removed_albums_tracks_never_hold_readiness_back() {
     assert_eq!(tracks["count"], 0, "{report}");
     assert_eq!(report["ready"], true, "{report}");
 }
+
+/// A fully synced pair that copied every permitted file, with a stale version on the
+/// origin (so placement asks for live evidence): both cores confirm each other and reach
+/// `unsentWrites: 0`. Asking again reads no held byte a second time on either side (D146):
+/// an answer that re-read every file timed out on a large library, left the peer
+/// unconfirmed, and then every record of the log counted as unsent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_synced_pair_with_copies_reaches_no_unsent_writes_and_answers_from_the_cache() {
+    let (mut a, mut b) = (Core::new("a"), Core::new("b"));
+    let (older, current, other) = (audio(4096, 7), audio(200_000, 8), audio(150_000, 9));
+    seed(
+        &a,
+        ACCOUNT,
+        &["one", "two"],
+        &[
+            Seed {
+                format: "mp3",
+                lossless: false,
+                ..Seed::own("one", &older)
+            },
+            Seed::own("one", &current),
+            Seed::own("two", &other),
+        ],
+    );
+    for core in [&mut a, &mut b] {
+        core.start().await;
+        core.claim().await;
+    }
+    pair(&a, ACCOUNT, &b, ACCOUNT).await;
+    eventually("b copies both current versions", || async {
+        has_copy(&b, ACCOUNT, "one").await && has_copy(&b, ACCOUNT, "two").await
+    })
+    .await;
+    for core in [&a, &b] {
+        eventually("every write is held by the other core", || async {
+            let report = readiness(core, ACCOUNT).await;
+            report["unsentWrites"] == 0 && report["unconfirmedPeers"] == json!([])
+        })
+        .await;
+    }
+    let hashed = |status: serde_json::Value| transfers(&status)["hashedBytes"].as_u64().unwrap();
+    let before = (
+        hashed(media(&a, ACCOUNT).await),
+        hashed(media(&b, ACCOUNT).await),
+    );
+    for _ in 0..3 {
+        for core in [&a, &b] {
+            let report = readiness(core, ACCOUNT).await;
+            assert_eq!(report["unsentWrites"], 0, "{report}");
+        }
+    }
+    let after = (
+        hashed(media(&a, ACCOUNT).await),
+        hashed(media(&b, ACCOUNT).await),
+    );
+    assert_eq!(after, before, "confirmations re-read no held file");
+}
