@@ -127,6 +127,22 @@ everything provider-shaped lives at the edge behind a plugin protocol.
     listed with no alternatives, so `account.conflict.resolve` cannot settle it.
   - Output sessions (limit E) are not simulated: they need an output plugin process.
 
+- **Media copy cost that grows with the library (found with D146, D147, 2026-12-22).**
+  - Every store write rewrites the whole ProseQL file, and every real federation commit
+    rewrites the whole `state.json`. Each published copy makes one of each, so a copy on a
+    library with a 5.8 MB database and a 4.5 MB state file writes about 10 MB beside its
+    own bytes. On aka, 400 copies of 1 MiB wrote 3.3 bytes per byte copied.
+  - A mirror pass starts at most four transfers per interval, so files much smaller than
+    the link moves in one interval copy at about two files per second at the default 2 s.
+  - A holder answers a byte request only after its own placement check, which can wait
+    `HELLO_TIMEOUT` (10 s) per peer, while the requester gives up after `FRAME_TIMEOUT`
+    (10 s). D146 makes that check cheap; the two timeouts still overlap.
+  - Playback (`LocalMediaStore::ready`) hashes the whole file and writes its row on every
+    play.
+  - One record a receiver refuses ends the whole sync round, so nothing else reaches that
+    core: an album of more than `MAX_TRACKS` tracks stopped every record in the throughput
+    harness (`tests/federation_media_throughput.rs`).
+
 - **Lane compaction (D120).** Every start that writes adds one lane: one more entry in
   every summary (about 150 bytes of JSON per lane with its digest, so a 1 MiB hello frame
   holds about 7,000 lanes across all members of an account) and one more version-vector clock on
@@ -541,6 +557,7 @@ Settled. Do not re-open without the user asking.
 | D143 | Finish signed releases and remove withdrawn copies even on cores that stopped holding media. Local playback, mirror verification, peer downloads and publication distinguish an I/O error from a completed hash mismatch. Retry unreadable files without releasing, quarantining or blaming the peer. | A transient read failure could destroy the last copy. A missing path can be filled again. Cost: an unreadable file can keep disk space and delay repair. Explicit withdrawals still remove copies. |
 | D144 | Only a completed digest mismatch rules out a ready preferred file during version selection. Share one census for local and remote files. Confirmations separate `unreadable` digests from verified ones. Unknown bytes prevent fallback but never prove coverage or authorize deletion. Recheck placement after transfer before replacing an older copy. | A chmod 000 original lost its retirement blocker when a peer held only the older version. Cost: a read error can delay fallback, and replacement can require another round of requests. Replies without `unreadable` cannot prove a complete census and count as missing. |
 | D145 | The 50 GiB provider-acquisition budget means provider downloads only. Acquisition eviction (`LocalMediaStore::evict`, run before each fidelity upgrade) counts and removes only Ready, unpinned, unretained `providerDownload` files, least recently played first; an evicted replicated download keeps its `released` row. `operatorImport` and `unknown` files are the user's own originals: they never count toward the budget, and no path removes their bytes (`MediaFileRecord::removable`, checked in `forget`, `delete`, `release` and `begin_release`; refused with `Irreplaceable`). Mirror copies stay outside the budget, under placement eviction (D112). Each eviction logs one line with the media file id, track id, provenance and bytes | Found 2026-12-21: eviction counted and removed every Ready, unpinned, non-mirror file, so a provider upgrade could delete operator imports, and with federation on an origin's replicated original with no holder check. Unzen sat at 49.97 GiB (43.37 GiB downloads, 6.59 GiB imports). A read-only audit of its database found 86 of the 298 files imported on 2026-11-25 gone (991,861,550 bytes); 77 of them, all lossy, still have the import's `retry` job and no local candidate. The log line makes a later audit independent of deleted rows. Cost: a Soulseek download may not be re-acquirable when its source peer is gone, so an evicted download can be lost for good; the user's imports can still fill the disk, since no budget limits them |
+| D146 | A confirmation answer (`sync::confirmation::answer`) checks held files through the mirror's verification cache (`MediaMirror::intact`), as local version selection already did: a file is hashed again only when its inode, change time, length or recorded digest changed. Before, every answer read and hashed every held file. `media` status counts the bytes read for these checks as `transfers.hashedBytes`. Only single-file checks call `matches_digest` directly in `federation/` (a guard test lists them). | Found 2026-12-22: unzen to asama copied at about 525 KiB/s with both cores CPU-bound. A plan with any stale offer asks every peer for a confirmation at the start of each mirror pass, after each transfer, and before each served request, so each copied file made the peer re-read its whole library. On aka (24 files of 64 MiB, 4 stale versions) it cut throughput from 100–107 to 51–72 MB/s, cost the origin 19–29 CPU seconds instead of 4 for 1.5 GiB, and kept both cores busy 3–4 CPU seconds per 20 idle seconds; after the fix: 103–105 MB/s, 4.3 CPU seconds, 0.1 idle. On a library of tens of GB one answer would outlast the 10 s request timeout (inferred, not measured). Cost: bit rot that leaves the metadata unchanged is not seen until the file changes or the core restarts. |
 
 ---
 

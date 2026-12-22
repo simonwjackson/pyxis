@@ -5,6 +5,7 @@ use super::{
     StreamEnd, HELLO_TIMEOUT, SYNC_ALPN,
 };
 use crate::db::store::AccountId;
+use crate::federation::media::MediaMirror;
 use crate::federation::records::Lane;
 use crate::media::{HeldFile, MediaFileStatus};
 use serde::{Deserialize, Serialize};
@@ -28,10 +29,10 @@ pub(crate) struct Evidence {
     pub missing: Vec<String>,
 }
 
-fn census(
-    files: Vec<HeldFile>,
-    verify: impl Fn(&HeldFile) -> std::io::Result<bool>,
-) -> (BTreeSet<String>, BTreeSet<String>) {
+/// The digests this core holds verified bytes for, and those it could not read. Every file goes
+/// through the mirror's verification cache: a file is hashed again only when its inode or
+/// change time moved, so a census costs a stat per file, not a read of every held byte.
+fn census(mirror: &MediaMirror, files: Vec<HeldFile>) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut verified = BTreeSet::new();
     let mut unreadable = BTreeSet::new();
     for file in files.into_iter().filter(|f| {
@@ -40,7 +41,7 @@ fn census(
             && (crate::federation::media::own_offer(f)
                 || matches!(f.provenance, crate::media::Provenance::Mirror { .. }))
     }) {
-        match verify(&file) {
+        match mirror.intact(&file) {
             Ok(true) => verified.insert(file.checksum),
             Ok(false) => continue,
             Err(_) => unreadable.insert(file.checksum),
@@ -68,9 +69,7 @@ pub(super) async fn answer(
             .ok_or("unknown account")?;
         let (digests, unreadable) = if let Some(mirror) = worker.mirror() {
             let files = mirror.media.held_files(&local).map_err(|e| e.to_string())?;
-            census(files, |file| {
-                crate::media::store::matches_digest(&file.absolute_path, &file.checksum, file.bytes)
-            })
+            census(mirror, files)
         } else {
             Default::default()
         };
@@ -192,7 +191,7 @@ impl Evidence {
         let Ok(files) = mirror.media.held_files(&local) else {
             return;
         };
-        let (local, mut unreadable) = census(files, |file| mirror.intact(file));
+        let (local, mut unreadable) = census(mirror, files);
         live.insert(engine.id(), local);
         if members.iter().all(|m| live.contains_key(&m.id)) {
             for reply in self.current.values() {
@@ -218,3 +217,7 @@ pub(crate) async fn placement(
         Evidence::default()
     }
 }
+
+#[cfg(test)]
+#[path = "confirmation_tests.rs"]
+mod tests;

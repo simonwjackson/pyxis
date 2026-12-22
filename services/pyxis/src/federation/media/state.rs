@@ -24,6 +24,8 @@ pub(crate) struct MirrorState {
     rejected: BTreeMap<(NodeId, String), (Instant, &'static str)>,
     served_bytes: u64,
     resumed_bytes: u64,
+    /// Bytes read to check held files against their digests (`MediaMirror::intact`).
+    hashed_bytes: u64,
     published: u64,
     refused: BTreeMap<&'static str, u64>,
     /// Versions that did not fit, with the bytes they were short by (D111).
@@ -132,6 +134,10 @@ impl MediaMirror {
         self.with(|s| s.served_bytes += bytes);
     }
 
+    pub(crate) fn note_hashed(&self, bytes: u64) {
+        self.with(|s| s.hashed_bytes += bytes);
+    }
+
     pub(crate) fn note_resumed(&self, from: u64) {
         self.with(|s| s.resumed_bytes += from);
     }
@@ -208,6 +214,7 @@ impl MediaMirror {
             status["transfers"] = json!({
                 "servedBytes": s.served_bytes,
                 "resumedFromBytes": s.resumed_bytes,
+                "hashedBytes": s.hashed_bytes,
                 "published": s.published,
                 "refused": s.refused,
                 "noSpace": s.no_space,

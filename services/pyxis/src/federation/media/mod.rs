@@ -69,7 +69,8 @@ pub struct MediaMirror {
 
 impl MediaMirror {
     /// A playable candidate can outlive a damaged mirror file. Hash on first use
-    /// and whenever its inode or change time changes, not on every pass.
+    /// and whenever its inode or change time changes, not on every pass or every
+    /// confirmation a peer asks for (D146).
     pub(crate) fn intact(&self, file: &HeldFile) -> std::io::Result<bool> {
         use std::os::unix::fs::MetadataExt;
         let meta = file.absolute_path.metadata()?;
@@ -84,6 +85,7 @@ impl MediaMirror {
         {
             return Ok(true);
         }
+        self.note_hashed(file.bytes);
         if !crate::media::store::matches_digest(&file.absolute_path, &file.checksum, file.bytes)? {
             return Ok(false);
         }

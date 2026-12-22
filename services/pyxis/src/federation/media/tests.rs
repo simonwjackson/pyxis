@@ -461,3 +461,39 @@ fn review_cached_single_version_never_authorizes_release() {
     let evidence = crate::federation::sync::confirmation::Evidence::default();
     assert!(!evidence.can_release(&p, &id, b.id()));
 }
+
+/// D146: held files are checked through `MediaMirror::intact`, which hashes a file again
+/// only when it changed on disk. A direct digest check over held files elsewhere reads the
+/// whole library on every call. Only these single-file checks call it directly: the cache
+/// itself, a peer stream's one file, and a finished partial before it is published.
+#[test]
+fn federation_checks_held_files_only_through_the_verification_cache() {
+    fn walk(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                found.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/federation");
+    let mut files = Vec::new();
+    walk(&root, &mut files);
+    let allowed = ["media/mod.rs", "media/peer.rs", "media/transfer.rs"];
+    let mut direct: Vec<String> = files
+        .iter()
+        .filter(|path| !path.to_string_lossy().ends_with("tests.rs"))
+        .filter(|path| {
+            let text = std::fs::read_to_string(path).unwrap();
+            text.contains("matches_digest(") || text.contains("store::checksum(")
+        })
+        .map(|path| {
+            let relative = path.strip_prefix(&root).unwrap();
+            relative.to_string_lossy().into_owned()
+        })
+        .collect();
+    direct.sort();
+    assert_eq!(direct, allowed, "check held files with MediaMirror::intact");
+}
