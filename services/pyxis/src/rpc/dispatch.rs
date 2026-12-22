@@ -100,6 +100,7 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
             account::auth_device_continue(state, auth, request)
         }
         RpcRequest::AuthDeviceRevoke(request) => account::auth_device_revoke(state, auth, request),
+        RpcRequest::AuthDeviceRename(request) => account::auth_device_rename(state, auth, request),
         RpcRequest::AccountSettingsGet(request) => {
             account::account_settings_get(state, auth, request)
         }

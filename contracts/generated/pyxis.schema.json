@@ -263,6 +263,22 @@
           "properties": {
             "_tag": {
               "type": "string",
+              "const": "auth.device.rename"
+            },
+            "payload": {
+              "$ref": "#/$defs/DeviceRenameRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
               "const": "session.retire"
             },
             "payload": {
@@ -1296,6 +1312,20 @@
       "additionalProperties": false,
       "required": [
         "deviceId"
+      ]
+    },
+    "DeviceRenameRequest": {
+      "description": "Rename the calling device. The name follows the device to every core of the account.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "1 to 80 characters after trimming.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
       ]
     },
     "SessionIdRequest": {
@@ -3376,6 +3406,22 @@
             },
             "outcome": {
               "$ref": "#/$defs/DeviceRevokeOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "auth.device.rename"
+            },
+            "outcome": {
+              "$ref": "#/$defs/DeviceRenameOutcome"
             }
           },
           "required": [
@@ -5601,6 +5647,71 @@
             "status": {
               "type": "string",
               "const": "unknown"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "DeviceRenameOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcDevice"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "invalid"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "The caller is an API token, not a device.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "notDevice"
             }
           },
           "required": [

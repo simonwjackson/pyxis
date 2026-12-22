@@ -67,6 +67,13 @@ without any token of its own:
 A code is single-use and expires. Redeeming a spent or expired code answers `invalidCode`
 or `expired`, never `ready`.
 
+A device renames itself with its own token. The name (1 to 80 characters after trimming)
+follows the device to every core of the account; an API token answers `notDevice`:
+
+```json
+{ "_tag": "auth.device.rename", "payload": { "name": "Kitchen phone" } }
+```
+
 ## Using a token
 
 Every non-public operation takes a bearer token:

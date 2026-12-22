@@ -35,6 +35,8 @@ pub enum RpcRequest {
     AuthDeviceContinue(DeviceContinueRequest),
     #[serde(rename = "auth.device.revoke")]
     AuthDeviceRevoke(DeviceRevokeRequest),
+    #[serde(rename = "auth.device.rename")]
+    AuthDeviceRename(DeviceRenameRequest),
     #[serde(rename = "session.retire")]
     SessionRetire(SessionIdRequest),
     #[serde(rename = "account.list")]
@@ -187,6 +189,8 @@ pub enum RpcResponse {
     AuthDeviceContinue(DeviceContinueOutcome),
     #[serde(rename = "auth.device.revoke")]
     AuthDeviceRevoke(DeviceRevokeOutcome),
+    #[serde(rename = "auth.device.rename")]
+    AuthDeviceRename(DeviceRenameOutcome),
     #[serde(rename = "session.retire")]
     SessionRetire(SessionRetireOutcome),
     #[serde(rename = "account.list")]
@@ -301,7 +305,7 @@ pub enum RpcResponse {
 }
 
 impl RpcRequest {
-    pub const KNOWN_TAGS: [&'static str; 67] = [
+    pub const KNOWN_TAGS: [&'static str; 68] = [
         "system.status.get",
         "auth.device.claim",
         "auth.device.pair",
@@ -316,6 +320,7 @@ impl RpcRequest {
         "library.albums.snapshot",
         "auth.device.continue",
         "auth.device.revoke",
+        "auth.device.rename",
         "session.retire",
         "account.list",
         "account.create",
@@ -391,6 +396,7 @@ impl RpcRequest {
             RpcRequest::LibraryAlbumsSnapshot(_) => "library.albums.snapshot",
             RpcRequest::AuthDeviceContinue(_) => "auth.device.continue",
             RpcRequest::AuthDeviceRevoke(_) => "auth.device.revoke",
+            RpcRequest::AuthDeviceRename(_) => "auth.device.rename",
             RpcRequest::SessionRetire(_) => "session.retire",
             RpcRequest::AccountList(_) => "account.list",
             RpcRequest::AccountCreate(_) => "account.create",
@@ -477,6 +483,8 @@ impl RpcRequest {
             RpcRequest::LibraryAlbumsSnapshot(_) => Some("library:read"),
             RpcRequest::AuthDeviceContinue(_) => None,
             RpcRequest::AuthDeviceRevoke(_) => Some("account:admin"),
+            // Only a device may rename itself; an API token gets `notDevice`.
+            RpcRequest::AuthDeviceRename(_) => Some("account:admin"),
             RpcRequest::SessionRetire(_) => Some("session:control"),
             RpcRequest::AccountList(_) | RpcRequest::PluginList(_) => Some("account:read"),
             RpcRequest::OutputTargetsList(_) => Some("session:read"),
@@ -542,7 +550,7 @@ impl RpcRequest {
 }
 
 impl RpcResponse {
-    pub const KNOWN_OPERATION_TAGS: [&'static str; 67] = RpcRequest::KNOWN_TAGS;
+    pub const KNOWN_OPERATION_TAGS: [&'static str; 68] = RpcRequest::KNOWN_TAGS;
 
     pub fn tag(&self) -> &'static str {
         match self {
@@ -560,6 +568,7 @@ impl RpcResponse {
             RpcResponse::LibraryAlbumsSnapshot(_) => "library.albums.snapshot",
             RpcResponse::AuthDeviceContinue(_) => "auth.device.continue",
             RpcResponse::AuthDeviceRevoke(_) => "auth.device.revoke",
+            RpcResponse::AuthDeviceRename(_) => "auth.device.rename",
             RpcResponse::SessionRetire(_) => "session.retire",
             RpcResponse::AccountList(_) => "account.list",
             RpcResponse::AccountCreate(_) => "account.create",

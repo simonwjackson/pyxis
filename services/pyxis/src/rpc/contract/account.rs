@@ -47,6 +47,26 @@ pub struct DevicePairRequest {
     pub code: String,
 }
 
+/// Rename the calling device. The name follows the device to every core of the account.
+#[typeshare]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeviceRenameRequest {
+    /// 1 to 80 characters after trimming.
+    pub name: String,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "status", content = "value", rename_all = "camelCase")]
+pub enum DeviceRenameOutcome {
+    Ready(RpcDevice),
+    Invalid(RpcFailure),
+    /// The caller is an API token, not a device.
+    NotDevice,
+    Unavailable(RpcFailure),
+}
+
 #[typeshare]
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

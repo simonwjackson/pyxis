@@ -4,7 +4,7 @@ use super::*;
 use crate::rpc::contract::{
     AccountCreateRequest, AccountSettingsSetRequest, ApiTokenCreateRequest, ApiTokenRevokeRequest,
     ConflictResolveRequest, DeviceClaimRequest, DeviceContinueRequest, DevicePairRequest,
-    DeviceRevokeRequest,
+    DeviceRenameRequest, DeviceRevokeRequest,
 };
 
 /// `system.status.get`.
@@ -156,6 +156,18 @@ pub(super) fn auth_device_revoke(
 ) -> RpcResponse {
     match auth {
         Some(auth) => devices::revoke_device(state, &auth, request),
+        None => auth_required(),
+    }
+}
+
+/// `auth.device.rename`.
+pub(super) fn auth_device_rename(
+    state: &AppState,
+    auth: Option<AuthContext>,
+    request: DeviceRenameRequest,
+) -> RpcResponse {
+    match auth {
+        Some(auth) => devices::rename_device(state, &auth, request),
         None => auth_required(),
     }
 }

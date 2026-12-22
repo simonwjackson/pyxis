@@ -113,6 +113,12 @@ export interface DevicePairRequest {
 	code: string;
 }
 
+/** Rename the calling device. The name follows the device to every core of the account. */
+export interface DeviceRenameRequest {
+	/** 1 to 80 characters after trimming. */
+	name: string;
+}
+
 export interface DeviceRevokeRequest {
 	deviceId: string;
 }
@@ -1373,6 +1379,13 @@ export type DevicePairOutcome =
 	| { status: "expired", value?: undefined }
 	| { status: "unavailable", value: RpcFailure };
 
+export type DeviceRenameOutcome =
+	| { status: "ready", value: RpcDevice }
+	| { status: "invalid", value: RpcFailure }
+	/** The caller is an API token, not a device. */
+	| { status: "notDevice", value?: undefined }
+	| { status: "unavailable", value: RpcFailure };
+
 export type DeviceRevokeOutcome =
 	/** The device's token stops working here, and on each peer when the fact arrives. */
 	| { status: "revoked", value?: undefined }
@@ -1489,6 +1502,7 @@ export type RpcRequest =
 	| { _tag: "library.albums.snapshot", payload: EmptyRequest }
 	| { _tag: "auth.device.continue", payload: DeviceContinueRequest }
 	| { _tag: "auth.device.revoke", payload: DeviceRevokeRequest }
+	| { _tag: "auth.device.rename", payload: DeviceRenameRequest }
 	| { _tag: "session.retire", payload: SessionIdRequest }
 	| { _tag: "account.list", payload: EmptyRequest }
 	| { _tag: "account.create", payload: AccountCreateRequest }
@@ -1558,6 +1572,7 @@ export type RpcResponse =
 	| { _tag: "library.albums.snapshot", outcome: LibrarySnapshotOutcome }
 	| { _tag: "auth.device.continue", outcome: DeviceContinueOutcome }
 	| { _tag: "auth.device.revoke", outcome: DeviceRevokeOutcome }
+	| { _tag: "auth.device.rename", outcome: DeviceRenameOutcome }
 	| { _tag: "session.retire", outcome: SessionRetireOutcome }
 	| { _tag: "account.list", outcome: AccountListOutcome }
 	| { _tag: "account.create", outcome: AccountCreateOutcome }

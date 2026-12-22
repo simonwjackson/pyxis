@@ -1,13 +1,41 @@
-//! `auth.device.continue` and `auth.device.revoke` (D59).
+//! `auth.device.continue`, `auth.device.revoke` (D59) and `auth.device.rename`.
 
 use super::{account_failure, rpc_grant};
 use crate::accounts::continuation::ContinueOutcome;
-use crate::accounts::AuthContext;
+use crate::accounts::{AuthContext, Principal, RenameOutcome};
 use crate::api::AppState;
 use crate::rpc::contract::RpcResponse;
 use crate::rpc::contract::{
-    DeviceContinueOutcome, DeviceContinueRequest, DeviceRevokeOutcome, DeviceRevokeRequest,
+    DeviceContinueOutcome, DeviceContinueRequest, DeviceRenameOutcome, DeviceRenameRequest,
+    DeviceRevokeOutcome, DeviceRevokeRequest, RpcDevice, RpcFailure,
 };
+
+const MAX_DEVICE_NAME_CHARS: usize = 80;
+
+pub(super) fn rename_device(
+    state: &AppState,
+    auth: &AuthContext,
+    request: DeviceRenameRequest,
+) -> RpcResponse {
+    let Principal::Device { id } = &auth.principal else {
+        return RpcResponse::AuthDeviceRename(DeviceRenameOutcome::NotDevice);
+    };
+    let name = request.name.trim();
+    if name.is_empty() || name.chars().count() > MAX_DEVICE_NAME_CHARS {
+        return RpcResponse::AuthDeviceRename(DeviceRenameOutcome::Invalid(RpcFailure::permanent(
+            "device.invalidName",
+            format!("a device name has 1 to {MAX_DEVICE_NAME_CHARS} characters"),
+        )));
+    }
+    RpcResponse::AuthDeviceRename(match state.accounts.rename_device(auth, id, name) {
+        Ok(RenameOutcome::Renamed) => DeviceRenameOutcome::Ready(RpcDevice {
+            id: id.clone(),
+            name: name.into(),
+        }),
+        Ok(RenameOutcome::Unknown) => DeviceRenameOutcome::NotDevice,
+        Err(error) => DeviceRenameOutcome::Unavailable(account_failure(error)),
+    })
+}
 
 pub(super) fn continue_device(state: &AppState, request: DeviceContinueRequest) -> RpcResponse {
     let outcome = match state.accounts.continue_device(

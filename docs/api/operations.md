@@ -14,6 +14,7 @@ Read [README.md](README.md) first for the envelope rules, and
 | `auth.device.claim` | public | `ready`, `pairingRequired`, `unavailable` |
 | `auth.device.pair` | public | `ready`, `invalidCode`, `expired`, `unavailable` |
 | `auth.pairing.create` | `account:admin` | `ready`, `unavailable` |
+| `auth.device.rename` | device token | `ready`, `invalid`, `notDevice`, `unavailable` |
 | `auth.token.create` | `account:admin` | `ready`, `invalidScope`, `unavailable` |
 | `auth.token.revoke` | `account:admin` | `succeeded`, `unknown`, `unavailable` |
 | `account.list` | `account:read` | `ready`, `unavailable` |
@@ -107,7 +108,10 @@ A failed confirmation attempts an ownership-checked rollback. Rollback failure i
 
 ## Source paging
 
-`source.search.run {query, limit?}` searches all live sources. A source that has more
+`source.search.run {query, limit?, deadlineMs?}` searches all live sources, each on its
+own. Past `deadlineMs` (default 12000, 1000 to 60000) a source is asked for no more kinds,
+and each kind it did not reach is a retryable `source.searchDeadline` in `failures`. A
+kind already asked still finishes. A source that has more
 results for a kind contributes a `{pluginId, kind, cursor}` descriptor to `pages`.
 Send one descriptor as `page` with the same query to read just that source and kind.
 No descriptor means the source offered no continuation for that kind.

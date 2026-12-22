@@ -9,6 +9,8 @@ pub mod pairing;
 pub mod settings;
 pub mod tokens;
 
+pub use continuation::RenameOutcome;
+
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};

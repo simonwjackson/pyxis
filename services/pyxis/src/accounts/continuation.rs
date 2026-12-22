@@ -31,6 +31,13 @@ pub enum ContinueOutcome {
     AlreadyContinued,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenameOutcome {
+    Renamed,
+    /// This core holds no device row with that id for the account.
+    Unknown,
+}
+
 pub fn device_key(device_id: &str) -> String {
     format!("{DEVICE_PREFIX}{device_id}")
 }
@@ -145,6 +152,44 @@ impl Accounts {
             },
             bearer_token: issued.bearer,
         }))
+    }
+
+    /// Rename a device of the caller's account. The local row and the replicated fact
+    /// change in one commit, so every core of the account learns the new name.
+    pub fn rename_device(
+        &self,
+        auth: &AuthContext,
+        device_id: &str,
+        name: &str,
+    ) -> Result<RenameOutcome, AccountError> {
+        let account = &auth.account_id;
+        let _replica = self.replica.lock();
+        let Some(mut record) =
+            self.store
+                .get::<DeviceRecord>(schema::DEVICES, account, device_id)?
+        else {
+            return Ok(RenameOutcome::Unknown);
+        };
+        let fact = self
+            .replica
+            .base(account, &device_key(device_id))?
+            .and_then(|value| serde_json::from_slice::<DeviceFact>(&value).ok())
+            .unwrap_or_else(|| fresh(&record.name));
+        if record.name == name && fact.name == name {
+            return Ok(RenameOutcome::Renamed);
+        }
+        record.name = name.into();
+        record.revision += 1;
+        record.updated_by = auth.principal_id().into();
+        record.updated_at = now();
+        let renamed = DeviceFact {
+            name: name.into(),
+            ..fact
+        };
+        let mut writes = vec![Store::write(schema::DEVICES, device_id, &record)?];
+        writes.extend(self.capture_device(account, device_id, &renamed, auth.principal_id())?);
+        self.store.put_mixed_batch(account, &writes)?;
+        Ok(RenameOutcome::Renamed)
     }
 
     /// Revoke a device of the caller's account on every core: its local token stops
