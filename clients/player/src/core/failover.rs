@@ -191,3 +191,7 @@ impl Client {
 #[cfg(test)]
 #[path = "failover_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "failover_live_tests.rs"]
+mod live_tests;
