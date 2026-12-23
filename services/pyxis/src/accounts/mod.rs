@@ -6,6 +6,7 @@
 
 pub mod continuation;
 pub mod pairing;
+pub mod peers;
 pub mod settings;
 pub mod tokens;
 
@@ -170,6 +171,8 @@ pub struct Accounts {
     pairings: PairingRegistry,
     /// Basis capture for the account settings register (D54, D57).
     replica: crate::replica::Replica,
+    /// Device verifiers other cores of the account published (D152).
+    peers: peers::PeerSlot,
 }
 
 impl Accounts {
@@ -187,6 +190,7 @@ impl Accounts {
             settings_mutation: Default::default(),
             pairings: PairingRegistry::standard(),
             replica,
+            peers: Default::default(),
         };
         accounts.ensure_default()?;
         Ok(accounts)
@@ -352,7 +356,7 @@ impl Accounts {
                     }
                 }
             }
-            return Ok(None);
+            return self.peer_device(bearer);
         }
 
         if bearer.starts_with(TokenKind::Api.prefix()) {

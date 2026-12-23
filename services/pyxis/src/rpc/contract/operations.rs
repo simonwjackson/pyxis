@@ -27,6 +27,8 @@ pub enum RpcRequest {
     AccountSettingsSet(AccountSettingsSetRequest),
     #[serde(rename = "account.conflicts.list")]
     AccountConflictsList(EmptyRequest),
+    #[serde(rename = "account.cores.list")]
+    AccountCoresList(EmptyRequest),
     #[serde(rename = "account.conflict.resolve")]
     AccountConflictResolve(ConflictResolveRequest),
     #[serde(rename = "library.albums.snapshot")]
@@ -181,6 +183,8 @@ pub enum RpcResponse {
     AccountSettingsSet(AccountSettingsSetOutcome),
     #[serde(rename = "account.conflicts.list")]
     AccountConflictsList(ConflictsListOutcome),
+    #[serde(rename = "account.cores.list")]
+    AccountCoresList(AccountCoresListOutcome),
     #[serde(rename = "account.conflict.resolve")]
     AccountConflictResolve(ConflictResolveOutcome),
     #[serde(rename = "library.albums.snapshot")]
@@ -305,7 +309,7 @@ pub enum RpcResponse {
 }
 
 impl RpcRequest {
-    pub const KNOWN_TAGS: [&'static str; 68] = [
+    pub const KNOWN_TAGS: [&'static str; 69] = [
         "system.status.get",
         "auth.device.claim",
         "auth.device.pair",
@@ -316,6 +320,7 @@ impl RpcRequest {
         "account.settings.get",
         "account.settings.set",
         "account.conflicts.list",
+        "account.cores.list",
         "account.conflict.resolve",
         "library.albums.snapshot",
         "auth.device.continue",
@@ -392,6 +397,7 @@ impl RpcRequest {
             RpcRequest::AccountSettingsGet(_) => "account.settings.get",
             RpcRequest::AccountSettingsSet(_) => "account.settings.set",
             RpcRequest::AccountConflictsList(_) => "account.conflicts.list",
+            RpcRequest::AccountCoresList(_) => "account.cores.list",
             RpcRequest::AccountConflictResolve(_) => "account.conflict.resolve",
             RpcRequest::LibraryAlbumsSnapshot(_) => "library.albums.snapshot",
             RpcRequest::AuthDeviceContinue(_) => "auth.device.continue",
@@ -479,6 +485,7 @@ impl RpcRequest {
             RpcRequest::AccountSettingsGet(_) => Some("account:read"),
             RpcRequest::AccountSettingsSet(_) => Some("account:admin"),
             RpcRequest::AccountConflictsList(_) => Some("account:read"),
+            RpcRequest::AccountCoresList(_) => Some("account:read"),
             RpcRequest::AccountConflictResolve(_) => Some("account:admin"),
             RpcRequest::LibraryAlbumsSnapshot(_) => Some("library:read"),
             RpcRequest::AuthDeviceContinue(_) => None,
@@ -550,7 +557,7 @@ impl RpcRequest {
 }
 
 impl RpcResponse {
-    pub const KNOWN_OPERATION_TAGS: [&'static str; 68] = RpcRequest::KNOWN_TAGS;
+    pub const KNOWN_OPERATION_TAGS: [&'static str; 69] = RpcRequest::KNOWN_TAGS;
 
     pub fn tag(&self) -> &'static str {
         match self {
@@ -564,6 +571,7 @@ impl RpcResponse {
             RpcResponse::AccountSettingsGet(_) => "account.settings.get",
             RpcResponse::AccountSettingsSet(_) => "account.settings.set",
             RpcResponse::AccountConflictsList(_) => "account.conflicts.list",
+            RpcResponse::AccountCoresList(_) => "account.cores.list",
             RpcResponse::AccountConflictResolve(_) => "account.conflict.resolve",
             RpcResponse::LibraryAlbumsSnapshot(_) => "library.albums.snapshot",
             RpcResponse::AuthDeviceContinue(_) => "auth.device.continue",

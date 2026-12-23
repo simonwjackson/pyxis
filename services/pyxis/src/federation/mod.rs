@@ -14,6 +14,7 @@
 //! - [`state`]: the crash-safe federation state file.
 //! - [`domain`]: the [`domain::Domain`] trait a replicated domain implements.
 //! - [`listen_domain`]: the first domain, the listen journal.
+//! - [`access_domain`]: which cores serve an account, and the device verifiers they issued.
 //! - [`session_domain`]: playback sessions: host summaries and handoff across cores.
 //! - [`media`]: the media mirror: signed manifests and the byte channel (M20).
 //! - [`engine`]: the background loop: export, rounds, joins, projection.
@@ -26,6 +27,7 @@
 //! Threading: the engine runs on the server's Tokio runtime. Disk commits and ProseQL work
 //! run on the blocking pool. No lock is held across a network await.
 
+pub mod access_domain;
 pub mod config;
 pub mod control;
 pub mod domain;

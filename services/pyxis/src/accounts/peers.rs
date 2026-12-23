@@ -1,0 +1,74 @@
+//! Device tokens that another core of the account issued (D152).
+//!
+//! Every core publishes, for each device it issued a token to, the token's BLAKE3 hash
+//! (its verifier) in the federation `access` domain. A core that does not hold the device
+//! locally asks those verifiers when a device token matches no local row. The answer is
+//! a principal only while the device's replicated fact (D59) exists here and is not
+//! revoked, so a revocation on any core stops the token on every core that holds it.
+//!
+//! This module defines the question; the federation engine answers it. `accounts` stays
+//! below `federation`: the engine is attached at the composition root.
+
+use std::sync::{Arc, OnceLock};
+
+use super::continuation::device_key;
+use super::{AccountError, Accounts, AuthContext, Principal};
+use crate::db::store::AccountId;
+use crate::library::rows::DeviceFact;
+
+/// A device another member core issued a token to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerDevice {
+    /// The local account the federated account is bound to on this core.
+    pub account: String,
+    pub device: String,
+}
+
+/// Verifiers that other cores of an account published.
+pub trait PeerCredentials: Send + Sync {
+    /// The device whose published verifier equals `token_hash`, if a current member
+    /// published one.
+    fn device(&self, token_hash: &str) -> Option<PeerDevice>;
+}
+
+/// Where the verifiers appear once federation opens. Shared by every clone of
+/// [`Accounts`].
+pub(super) type PeerSlot = Arc<OnceLock<Arc<dyn PeerCredentials>>>;
+
+impl Accounts {
+    /// Accept device tokens other cores issued, through `peers`. The first call wins.
+    pub fn attach_peers(&self, peers: Arc<dyn PeerCredentials>) {
+        let _ = self.peers.set(peers);
+    }
+
+    /// The principal of a device token another core issued, or `None`.
+    pub(super) fn peer_device(&self, bearer: &str) -> Result<Option<AuthContext>, AccountError> {
+        let Some(peers) = self.peers.get() else {
+            return Ok(None);
+        };
+        let Some(found) = peers.device(&super::tokens::hash(bearer)) else {
+            return Ok(None);
+        };
+        let account = AccountId::new(&found.account);
+        let fact = self
+            .replica
+            .base(&account, &device_key(&found.device))?
+            .and_then(|value| serde_json::from_slice::<DeviceFact>(&value).ok());
+        // Fail closed: a verifier without its device fact, or for a revoked device, is no
+        // principal.
+        if fact.is_none_or(|f| f.revoked_at.is_some()) {
+            return Ok(None);
+        }
+        if self
+            .store
+            .get_account::<super::Account>(&found.account)?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        Ok(Some(AuthContext {
+            account_id: account,
+            principal: Principal::Device { id: found.device },
+        }))
+    }
+}

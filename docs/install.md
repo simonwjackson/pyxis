@@ -46,6 +46,20 @@ Plugin credentials are encrypted with XChaCha20-Poly1305. The owner-only
 `credentials.key` file is required to decrypt them. Back up the whole state directory, not
 only the ProseQL source file.
 
+## The API URL clients use
+
+Clients learn every core of an account through `account.cores.list`. Each core names one
+API base URL there. Set it where the core starts, when clients reach it through another
+name, such as a tailnet sidecar or a reverse proxy:
+
+```sh
+export PYXIS_API_URL=https://pyxis.example.ts.net
+```
+
+It must be an http or https origin, with no path. Unset, the core names its bind address;
+with the default loopback bind that is `http://127.0.0.1:4488`, which only a client on the
+same host can use. An invalid value logs a warning, and the core names its bind address.
+
 ## Browser apps on another origin
 
 By default only pages on Pyxis's own origin can use it from a browser. To let a web app on

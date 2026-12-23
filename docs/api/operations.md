@@ -21,6 +21,7 @@ Read [README.md](README.md) first for the envelope rules, and
 | `account.create` | `account:admin` | `ready`, `nameTaken`, `unavailable` |
 | `account.settings.get` | `account:read` | `ready`, `unavailable` |
 | `account.settings.set` | `account:admin` | `ready`, `conflict`, `invalid`, `unavailable` |
+| `account.cores.list` | `account:read` | `ready`, `unavailable` |
 | `plugin.list` | `account:read` | `ready`, `unavailable` |
 | `output.targets.list` | `session:read` | `ready`, `unavailable` |
 | `output.session.create` | `session:control` | `ready`, `unknownTarget`, `unavailable` |
@@ -230,6 +231,16 @@ the core runs with zero plugins installed, so a client must ask rather than assu
 
 `configured` says whether the plugin has account-scoped credentials. A source plugin can be
 `live` and unconfigured, which is exactly the state before someone enters a password.
+
+## Cores of the account
+
+`account.cores.list` names every core that serves the caller's account: the answering core
+first (`thisCore: true`), then every current member of its federation, each with `nodeId`,
+`label` and `apiUrl` (D151). A client that reaches one core learns all of them, so it can
+switch to another core when one goes away. `apiUrl` is the origin the core advertises
+(`PYXIS_API_URL`); a loopback URL such as `http://127.0.0.1:4488` works only on that
+core's own host. A device token works on every core of the account (D152), so the client
+keeps one token.
 
 ## Library
 

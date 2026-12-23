@@ -142,8 +142,12 @@ async fn main() -> anyhow::Result<()> {
         port = settings.port,
         state_dir = %settings.state_dir.display(),
         allowed_origins = ?settings.allowed_origins.iter().collect::<Vec<_>>(),
+        api_url = %settings.api_url,
         "pyxis starting"
     );
+    if let Some(warning) = &settings.api_url_warning {
+        tracing::warn!(%warning, api_url = %settings.api_url, "advertising the bind address instead");
+    }
 
     let plugins = PluginHost::discover(
         &settings.state_dir.join("plugins"),
@@ -151,11 +155,15 @@ async fn main() -> anyhow::Result<()> {
         HostPolicy::default(),
     )?;
     let state = AppState::open_with_plugins(store.clone(), plugins)?
-        .with_allowed_origins(settings.allowed_origins.clone());
+        .with_allowed_origins(settings.allowed_origins.clone())
+        .with_api_url(settings.api_url.clone());
     // Opt-in (D41). Starts in the background; serving never waits for it.
     let federation = match FederationConfig::from_env(&ProcessEnv) {
-        Ok(Some(config)) => Some(Federation::start(
-            config,
+        Ok(Some(mut config)) => Some(Federation::start(
+            {
+                config.api_url = settings.api_url.clone();
+                config
+            },
             store.clone(),
             state.listen.clone(),
             state.library.clone(),

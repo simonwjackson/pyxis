@@ -213,3 +213,32 @@ pub enum CommandOutcome {
     Unknown,
     Unavailable(RpcFailure),
 }
+
+/// One core that serves the caller's account (D151): this core, and with federation every
+/// current member of the account's federation.
+#[typeshare]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RpcAccountCore {
+    /// The core's federation node id. Absent while federation is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    /// The label the core was admitted with; `This core` without federation.
+    pub label: String,
+    /// The API base URL (an http or https origin) the core advertises. A loopback URL
+    /// (`http://127.0.0.1:4488`) works only for a client on the same host. Absent until
+    /// the core's own record arrives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_url: Option<String>,
+    /// True for the core that answered.
+    pub this_core: bool,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "status", content = "value", rename_all = "camelCase")]
+pub enum AccountCoresListOutcome {
+    /// This core first. The list holds every member: there is no limit.
+    Ready(Vec<RpcAccountCore>),
+    Unavailable(RpcFailure),
+}

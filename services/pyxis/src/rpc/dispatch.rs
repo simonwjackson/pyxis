@@ -5,6 +5,7 @@
 //! operation tag. Domain failures become operation outcomes rather than framework errors.
 
 mod conflicts;
+mod cores;
 mod devices;
 mod formats;
 mod peer_sessions;
@@ -90,6 +91,7 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
         RpcRequest::AccountConflictsList(request) => {
             account::account_conflicts_list(state, auth, request)
         }
+        RpcRequest::AccountCoresList(request) => cores::list(state, auth, request),
         RpcRequest::AccountConflictResolve(request) => {
             account::account_conflict_resolve(state, auth, request)
         }

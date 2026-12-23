@@ -473,6 +473,25 @@ export interface RpcAccount {
 	createdAt: string;
 }
 
+/**
+ * One core that serves the caller's account (D151): this core, and with federation every
+ * current member of the account's federation.
+ */
+export interface RpcAccountCore {
+	/** The core's federation node id. Absent while federation is off. */
+	nodeId?: string;
+	/** The label the core was admitted with; `This core` without federation. */
+	label: string;
+	/**
+	 * The API base URL (an http or https origin) the core advertises. A loopback URL
+	 * (`http://127.0.0.1:4488`) works only for a client on the same host. Absent until
+	 * the core's own record arrives.
+	 */
+	apiUrl?: string;
+	/** True for the core that answered. */
+	thisCore: boolean;
+}
+
 export interface RpcAccountSettings {
 	revision: number;
 	sourcePriority: string[];
@@ -1297,6 +1316,11 @@ export interface VolumeSetCommand {
 	volume: number;
 }
 
+export type AccountCoresListOutcome =
+	/** This core first. The list holds every member: there is no limit. */
+	| { status: "ready", value: RpcAccountCore[] }
+	| { status: "unavailable", value: RpcFailure };
+
 export type AccountCreateOutcome =
 	| { status: "ready", value: RpcAuthGrant }
 	| { status: "nameTaken", value?: undefined }
@@ -1509,6 +1533,7 @@ export type RpcRequest =
 	| { _tag: "account.settings.get", payload: EmptyRequest }
 	| { _tag: "account.settings.set", payload: AccountSettingsSetRequest }
 	| { _tag: "account.conflicts.list", payload: EmptyRequest }
+	| { _tag: "account.cores.list", payload: EmptyRequest }
 	| { _tag: "account.conflict.resolve", payload: ConflictResolveRequest }
 	| { _tag: "library.albums.snapshot", payload: EmptyRequest }
 	| { _tag: "auth.device.continue", payload: DeviceContinueRequest }
@@ -1579,6 +1604,7 @@ export type RpcResponse =
 	| { _tag: "account.settings.get", outcome: AccountSettingsGetOutcome }
 	| { _tag: "account.settings.set", outcome: AccountSettingsSetOutcome }
 	| { _tag: "account.conflicts.list", outcome: ConflictsListOutcome }
+	| { _tag: "account.cores.list", outcome: AccountCoresListOutcome }
 	| { _tag: "account.conflict.resolve", outcome: ConflictResolveOutcome }
 	| { _tag: "library.albums.snapshot", outcome: LibrarySnapshotOutcome }
 	| { _tag: "auth.device.continue", outcome: DeviceContinueOutcome }

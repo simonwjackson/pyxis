@@ -45,6 +45,9 @@ pub struct FederationConfig {
     pub pause_file: Option<std::path::PathBuf>,
     /// Media mirror settings (M20).
     pub media: super::media::config::MediaConfig,
+    /// The API base URL this core advertises to the account (`Settings::api_url`, D151).
+    /// Empty: nothing is advertised. The server sets it from its settings.
+    pub api_url: String,
 }
 
 pub const MAX_INVITE_LIFETIME: Duration = Duration::from_secs(600);
@@ -118,6 +121,7 @@ impl FederationConfig {
             replay_all,
             pause_file,
             media: super::media::config::MediaConfig::from_env(env)?,
+            api_url: String::new(),
         }))
     }
 }

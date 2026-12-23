@@ -17,6 +17,7 @@ use crate::listen::ListenLog;
 use crate::media::Media;
 use crate::sessions::{SessionEvents, Sessions};
 
+use super::access_domain::AccessDomain;
 use super::config::FederationConfig;
 use super::domain::{alternative_id, Domain, Export, Head, Projection};
 use super::identity::NodeKey;
@@ -168,12 +169,14 @@ impl Engine {
         // A domain that names this core (the library's own-ancestor fold, the session
         // host) needs the node id, which exists once the key is loaded.
         let held = sessions.clone();
+        let (access_store, api_url) = (store.clone(), config.api_url.clone());
         let domains = move |me: NodeId| -> Vec<Arc<dyn Domain>> {
             registered.set_node(me);
             let mut domains: Vec<Arc<dyn Domain>> = vec![
                 Arc::new(ListenDomain::new(listen)),
                 Arc::new(LibraryDomain::new(library, me).with_events(events.library)),
                 registered,
+                Arc::new(AccessDomain::new(access_store, me, api_url)),
             ];
             match SessionDomain::new(sessions, me, events.sessions) {
                 Ok(domain) => domains.push(Arc::new(domain)),

@@ -25,6 +25,12 @@ pub struct Settings {
     /// Exact browser origins, besides the core's own, that may call `/rpc`, read
     /// `/stream/:trackId` and open `/realtime`. Empty by default.
     pub allowed_origins: AllowedOrigins,
+    /// The API base URL this core advertises to its account's clients (`account.cores.list`):
+    /// `PYXIS_API_URL` when it is a valid http(s) origin, else this core's own bind address,
+    /// which only a client on this host can use when it is loopback.
+    pub api_url: String,
+    /// Why `PYXIS_API_URL` was not used, when it was set and invalid.
+    pub api_url_warning: Option<String>,
 }
 
 impl Settings {
@@ -38,13 +44,55 @@ impl Settings {
         allowed_origins: Option<AllowedOrigins>,
         env: &impl EnvSource,
     ) -> Self {
+        let host = host.unwrap_or(DEFAULT_HOST);
+        let port = port.unwrap_or(DEFAULT_PORT);
+        let (api_url, api_url_warning) = match env.get("PYXIS_API_URL") {
+            Some(value) if !value.trim().is_empty() => match api_origin(&value) {
+                Ok(origin) => (origin, None),
+                Err(reason) => (bind_url(host, port), Some(reason)),
+            },
+            _ => (bind_url(host, port), None),
+        };
         Settings {
-            host: host.unwrap_or(DEFAULT_HOST),
-            port: port.unwrap_or(DEFAULT_PORT),
+            host,
+            port,
             state_dir: state_dir.unwrap_or_else(|| default_state_dir(env)),
             web_root,
             allowed_origins: allowed_origins.unwrap_or_default(),
+            api_url,
+            api_url_warning,
         }
+    }
+}
+
+/// The origin of an advertised API URL: http or https, no credentials, path, query or
+/// fragment. Clients append `/rpc`, `/stream` and `/realtime` to it.
+pub fn api_origin(value: &str) -> Result<String, String> {
+    let invalid = |why: &str| format!("PYXIS_API_URL '{value}' {why}");
+    let url = reqwest::Url::parse(value.trim()).map_err(|_| invalid("is not a URL"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(invalid("must use http or https"));
+    }
+    if url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(invalid("must be an origin, such as https://pyxis.example"));
+    }
+    Ok(url.origin().ascii_serialization())
+}
+
+/// The URL of the bind address. An unspecified bind (all interfaces) advertises loopback:
+/// the core cannot know which of its addresses a client can reach.
+fn bind_url(host: IpAddr, port: u16) -> String {
+    match host {
+        IpAddr::V4(v4) if v4.is_unspecified() => format!("http://127.0.0.1:{port}"),
+        IpAddr::V6(v6) if v6.is_unspecified() => format!("http://[::1]:{port}"),
+        IpAddr::V4(v4) => format!("http://{v4}:{port}"),
+        IpAddr::V6(v6) => format!("http://[{v6}]:{port}"),
     }
 }
 
@@ -131,6 +179,32 @@ mod tests {
         assert_eq!(settings.state_dir, PathBuf::from("/tmp/pyxis"));
         assert_eq!(settings.web_root, Some(PathBuf::from("/tmp/web")));
         assert!(settings.allowed_origins.contains("https://vela.example"));
+    }
+
+    #[test]
+    fn the_advertised_api_url_is_the_configured_origin_else_the_bind_address() {
+        let resolve = |host: Option<IpAddr>, env: &[(&str, &str)]| {
+            Settings::resolve(host, Some(4488), None, None, None, &MapEnv::new(env))
+        };
+        let tailnet = resolve(
+            None,
+            &[("PYXIS_API_URL", "https://pyxis.hummingbird-lake.ts.net/")],
+        );
+        assert_eq!(tailnet.api_url, "https://pyxis.hummingbird-lake.ts.net");
+        assert_eq!(tailnet.api_url_warning, None);
+
+        let loopback = resolve(None, &[]);
+        assert_eq!(loopback.api_url, "http://127.0.0.1:4488");
+        let all = resolve(Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED)), &[]);
+        assert_eq!(all.api_url, "http://127.0.0.1:4488");
+        let lan = resolve(Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 5))), &[]);
+        assert_eq!(lan.api_url, "http://192.168.1.5:4488");
+
+        for bad in ["ftp://x", "https://x/rpc", "https://u:p@x", "not a url"] {
+            let settings = resolve(None, &[("PYXIS_API_URL", bad)]);
+            assert_eq!(settings.api_url, "http://127.0.0.1:4488", "{bad}");
+            assert!(settings.api_url_warning.is_some(), "{bad}");
+        }
     }
 
     #[test]

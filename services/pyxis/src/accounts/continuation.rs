@@ -164,17 +164,34 @@ impl Accounts {
     ) -> Result<RenameOutcome, AccountError> {
         let account = &auth.account_id;
         let _replica = self.replica.lock();
+        let base = self
+            .replica
+            .base(account, &device_key(device_id))?
+            .and_then(|value| serde_json::from_slice::<DeviceFact>(&value).ok());
         let Some(mut record) =
             self.store
                 .get::<DeviceRecord>(schema::DEVICES, account, device_id)?
         else {
-            return Ok(RenameOutcome::Unknown);
+            // A device another core issued its token (D152): only the replicated name.
+            return match base {
+                Some(fact) if fact.revoked_at.is_none() => {
+                    let renamed = DeviceFact {
+                        name: name.into(),
+                        ..fact
+                    };
+                    let writes: Vec<StoreWrite> = self
+                        .capture_device(account, device_id, &renamed, auth.principal_id())?
+                        .into_iter()
+                        .collect();
+                    if !writes.is_empty() {
+                        self.store.put_mixed_batch(account, &writes)?;
+                    }
+                    Ok(RenameOutcome::Renamed)
+                }
+                _ => Ok(RenameOutcome::Unknown),
+            };
         };
-        let fact = self
-            .replica
-            .base(account, &device_key(device_id))?
-            .and_then(|value| serde_json::from_slice::<DeviceFact>(&value).ok())
-            .unwrap_or_else(|| fresh(&record.name));
+        let fact = base.unwrap_or_else(|| fresh(&record.name));
         if record.name == name && fact.name == name {
             return Ok(RenameOutcome::Renamed);
         }
@@ -238,6 +255,19 @@ pub(crate) fn local_values(
         .list::<DeviceRecord>(schema::DEVICES, account)?
         .into_iter()
         .map(|r| (device_key(&r.id), rows::bytes(&fresh(&r.name))))
+        .collect())
+}
+
+/// `(device id, token hash)` of every device this core issued a token to, for the
+/// verifiers the federation `access` domain publishes (D152).
+pub(crate) fn local_verifiers(
+    store: &Store,
+    account: &AccountId,
+) -> Result<Vec<(String, String)>, StoreError> {
+    Ok(store
+        .list::<DeviceRecord>(schema::DEVICES, account)?
+        .into_iter()
+        .map(|r| (r.id, r.token_hash))
         .collect())
 }
 

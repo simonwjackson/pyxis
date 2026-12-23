@@ -92,6 +92,7 @@ Never replicated, never sent to a peer, never copied when a core is retired.
 | `stations` | `library` | 2 |
 | `sessions` (summaries, tombstones and handoff records; views on peers) | `sessions` | 3, built |
 | permitted media bytes | `media` mirror | M20, built |
+| which cores serve the account (API URL) and device token verifiers | `access` | built (D151, D152) |
 
 ## Authority per collection
 
@@ -131,6 +132,21 @@ the merge rule; the deletion rule; how a conflict is read; the recovery path.
   `chosen` row and journal reads show the chosen payload; a core that lacks it appends
   the chosen payload once. The count for the id stays one. Evidence rows stay, settled.
   Two concurrent resolutions with different choices are a listed conflict.
+
+**`access`** (no collection: the engine holds the records, D151, D152)
+- Writer: each core, for itself only (`authorize` refuses a key that names another
+  core). Keys `core/<node id>` (`{"apiUrl"}`, the origin the core advertises:
+  `PYXIS_API_URL`, else its bind address) and `device/<device id>/<node id>`
+  (`{"verifier"}`, the BLAKE3 hash of the device token that core issued). Exported with
+  `OwnLatest`, on every export pass.
+- Merge: none needed; one writer per key. Readers take the authorized heads.
+- Deletion: none. A revoked device keeps its verifier records; the library `device/<id>`
+  fact (revocation wins, D59) makes every core refuse it.
+- Use: `account.cores.list` joins `core/*` with membership. A device token that matches no
+  local row is accepted when a current member published its verifier and the device fact
+  is present and unrevoked here (`accounts::peers`). Fail closed otherwise.
+- A domain of its own so a core that predates it stores the records without a validator
+  and ignores them; new keys in `library` would stop its sync (unknown key).
 
 ### Local-only collections
 
@@ -613,10 +629,11 @@ Evidence a federation stage must respect, and what stage 2 changed (D59):
 | `listen.events.append` | local principal, own device events only | exported after commit |
 | `listen.journal.list`, `listen.history.list` | local principal | reads local projection, never waits for peers |
 | `auth.device.claim` | anyone while one account exists | refused for a bound or joining account (guard) |
-| `auth.device.pair`, `auth.pairing.create`, `auth.token.*` | local | local only |
+| `auth.device.pair`, `auth.pairing.create`, `auth.token.*` | local | device tokens: verifier published in `access`, accepted by every member (D152); API tokens and pairing codes: local only |
 | `auth.device.continue` | a pairing code issued on this core | local token for a replicated, unrevoked device of the account, once (D59) |
 | `auth.device.revoke` | local principal (`account:admin`) | deletes the local token and replicates the revocation (D59) |
 | `account.create`, `account.list`, `account.settings.*` | local | settings account scope in stage 2 |
+| `account.cores.list` | local principal (`account:read`) | this core first, then every current member with the API URL it advertises (D151) |
 | `account.conflicts.list`, `account.conflict.resolve` | local principal (`account:read`, `account:admin`) | read the engine's open conflicts for the caller's binding plus local listen evidence, and every write a removal cut that this core does not show (`postRemoval`, D103); resolve through `Engine::resolve` (D59) |
 | `library.albums.snapshot` | local principal (`library:read`) | every album plus every `libraryRetired` tombstone; clients delete only what it names (D59) |
 | `library.*` writes | local principal | register edits with captured basis (D54), exported after commit |

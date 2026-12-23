@@ -199,6 +199,22 @@
           "properties": {
             "_tag": {
               "type": "string",
+              "const": "account.cores.list"
+            },
+            "payload": {
+              "$ref": "#/$defs/EmptyRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
               "const": "account.conflict.resolve"
             },
             "payload": {
@@ -3354,6 +3370,22 @@
           "properties": {
             "_tag": {
               "type": "string",
+              "const": "account.cores.list"
+            },
+            "outcome": {
+              "$ref": "#/$defs/AccountCoresListOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
               "const": "account.conflict.resolve"
             },
             "outcome": {
@@ -5099,6 +5131,79 @@
         "author",
         "seq",
         "value"
+      ]
+    },
+    "AccountCoresListOutcome": {
+      "oneOf": [
+        {
+          "description": "This core first. The list holds every member: there is no limit.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RpcAccountCore"
+              }
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RpcAccountCore": {
+      "description": "One core that serves the caller's account (D151): this core, and with federation every\ncurrent member of the account's federation.",
+      "type": "object",
+      "properties": {
+        "nodeId": {
+          "description": "The core's federation node id. Absent while federation is off.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "description": "The label the core was admitted with; `This core` without federation.",
+          "type": "string"
+        },
+        "apiUrl": {
+          "description": "The API base URL (an http or https origin) the core advertises. A loopback URL\n(`http://127.0.0.1:4488`) works only for a client on the same host. Absent until\nthe core's own record arrives.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thisCore": {
+          "description": "True for the core that answered.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "thisCore"
       ]
     },
     "ConflictResolveOutcome": {

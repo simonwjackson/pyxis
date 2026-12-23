@@ -68,6 +68,9 @@ pub struct AppState {
     pub(crate) allowed_origins: AllowedOrigins,
     /// The federation engine once it opens; empty with federation off (D41).
     pub(crate) federation: EngineSlot,
+    /// The API base URL this core advertises (`Settings::api_url`, D151). Empty in tests
+    /// that never set it.
+    pub(crate) api_url: String,
 }
 
 impl AppState {
@@ -168,6 +171,7 @@ impl AppState {
             stream,
             allowed_origins: AllowedOrigins::default(),
             federation: Default::default(),
+            api_url: String::new(),
         })
     }
 
@@ -185,7 +189,18 @@ impl AppState {
 
     /// Let RPC read and settle federated conflicts once the engine opens.
     pub fn with_federation(mut self, slot: EngineSlot) -> Self {
+        // Device tokens other cores of the account issued authenticate here too (D152).
+        self.accounts
+            .attach_peers(Arc::new(crate::federation::access_domain::EnginePeers(
+                slot.clone(),
+            )));
         self.federation = slot;
+        self
+    }
+
+    /// The API base URL `account.cores.list` names for this core.
+    pub fn with_api_url(mut self, api_url: impl Into<String>) -> Self {
+        self.api_url = api_url.into();
         self
     }
 }
