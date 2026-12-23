@@ -545,3 +545,93 @@ async fn a_listed_http_core_that_proves_its_node_id_gets_the_token() {
         "the proof comes before the token: {tags:?}"
     );
 }
+
+#[tokio::test]
+async fn a_session_on_a_listed_http_core_that_cannot_prove_the_node_id_gets_no_token() {
+    let a = LoopbackCore::start("a").await;
+    let host = LoopbackCore::start("asama").await;
+    *host.identity.lock().unwrap() = None;
+    let client = client(&[&a, &host]);
+    let refused = client.session_core(&node_hex("asama")).await.err();
+    assert_eq!(
+        refused,
+        Some(Error::Session(
+            "The core that runs this session cannot be reached now."
+        ))
+    );
+    assert!(!host.saw_token(), "{:?}", host.seen.lock().unwrap());
+
+    // The same core once it proves its node id: commands reach it with the token.
+    *host.identity.lock().unwrap() = Some("asama".into());
+    let routed = client.session_core(&node_hex("asama")).await.unwrap();
+    let answer: serde_json::Value = routed.call("account.settings.get", Empty {}).await.unwrap();
+    assert_eq!(answer["core"], "asama");
+}
+
+#[tokio::test]
+async fn the_core_in_use_over_plain_http_proves_its_node_id_again_on_every_start() {
+    let local = LoopbackCore::start("asama").await;
+    *local.identity.lock().unwrap() = None;
+    let client = client(&[&local]);
+    assert_eq!(client.choose().await, Choice::Refused(local.url()));
+    assert!(!local.saw_token(), "{:?}", local.seen.lock().unwrap());
+}
+
+/// Every client that carries the token to a URL is made by `authorized_at` (D155). The
+/// guard reads the player's sources: only `failover.rs` may copy the token into a client
+/// for another core, and no helper that skipped the trust table may come back.
+#[test]
+fn no_code_outside_authorized_at_attaches_the_token_to_a_new_url() {
+    fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    sources(&root, &mut files);
+    let mut found = Vec::new();
+    for file in files {
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        if name.ends_with("_tests.rs") || name == "tests.rs" {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        for (number, line) in text.lines().enumerate() {
+            let code = line.trim_start();
+            if code.starts_with("//") {
+                continue;
+            }
+            let copies_token = code.contains("token: self.token") && !name.ends_with("media.rs");
+            let new_core = code.contains("Cores::new(");
+            if code.contains("at_core(") || copies_token || new_core {
+                found.push(format!("{name}:{}: {code}", number + 1));
+            }
+        }
+    }
+    // failover.rs: anonymous_at (no token) and authorized_at (the one copy of the token).
+    // device.rs: the saved cores, the core in use first. client.rs: Client::new, tests only.
+    // media.rs: a stream from the core in use (`Client::stream` uses `base()`).
+    let allowed = [
+        "failover.rs: cores: Cores::new(url, Vec::new()),",
+        "failover.rs: token: self.token.clone(),",
+        "device.rs: let mut client = Client::over(Cores::new(&typed, known.clone()), token.clone())?;",
+        "client.rs: Self::over(Cores::new(&url, Vec::new()), token)",
+    ];
+    let unexpected: Vec<&String> = found
+        .iter()
+        .filter(|f| {
+            !allowed.iter().any(|a| {
+                let (file, code) = a.split_once(": ").unwrap();
+                f.starts_with(file) && f.ends_with(code)
+            })
+        })
+        .collect();
+    assert!(unexpected.is_empty(), "{unexpected:#?}");
+    assert_eq!(found.len(), allowed.len(), "{found:#?}");
+}

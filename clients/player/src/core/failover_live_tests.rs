@@ -223,7 +223,7 @@ async fn live_failover_between_two_federated_cores_keeps_the_token_and_the_queue
         )
         .await
         .unwrap();
-    let on_b = client.at_core(&b.url());
+    let on_b = client.authorized_at(&b.url()).await.expect("b proves its node id");
     eventually("b holds a view of the session", || async {
         on_b.peer_sessions()
             .await

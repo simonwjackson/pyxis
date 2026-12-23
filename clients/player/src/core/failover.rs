@@ -43,11 +43,14 @@ pub(super) enum Choice {
 /// What a probe may send to one core (D155).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Trust {
-    /// The device token: the core in use, or a listed https URL (TLS names the host).
+    /// The device token: a listed https URL (TLS names the host), or the core in use
+    /// when the account gave no node id for it (a core without federation).
     Token,
-    /// The token only after the core proves this node id: a listed plain-http URL.
+    /// The token only after the core proves this node id: a listed plain-http URL, the
+    /// core in use included, so it proves itself again on every start.
     Prove(String),
-    /// Never the token: a core no listing named, or a plain-http one with no node id.
+    /// Never the token: a core no listing named, or another plain-http one with no node
+    /// id.
     NoToken,
 }
 
@@ -57,10 +60,14 @@ pub(super) fn trust(known: &Known, listed: bool, current: &str) -> Trust {
     if !listed {
         return Trust::NoToken;
     }
-    if known.url == current || known.url.starts_with("https://") {
+    if known.url.starts_with("https://") {
         return Trust::Token;
     }
-    known.node_id.clone().map_or(Trust::NoToken, Trust::Prove)
+    match &known.node_id {
+        Some(node) => Trust::Prove(node.clone()),
+        None if known.url == current => Trust::Token,
+        None => Trust::NoToken,
+    }
 }
 
 /// The core to use from `order` and what each probe said: the first healthy one, else
@@ -86,34 +93,64 @@ pub(super) fn pick(order: &[Known], probes: &[Probe], listed: &[Known], skip: &s
 }
 
 impl Client {
-    /// A client that talks to `url` only, with this device's token.
-    pub fn at_core(&self, url: &str) -> Client {
+    /// A client that talks to `url` only, without the token.
+    fn anonymous_at(&self, url: &str) -> Client {
         Client {
             cores: Cores::new(url, Vec::new()),
             device: None,
             pinned: true,
+            token: None,
             ..self.clone()
         }
     }
 
-    /// The token goes only where `trust` allows (D155). Without it, whatever listens
-    /// there learns nothing, and a core that answers `auth.required` is offered for
-    /// pairing, never used.
-    async fn probe(&self, url: &str, trust: Trust) -> Probe {
-        let mut probe = self.at_core(url);
+    /// The one way to a client that carries this device's token to `url` (D155): the
+    /// trust table for the cores this device knows decides, and a plain-http core proves
+    /// its listed node id to a fresh nonce first. `None`: no token may go there. Nothing
+    /// else attaches the bearer to a new URL (a guard test holds every file to that).
+    pub(super) async fn authorized_at(&self, url: &str) -> Option<Client> {
+        let now = self.cores.current();
+        let trusted = now
+            .known
+            .iter()
+            .find(|k| k.url == url)
+            .map_or(Trust::NoToken, |k| trust(k, true, &now.url));
+        let mut anonymous = self.anonymous_at(url);
+        anonymous.limit = Some(PROBE);
+        let allowed = match &trusted {
+            Trust::Token => true,
+            Trust::Prove(node) => anonymous.proves(node).await,
+            Trust::NoToken => false,
+        };
+        allowed.then(|| Client {
+            token: self.token.clone(),
+            limit: None,
+            ..anonymous
+        })
+    }
+
+    /// A client for the core that hosts a session view (PD15), through
+    /// [`Self::authorized_at`].
+    pub async fn session_core(&self, node: &str) -> Result<Client, Error> {
+        const GONE: Error = Error::Session("The core that runs this session cannot be reached now.");
+        let url = self.cores.url_of(node).ok_or(GONE)?;
+        self.authorized_at(&url).await.ok_or(GONE)
+    }
+
+    /// The token goes only where [`Self::authorized_at`] allows. Without it, whatever
+    /// listens there learns nothing, and a core that answers `auth.required` is offered
+    /// for pairing, never used.
+    async fn probe(&self, url: &str) -> Probe {
+        let mut probe = self.anonymous_at(url);
         probe.limit = Some(PROBE);
-        let token = probe.token.take();
         if probe.status().await.is_err() {
             return Probe::Down;
         }
-        let trusted = match &trust {
-            Trust::Token => true,
-            Trust::Prove(node) => probe.proves(node).await,
-            Trust::NoToken => false,
-        };
-        probe.token = token;
-        if !trusted {
-            probe.token = None;
+        let authorized = self.authorized_at(url).await;
+        if let Some(mut authorized) = authorized {
+            authorized.limit = Some(PROBE);
+            probe = authorized;
+        } else {
             let asked: Result<serde::de::IgnoredAny, Error> =
                 probe.call("account.cores.list", Empty {}).await;
             return match asked {
@@ -154,13 +191,7 @@ impl Client {
     async fn select(&self, skip: &str) -> Choice {
         let now = self.cores.current();
         let order = cores::trial_order(&now.known, &self.cores.local);
-        let listed = |url: &str| now.known.iter().any(|k| k.url == url);
-        let probes = join_all(
-            order
-                .iter()
-                .map(|k| self.probe(&k.url, trust(k, listed(&k.url), &now.url))),
-        )
-        .await;
+        let probes = join_all(order.iter().map(|k| self.probe(&k.url))).await;
         let mut choice = pick(&order, &probes, &now.known, skip);
         if choice == Choice::Down && !skip.is_empty() {
             choice = pick(&order, &probes, &now.known, "");
@@ -219,7 +250,7 @@ impl Client {
             if now != failed {
                 return Some(now);
             }
-            if only_if_down && matches!(self.probe(failed, Trust::Token).await, Probe::Healthy(_)) {
+            if only_if_down && matches!(self.probe(failed).await, Probe::Healthy(_)) {
                 return Some(now);
             }
             match self.select(failed).await {
@@ -232,7 +263,7 @@ impl Client {
     /// Ask the core in use for the account's cores again and keep the answer.
     pub async fn refresh_cores(&self) {
         let url = self.cores.url();
-        if let Probe::Healthy(listed) = self.probe(&url, Trust::Token).await {
+        if let Probe::Healthy(listed) = self.probe(&url).await {
             let _switching = self.cores.switching.lock().await;
             if self.cores.url() == url {
                 self.adopt(&url, listed);

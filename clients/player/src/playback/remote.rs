@@ -88,16 +88,14 @@ impl<F: Fn(Update)> Host<F> {
             self.pending_seek = Some((id.clone(), s.revision, *position_ms));
         }
         // A view is controlled on the core that hosts it: cores do not forward commands
-        // (D61), and the device token works on every core of the account (D152).
-        let rpc = match s
-            .host_core
-            .as_deref()
-            .and_then(|n| self.client.cores().url_of(n))
-        {
-            Some(url) => self.client.at_core(&url),
-            None => self.client.clone(),
-        };
+        // (D61), and the device token works on every core of the account (D152), only
+        // where the trust table allows it (D155).
+        let (client, host) = (self.client.clone(), s.host_core.clone());
         self.sends.spawn(async move {
+            let rpc = match host {
+                Some(node) => client.session_core(&node).await?,
+                None => client,
+            };
             for command in commands {
                 // The core acknowledges output effects only after committing them.
                 // Don't race the next command or retry an ambiguous timeout.
