@@ -50,10 +50,15 @@ pub(super) fn pick(order: &[Known], probes: &[Probe], listed: &[Known], skip: &s
     if let Some((k, _)) = healthy {
         return Choice::Use(k.url.clone());
     }
-    order
-        .iter()
-        .zip(probes)
-        .find(|(k, p)| matches!(p, Probe::Refused) && listed.iter().any(|l| l.url == k.url))
+    // Pairing needs a code made on that core, so even this host's unlisted default core
+    // may be offered; a core the account listed comes first.
+    let refused = |listed_only: bool| {
+        order.iter().zip(probes).find(|(k, p)| {
+            matches!(p, Probe::Refused) && (!listed_only || listed.iter().any(|l| l.url == k.url))
+        })
+    };
+    refused(true)
+        .or_else(|| refused(false))
         .map_or(Choice::Down, |(k, _)| Choice::Refused(k.url.clone()))
 }
 

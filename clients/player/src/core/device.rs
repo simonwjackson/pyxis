@@ -149,9 +149,11 @@ impl Device {
         self.save(&saved)
     }
 
-    /// The core a pairing code is for: a listed core that answered and refused the token.
+    /// The core a pairing code is for: a core that answered and refused the token. The
+    /// core used before stays known, so a later start still tries it.
     fn move_to(&self, url: &str) -> Result<(), Error> {
         let mut saved = self.read()?.ok_or(Error::Storage)?;
+        saved.cores = Self::known(&saved);
         saved.address = url.into();
         self.save(&saved)
     }

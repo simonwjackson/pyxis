@@ -282,7 +282,7 @@ async fn an_address_only_device_file_keeps_working_and_learns_the_list() {
 }
 
 #[test]
-fn a_refusing_core_is_offered_for_pairing_only_when_the_account_listed_it() {
+fn a_refusing_core_is_offered_for_pairing_and_a_listed_one_first() {
     let listed = Known::address("http://127.0.0.1:2");
     let local = Known::address(cores::LOCAL_CORE);
     let order = vec![local.clone(), listed.clone()];
@@ -291,11 +291,49 @@ fn a_refusing_core_is_offered_for_pairing_only_when_the_account_listed_it() {
         pick(&order, &refused, std::slice::from_ref(&listed), ""),
         Choice::Refused(listed.url.clone())
     );
+    // Only this host's unlisted core answers: a pairing code made there still works.
     let only_local = [Probe::Refused, Probe::Down];
-    assert_eq!(pick(&order, &only_local, &[listed], ""), Choice::Down);
+    assert_eq!(
+        pick(&order, &only_local, &[listed], ""),
+        Choice::Refused(local.url.clone())
+    );
+    assert_eq!(
+        pick(&order, &[Probe::Down, Probe::Down], &[], ""),
+        Choice::Down
+    );
     let healthy = [Probe::Down, Probe::Healthy(Vec::new())];
     assert_eq!(
         pick(&order, &healthy, &[], ""),
         Choice::Use("http://127.0.0.1:2".into())
+    );
+}
+
+#[tokio::test]
+async fn when_no_core_accepts_the_token_the_device_pairs_where_one_answers_and_keeps_the_rest() {
+    let mut a = LoopbackCore::start("a").await;
+    let b = LoopbackCore::start("b").await;
+    *b.accepts.lock().unwrap() = "another device".into();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("pyxis-player/device.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let old = serde_json::json!({"address": a.url(), "token": TOKEN, "cores": [b.known()]});
+    std::fs::write(&file, old.to_string()).unwrap();
+    a.stop();
+
+    let device = Device::at(dir.path().to_owned());
+    let refused = device.connect(&a.url(), None).await.err();
+    assert_eq!(refused, Some(Error::PairingRequired));
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved["address"], b.url(), "the pairing prompt names b");
+    let kept: Vec<&str> = saved["cores"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["url"].as_str().unwrap())
+        .collect();
+    assert!(kept.contains(&a.url().as_str()), "a stays known: {kept:?}");
+    assert_eq!(
+        saved["token"], TOKEN,
+        "the token is kept until a code replaces it"
     );
 }
