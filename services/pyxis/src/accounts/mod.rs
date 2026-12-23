@@ -54,6 +54,10 @@ pub enum AccountError {
     InvalidScope(String),
     #[error("account '{0}' does not exist")]
     UnknownAccount(String),
+    /// Federation has not bound this account yet, so a revocation could not reach the
+    /// other cores. Retry once the engine has opened.
+    #[error("federation is starting; try again in a moment")]
+    FederationStarting,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

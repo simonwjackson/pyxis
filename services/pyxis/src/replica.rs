@@ -120,6 +120,11 @@ impl Replica {
         self.bound.lock().unwrap().contains(account)
     }
 
+    /// Whether the engine has bound this account, so its register edits replicate.
+    pub fn is_bound(&self, account: &AccountId) -> bool {
+        self.captures(account)
+    }
+
     /// The origin of add identities (tag dots) this start writes: the stored origin plus
     /// an id of this start. A disk restored from an older copy keeps the stored origin and
     /// its counters, so with the stored origin alone it would hand out again a dot it had

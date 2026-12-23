@@ -72,3 +72,51 @@ impl Accounts {
         }))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accounts::{AccountError, ClaimOutcome};
+    use crate::db::store::Store;
+
+    /// Verifiers from no other core: federation is on, and no peer published any.
+    struct NoPeers;
+
+    impl PeerCredentials for NoPeers {
+        fn device(&self, _: &str) -> Option<PeerDevice> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_revocation_before_federation_binds_the_account_is_refused_until_it_can_replicate() {
+        let dir = tempfile::tempdir().unwrap();
+        let accounts = Accounts::open(Store::open(dir.path()).unwrap()).unwrap();
+        let ClaimOutcome::Ready(grant) = accounts.claim_device("phone").unwrap() else {
+            panic!("claim");
+        };
+        crate::federation::guard::mark(dir.path(), &grant.account.id).unwrap();
+        accounts.attach_peers(Arc::new(NoPeers));
+        let auth = accounts.authenticate(&grant.bearer_token).unwrap().unwrap();
+
+        let early = accounts.revoke_device(&auth, &grant.device.id);
+        assert!(
+            matches!(early, Err(AccountError::FederationStarting)),
+            "{early:?}"
+        );
+        assert!(
+            accounts
+                .authenticate(&grant.bearer_token)
+                .unwrap()
+                .is_some(),
+            "nothing was revoked anywhere"
+        );
+
+        accounts.replica.bind(&AccountId::new(&grant.account.id));
+        assert!(accounts.revoke_device(&auth, &grant.device.id).unwrap());
+        assert!(accounts
+            .authenticate(&grant.bearer_token)
+            .unwrap()
+            .is_none());
+    }
+}

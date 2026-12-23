@@ -214,6 +214,14 @@ impl Accounts {
     pub fn revoke_device(&self, auth: &AuthContext, device_id: &str) -> Result<bool, AccountError> {
         let account = &auth.account_id;
         let _replica = self.replica.lock();
+        // A federated account whose binding the engine has not opened yet captures no fact:
+        // the token would die here and stay valid on every other core (D152).
+        if self.peers.get().is_some()
+            && crate::federation::guard::is_marked(self.store.state_dir(), account.as_str())
+            && !self.replica.is_bound(account)
+        {
+            return Err(AccountError::FederationStarting);
+        }
         let local = self
             .store
             .get::<DeviceRecord>(schema::DEVICES, account, device_id)?;

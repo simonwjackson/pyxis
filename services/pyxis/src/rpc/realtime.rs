@@ -59,6 +59,9 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// A peer that stops reading must not pin a task and its buffers forever.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often an open socket checks its bearer again, so a revocation on this core or on
+/// any peer (D152) closes it without waiting for the client to reconnect.
+const RECHECK: Duration = Duration::from_secs(5);
 
 /// Pending directed commands per socket. Bounded so a console pressing a button at a
 /// wedged renderer is refused rather than absorbed into server memory.
@@ -427,7 +430,11 @@ async fn serve_socket(state: Arc<AppState>, socket: WebSocket) {
     let presence = accepted.presence;
     let registration = accepted.registration;
     pump(
-        accepted.context,
+        Bearer {
+            accounts: state.accounts.clone(),
+            token: accepted.bearer,
+            context: accepted.context,
+        },
         accepted.session_retirements,
         accepted.topics,
         accepted.receiver,
@@ -445,6 +452,8 @@ async fn serve_socket(state: Arc<AppState>, socket: WebSocket) {
 }
 
 struct Accepted {
+    /// The bearer of the hello, checked again while the socket lives.
+    bearer: String,
     session_retirements: bool,
     context: AuthContext,
     topics: HashSet<RpcRealtimeTopic>,
@@ -603,6 +612,7 @@ async fn accept(
     // The receiver was created before replay was computed, so events published while the
     // backlog was being written are queued rather than lost.
     Some(Accepted {
+        bearer: hello.bearer_token.clone(),
         session_retirements,
         context,
         topics,
@@ -614,8 +624,25 @@ async fn accept(
     })
 }
 
-async fn pump(
+/// The socket's bearer, checked again while it lives.
+struct Bearer {
+    accounts: crate::accounts::Accounts,
+    token: String,
+    /// What the bearer authenticated as at the hello.
     context: AuthContext,
+}
+
+impl Bearer {
+    /// True only when the bearer is definitely no longer valid; a store error is not.
+    async fn revoked(&self) -> bool {
+        let (accounts, token) = (self.accounts.clone(), self.token.clone());
+        let still = tokio::task::spawn_blocking(move || accounts.authenticate(&token)).await;
+        matches!(still, Ok(Ok(None)))
+    }
+}
+
+async fn pump(
+    bearer: Bearer,
     session_retirements: bool,
     mut topics: HashSet<RpcRealtimeTopic>,
     mut receiver: broadcast::Receiver<Arc<RealtimeEvent>>,
@@ -623,6 +650,7 @@ async fn pump(
     mut sink: SplitSink<WebSocket, Message>,
     mut stream: SplitStream<WebSocket>,
 ) {
+    let context = bearer.context.clone();
     // An API token has no device, so it can watch but can never be commanded.
     let (mut directed, has_directed) = match directed {
         Some(directed) => (directed, true),
@@ -632,9 +660,22 @@ async fn pump(
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     heartbeat.tick().await;
     let mut last_seen = tokio::time::Instant::now();
+    let mut recheck = tokio::time::interval(RECHECK);
+    recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    recheck.tick().await;
 
     loop {
         tokio::select! {
+            _ = recheck.tick() => {
+                if bearer.revoked().await {
+                    let _ = refuse(
+                        &mut sink,
+                        RpcFailure::permanent("auth.invalidToken", "bearer token is invalid or revoked"),
+                    )
+                    .await;
+                    return;
+                }
+            },
             _ = heartbeat.tick() => {
                 if last_seen.elapsed() > IDLE_TIMEOUT {
                     return;

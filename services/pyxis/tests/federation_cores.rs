@@ -168,3 +168,79 @@ async fn three_cores_list_each_other_and_accept_a_device_from_any_core_until_it_
     })
     .await;
 }
+
+/// A core removed from the account keeps its binding but no longer serves it: it accepts
+/// no token another core issued, and it lists only itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_core_accepts_no_peer_token_and_lists_only_itself() {
+    let (mut a, mut b) = (Core::new("a"), Core::new("b"));
+    for core in [&mut a, &mut b] {
+        core.start().await;
+        core.claim().await;
+    }
+    pair(&a, ACCOUNT, &b, ACCOUNT).await;
+    let (_, token) = pair_device(&a, "player").await;
+    eventually("b accepts a's device", || async {
+        signed_in(&b, &token).await
+    })
+    .await;
+    let node = b.node().await;
+    a.ok(json!({ "op": "remove", "account": ACCOUNT, "node": node }))
+        .await;
+    eventually("b learns its removal", || async {
+        let status = b.ok(json!({ "op": "status" })).await;
+        status["bindings"][0]["member"] == false
+    })
+    .await;
+    assert!(
+        !signed_in(&b, &token).await,
+        "a removed core refuses peer tokens"
+    );
+    let listed = cores(&b, &b.device(ACCOUNT)).await;
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["thisCore"], true);
+}
+
+/// A realtime socket opened with a peer's device token closes once the device is revoked,
+/// without the client reconnecting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_devices_realtime_socket_closes_on_every_core() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let (mut a, mut b) = (Core::new("a"), Core::new("b"));
+    for core in [&mut a, &mut b] {
+        core.start().await;
+        core.claim().await;
+    }
+    pair(&a, ACCOUNT, &b, ACCOUNT).await;
+    let (player, token) = pair_device(&a, "player").await;
+    eventually("b accepts a's device", || async {
+        signed_in(&b, &token).await
+    })
+    .await;
+    let url = format!("ws://127.0.0.1:{}/realtime", b.http);
+    let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    let hello = json!({ "_tag": "realtime.hello", "payload": { "bearerToken": token,
+        "topics": ["sessions"], "contractId": pyxis::rpc::contract::CONTRACT_ID } });
+    socket.send(Message::Text(hello.to_string())).await.unwrap();
+    let welcome = socket.next().await.unwrap().unwrap();
+    assert!(
+        welcome.to_string().contains("realtime.welcome"),
+        "{welcome}"
+    );
+
+    let revoked = a
+        .library(ACCOUNT, "auth.device.revoke", json!({ "deviceId": player }))
+        .await;
+    assert_eq!(revoked["outcome"]["status"], "revoked", "{revoked}");
+    let refused = tokio::time::timeout(std::time::Duration::from_secs(40), async {
+        while let Some(Ok(frame)) = socket.next().await {
+            if frame.to_string().contains("auth.invalidToken") {
+                return true;
+            }
+        }
+        false
+    })
+    .await;
+    assert_eq!(refused, Ok(true), "b closes the revoked device's socket");
+}

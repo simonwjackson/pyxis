@@ -28,7 +28,7 @@ use crate::db::store::{AccountId, Store};
 pub const DOMAIN: &str = "access";
 const CORE_PREFIX: &str = "core/";
 const DEVICE_PREFIX: &str = "device/";
-const MAX_URL: usize = 512;
+const MAX_URL: usize = crate::settings::MAX_API_URL;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -161,7 +161,9 @@ pub struct AccountCore {
 pub fn cores(engine: &Engine, local: &str, own_url: &str) -> Option<Vec<AccountCore>> {
     let me = engine.id();
     let (account, members) = engine.read(|s| {
+        // A core removed from the account no longer serves it: it lists only itself.
         s.binding_for_local(local)
+            .filter(|b| b.roster.is_member(&me))
             .map(|b| (b.account, b.roster.members()))
     })?;
     let domain = engine.domain(DOMAIN)?;
@@ -195,10 +197,13 @@ pub fn cores(engine: &Engine, local: &str, own_url: &str) -> Option<Vec<AccountC
 /// published for a bound account.
 fn device_for(engine: &Engine, token_hash: &str) -> Option<PeerDevice> {
     let domain = engine.domain(DOMAIN)?;
+    let me = engine.id();
     let candidates: Vec<(super::AccountKey, String, BTreeSet<NodeId>, Vec<String>)> =
         engine.read(|s| {
             s.bindings
                 .iter()
+                // A core removed from an account accepts no token through it (D152).
+                .filter(|b| b.roster.is_member(&me))
                 .map(|b| {
                     let members = b.roster.members().into_iter().map(|m| m.id).collect();
                     let keys = b
