@@ -132,7 +132,8 @@ impl Client {
     /// A client for the core that hosts a session view (PD15), through
     /// [`Self::authorized_at`].
     pub async fn session_core(&self, node: &str) -> Result<Client, Error> {
-        const GONE: Error = Error::Session("The core that runs this session cannot be reached now.");
+        const GONE: Error =
+            Error::Session("The core that runs this session cannot be reached now.");
         let url = self.cores.url_of(node).ok_or(GONE)?;
         self.authorized_at(&url).await.ok_or(GONE)
     }
