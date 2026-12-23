@@ -258,8 +258,10 @@ impl Client {
                 .map_err(|e| Sent::Failed(network_error(e))),
             401 => Err(Sent::Failed(Error::AuthRequired)),
             403 => Err(Sent::Failed(Error::Rejected)),
-            // A gateway (the tailnet sidecar) answers for a core that is not running.
-            502..=504 => Err(Sent::Missed),
+            // A gateway (the tailnet sidecar) answers for a core that is not running: 502 and
+            // 503 never reached it. A 504 may have, after the core began work: a timeout.
+            502 | 503 => Err(Sent::Missed),
+            504 => Err(Sent::Timeout),
             500..=599 => Err(Sent::Failed(Error::Unreachable)),
             _ => Err(Sent::Failed(Error::Defect)),
         }

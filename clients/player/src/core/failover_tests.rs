@@ -17,6 +17,10 @@ struct LoopbackCore {
     accepts: Arc<Mutex<String>>,
     lists: Arc<Mutex<Vec<(String, String)>>>,
     served: Arc<AtomicUsize>,
+    /// Every RPC tag with the bearer it carried (empty: none).
+    seen: Arc<Mutex<Vec<(String, String)>>>,
+    /// The HTTP status every answer has; 200 answers RPCs, anything else only the status.
+    reply: Arc<Mutex<u16>>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -30,6 +34,8 @@ impl LoopbackCore {
             accepts: Arc::new(Mutex::new(TOKEN.into())),
             lists: Default::default(),
             served: Default::default(),
+            seen: Default::default(),
+            reply: Arc::new(Mutex::new(200)),
             task: None,
         };
         core.serve(listener);
@@ -64,10 +70,12 @@ impl LoopbackCore {
         self.serve(listener);
     }
     fn serve(&mut self, listener: TcpListener) {
-        let (accepts, lists, served) = (
+        let (accepts, lists, served, seen, reply) = (
             self.accepts.clone(),
             self.lists.clone(),
             self.served.clone(),
+            self.seen.clone(),
+            self.reply.clone(),
         );
         let label = self.label.clone();
         self.task = Some(tokio::spawn(async move {
@@ -81,14 +89,21 @@ impl LoopbackCore {
                     served.clone(),
                     label.clone(),
                 );
+                let (seen, reply) = (seen.clone(), reply.clone());
                 tokio::spawn(async move {
                     let request = read_request(&mut socket).await;
                     let token = accepts.lock().unwrap().clone();
                     let lists = lists.lock().unwrap().clone();
-                    let body = answer(&request, &token, &lists, &label);
+                    seen.lock().unwrap().push(tag_and_bearer(&request));
+                    let status = *reply.lock().unwrap();
+                    let body = if status == 200 {
+                        answer(&request, &token, &lists, &label)
+                    } else {
+                        String::new()
+                    };
                     served.fetch_add(1, Ordering::SeqCst);
                     let reply = format!(
-                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                         body.len()
                     );
                     let _ = socket.write_all(reply.as_bytes()).await;
@@ -129,6 +144,26 @@ async fn read_request(socket: &mut tokio::net::TcpStream) -> String {
         }
     }
     String::from_utf8_lossy(&data).into_owned()
+}
+
+/// The RPC tag and bearer of one request.
+fn tag_and_bearer(request: &str) -> (String, String) {
+    let (head, body) = request.split_once("\r\n\r\n").unwrap_or_default();
+    let rpc: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let bearer = head
+        .lines()
+        .find_map(|l| l.strip_prefix("authorization: Bearer "))
+        .unwrap_or_default();
+    (rpc["_tag"].as_str().unwrap_or_default().into(), bearer.into())
+}
+
+impl LoopbackCore {
+    fn tags(&self) -> Vec<String> {
+        self.seen.lock().unwrap().iter().map(|(t, _)| t.clone()).collect()
+    }
+    fn saw_token(&self) -> bool {
+        self.seen.lock().unwrap().iter().any(|(_, b)| b == TOKEN)
+    }
 }
 
 fn answer(request: &str, token: &str, lists: &[(String, String)], label: &str) -> String {
@@ -335,5 +370,70 @@ async fn when_no_core_accepts_the_token_the_device_pairs_where_one_answers_and_k
     assert_eq!(
         saved["token"], TOKEN,
         "the token is kept until a code replaces it"
+    );
+}
+
+fn saved_device(dir: &std::path::Path, saved: serde_json::Value) -> Device {
+    let file = dir.join("pyxis-player/device.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, saved.to_string()).unwrap();
+    Device::at(dir.to_owned())
+}
+
+#[tokio::test]
+async fn a_typed_address_the_account_never_listed_never_gets_the_saved_token() {
+    let a = LoopbackCore::start("a").await;
+    let stranger = LoopbackCore::start("stranger").await;
+    let dir = tempfile::tempdir().unwrap();
+    let device = saved_device(dir.path(), serde_json::json!({"address": a.url(), "token": TOKEN}));
+    let _ = device.connect(&stranger.url(), None).await;
+    assert!(!stranger.tags().is_empty(), "the typed core was asked");
+    assert!(!stranger.saw_token(), "{:?}", stranger.seen.lock().unwrap());
+}
+
+#[tokio::test]
+async fn a_pairing_code_goes_only_to_the_typed_core() {
+    let mut a = LoopbackCore::start("a").await;
+    let b = LoopbackCore::start("b").await;
+    let dir = tempfile::tempdir().unwrap();
+    let device = saved_device(
+        dir.path(),
+        serde_json::json!({"address": a.url(), "token": TOKEN, "cores": [b.known()]}),
+    );
+    a.stop();
+    let paired = device.connect(&a.url(), Some("123456")).await;
+    assert_eq!(paired.err(), Some(Error::Unreachable));
+    assert!(
+        !b.tags().iter().any(|t| t.starts_with("auth.")),
+        "{:?}",
+        b.tags()
+    );
+}
+
+#[tokio::test]
+async fn this_hosts_unlisted_core_is_asked_without_the_token() {
+    let local = LoopbackCore::start("local").await;
+    let listed = Known::address("http://unzen.invalid");
+    let cores = Cores::new(&listed.url, vec![listed.clone()]).with_local(&local.url());
+    let client = Client::over(cores, Some(TOKEN.into())).unwrap();
+    assert_eq!(client.choose().await, Choice::Refused(local.url()));
+    assert!(!local.tags().is_empty(), "the local core was probed");
+    assert!(!local.saw_token(), "{:?}", local.seen.lock().unwrap());
+}
+
+#[tokio::test]
+async fn a_gateway_timeout_is_not_sent_again_to_another_core() {
+    let a = LoopbackCore::start("a").await;
+    let b = LoopbackCore::start("b").await;
+    for core in [&a, &b] {
+        core.list(&[&a, &b]);
+    }
+    *a.reply.lock().unwrap() = 504;
+    let client = client(&[&a, &b]);
+    assert_eq!(served_by(&client).await, Err(Error::Timeout));
+    assert!(
+        !b.tags().iter().any(|t| t == "account.settings.get"),
+        "{:?}",
+        b.tags()
     );
 }

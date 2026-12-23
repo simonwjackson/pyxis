@@ -73,11 +73,25 @@ impl Client {
         }
     }
 
-    async fn probe(&self, url: &str) -> Probe {
+    /// With `token` false (a core no listing named, such as this host's default port),
+    /// the probe sends no bearer: whatever listens there learns nothing, and a core that
+    /// answers `auth.required` is offered for pairing, never used.
+    async fn probe(&self, url: &str, token: bool) -> Probe {
         let mut probe = self.at_core(url);
         probe.limit = Some(PROBE);
+        if !token {
+            probe.token = None;
+        }
         if probe.status().await.is_err() {
             return Probe::Down;
+        }
+        if !token {
+            let asked: Result<serde::de::IgnoredAny, Error> =
+                probe.call("account.cores.list", Empty {}).await;
+            return match asked {
+                Err(Error::AuthRequired) | Ok(_) => Probe::Refused,
+                Err(_) => Probe::Down,
+            };
         }
         let listed: Result<Vec<Listed>, Error> = probe.call("account.cores.list", Empty {}).await;
         match listed {
@@ -111,8 +125,9 @@ impl Client {
     /// `skip` (the core that just failed) unless no other is healthy.
     async fn select(&self, skip: &str) -> Choice {
         let now = self.cores.current();
-        let order = cores::trial_order(&now.known);
-        let probes = join_all(order.iter().map(|k| self.probe(&k.url))).await;
+        let order = cores::trial_order(&now.known, &self.cores.local);
+        let listed = |url: &str| now.known.iter().any(|k| k.url == url);
+        let probes = join_all(order.iter().map(|k| self.probe(&k.url, listed(&k.url)))).await;
         let mut choice = pick(&order, &probes, &now.known, skip);
         if choice == Choice::Down && !skip.is_empty() {
             choice = pick(&order, &probes, &now.known, "");
@@ -171,7 +186,7 @@ impl Client {
             if now != failed {
                 return Some(now);
             }
-            if only_if_down && matches!(self.probe(failed).await, Probe::Healthy(_)) {
+            if only_if_down && matches!(self.probe(failed, true).await, Probe::Healthy(_)) {
                 return Some(now);
             }
             match self.select(failed).await {
@@ -184,7 +199,7 @@ impl Client {
     /// Ask the core in use for the account's cores again and keep the answer.
     pub async fn refresh_cores(&self) {
         let url = self.cores.url();
-        if let Probe::Healthy(listed) = self.probe(&url).await {
+        if let Probe::Healthy(listed) = self.probe(&url, true).await {
             let _switching = self.cores.switching.lock().await;
             if self.cores.url() == url {
                 self.adopt(&url, listed);

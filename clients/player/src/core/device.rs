@@ -17,6 +17,14 @@ struct Saved {
     cores: Vec<Known>,
 }
 
+/// One read-modify-write of `device.json` at a time in this process: a switch of core
+/// and a rename can save at once.
+static FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    FILE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[derive(Clone)]
 pub struct Device(PathBuf);
 
@@ -101,27 +109,22 @@ impl Device {
                 Choice::Down => Err(Error::Unreachable),
             };
         }
-        if code.is_some() {
-            client.token = None;
-        }
-        let signed = match client.token {
-            Some(_) => client.sign_in(None).await,
-            None => Err(Error::AuthRequired),
-        };
-        if matches!(signed, Err(Error::AuthRequired)) {
-            client.token = None;
-            client.device_id = None;
-            self.save(&Saved {
-                address: typed.clone(),
-                token: None,
-                device_id: None,
-                name: saved.as_ref().and_then(|s| s.name.clone()),
-                cores: known.clone(),
-            })?;
-            client.sign_in(code).await?;
-        } else {
-            signed?;
-        }
+        // A typed address the account never listed, or a pairing code: a new sign-in there.
+        // The saved token never goes to an address it was not issued for or listed at.
+        client.token = None;
+        client.device_id = None;
+        self.save(&Saved {
+            address: typed.clone(),
+            token: None,
+            device_id: None,
+            name: saved.as_ref().and_then(|s| s.name.clone()),
+            cores: known.clone(),
+        })?;
+        // Pinned: a claim or a pairing code is for the typed core, never for a failover.
+        client.pinned = true;
+        let signed = client.sign_in(code).await;
+        client.pinned = false;
+        signed?;
         self.save(&Saved {
             address: typed,
             token: client.token.clone(),
@@ -140,6 +143,7 @@ impl Device {
         url: &str,
         known: &[Known],
     ) -> Result<(), Error> {
+        let _file = lock();
         let mut saved = self.read()?.ok_or(Error::Storage)?;
         if saved.token != client.token {
             return Err(Error::AuthRequired);
@@ -152,6 +156,7 @@ impl Device {
     /// The core a pairing code is for: a core that answered and refused the token. The
     /// core used before stays known, so a later start still tries it.
     fn move_to(&self, url: &str) -> Result<(), Error> {
+        let _file = lock();
         let mut saved = self.read()?.ok_or(Error::Storage)?;
         saved.cores = Self::known(&saved);
         saved.address = url.into();
@@ -159,6 +164,7 @@ impl Device {
     }
 
     pub(super) fn identify(&self, client: &Client, id: String) -> Result<(), Error> {
+        let _file = lock();
         let mut saved = self.read()?.ok_or(Error::Storage)?;
         if saved.token != client.token {
             return Err(Error::AuthRequired);
@@ -168,6 +174,7 @@ impl Device {
     }
     /// Keep the name the core accepted, so the next launch shows it before signing in.
     pub fn rename(&self, client: &Client, name: &str) -> Result<(), Error> {
+        let _file = lock();
         let mut saved = self.read()?.ok_or(Error::Storage)?;
         if saved.token != client.token {
             return Err(Error::AuthRequired);

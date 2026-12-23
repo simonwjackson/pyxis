@@ -13,11 +13,11 @@ fn this_hosts_core_is_tried_first_then_the_rest_as_listed() {
     let unzen = core("https://pyxis.hummingbird-lake.ts.net", "unzen");
     let asama = core("http://127.0.0.1:4488", "asama");
     let third = core("https://third.example", "third");
-    let order = trial_order(&[unzen.clone(), third.clone(), asama.clone()]);
+    let order = trial_order(&[unzen.clone(), third.clone(), asama.clone()], LOCAL_CORE);
     assert_eq!(order, [asama, unzen.clone(), third.clone()]);
 
     // A device file from before the list: the default local core is tried first anyway.
-    let order = trial_order(std::slice::from_ref(&unzen));
+    let order = trial_order(std::slice::from_ref(&unzen), LOCAL_CORE);
     assert_eq!(order[0].url, LOCAL_CORE);
     assert_eq!(order[1], unzen);
 }
@@ -27,7 +27,7 @@ fn any_number_of_cores_is_kept_in_order() {
     let many: Vec<Known> = (0..40)
         .map(|i| core(&format!("https://core{i}.example"), &format!("c{i}")))
         .collect();
-    let order = trial_order(&many);
+    let order = trial_order(&many, LOCAL_CORE);
     assert_eq!(
         order.len(),
         41,

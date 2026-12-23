@@ -84,11 +84,12 @@ pub fn origin(address: &str) -> Option<String> {
 }
 
 /// The order in which to try `known`: loopback cores first, then the rest as listed.
-/// `LOCAL_CORE` is added when no listed core is on this host. Duplicates are dropped.
-pub fn trial_order(known: &[Known]) -> Vec<Known> {
+/// `local` (this host's default core) is added when no listed core is on this host; it is
+/// probed without the token (see `failover`). Duplicates are dropped.
+pub fn trial_order(known: &[Known], local: &str) -> Vec<Known> {
     let mut out: Vec<Known> = known.iter().filter(|k| k.loopback()).cloned().collect();
     if out.is_empty() {
-        out.push(Known::address(LOCAL_CORE));
+        out.push(Known::address(local));
     }
     out.extend(known.iter().filter(|k| !k.loopback()).cloned());
     let mut seen = std::collections::BTreeSet::new();
@@ -132,6 +133,8 @@ pub struct Cores {
     changes: Arc<watch::Sender<Current>>,
     /// One switch at a time: requests that fail together probe once.
     pub(super) switching: Arc<tokio::sync::Mutex<()>>,
+    /// This host's default core address: `LOCAL_CORE`, another port in tests.
+    pub(super) local: String,
 }
 
 impl Cores {
@@ -148,7 +151,14 @@ impl Cores {
             state: Arc::new(RwLock::new(current.clone())),
             changes: Arc::new(watch::channel(current).0),
             switching: Default::default(),
+            local: LOCAL_CORE.into(),
         }
+    }
+    /// The same cores with another default address for this host's core.
+    #[cfg(test)]
+    pub fn with_local(mut self, url: &str) -> Self {
+        self.local = url.into();
+        self
     }
     pub fn current(&self) -> Current {
         self.state.read().unwrap().clone()
