@@ -10,7 +10,7 @@ pub mod peers;
 pub mod settings;
 pub mod tokens;
 
-pub use continuation::RenameOutcome;
+pub use continuation::{RenameOutcome, RevokeOutcome};
 
 use std::collections::BTreeSet;
 

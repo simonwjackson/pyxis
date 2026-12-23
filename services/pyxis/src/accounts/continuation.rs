@@ -32,6 +32,17 @@ pub enum ContinueOutcome {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevokeOutcome {
+    /// Revoked here; every core of the account refuses the device once the fact arrives.
+    Revoked,
+    /// Revoked on this core only: the account is federated, but federation is off or did
+    /// not start, so no fact reaches the other cores (D157).
+    HereOnly,
+    /// No device with that id.
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenameOutcome {
     Renamed,
     /// This core holds no device row with that id for the account.
@@ -211,7 +222,11 @@ impl Accounts {
 
     /// Revoke a device of the caller's account on every core: its local token stops
     /// working here at once, and a peer drops its own token for it when the fact arrives.
-    pub fn revoke_device(&self, auth: &AuthContext, device_id: &str) -> Result<bool, AccountError> {
+    pub fn revoke_device(
+        &self,
+        auth: &AuthContext,
+        device_id: &str,
+    ) -> Result<RevokeOutcome, AccountError> {
         let account = &auth.account_id;
         let _replica = self.replica.lock();
         // A federated account whose binding the engine has not opened yet captures no fact:
@@ -238,10 +253,15 @@ impl Accounts {
         let fact = match (base, &local) {
             (Some(fact), _) => fact,
             (None, Some(record)) => fresh(&record.name),
-            (None, None) => return Ok(false),
+            (None, None) => return Ok(RevokeOutcome::Unknown),
+        };
+        let done = if unbound {
+            RevokeOutcome::HereOnly
+        } else {
+            RevokeOutcome::Revoked
         };
         if fact.revoked_at.is_some() && local.is_none() {
-            return Ok(true);
+            return Ok(done);
         }
         let revoked = DeviceFact {
             revoked_at: Some(fact.revoked_at.clone().unwrap_or_else(now)),
@@ -256,7 +276,7 @@ impl Accounts {
             &writes,
             &[(schema::DEVICES.into(), device_id.into())],
         )?;
-        Ok(true)
+        Ok(done)
     }
 }
 

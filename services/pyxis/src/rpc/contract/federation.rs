@@ -185,6 +185,10 @@ pub struct DeviceRevokeRequest {
 pub enum DeviceRevokeOutcome {
     /// The device's token stops working here, and on each peer when the fact arrives.
     Revoked,
+    /// The token stops working here only: the account is federated, but federation is
+    /// off or did not start, so the other cores still accept the device until it is
+    /// revoked there (D157).
+    RevokedHereOnly,
     Unknown,
     Unavailable(RpcFailure),
 }

@@ -2,7 +2,7 @@
 
 use super::{account_failure, rpc_grant};
 use crate::accounts::continuation::ContinueOutcome;
-use crate::accounts::{AuthContext, Principal, RenameOutcome};
+use crate::accounts::{AuthContext, Principal, RenameOutcome, RevokeOutcome};
 use crate::api::AppState;
 use crate::rpc::contract::RpcResponse;
 use crate::rpc::contract::{
@@ -61,8 +61,9 @@ pub(super) fn revoke_device(
 ) -> RpcResponse {
     RpcResponse::AuthDeviceRevoke(
         match state.accounts.revoke_device(auth, &request.device_id) {
-            Ok(true) => DeviceRevokeOutcome::Revoked,
-            Ok(false) => DeviceRevokeOutcome::Unknown,
+            Ok(RevokeOutcome::Revoked) => DeviceRevokeOutcome::Revoked,
+            Ok(RevokeOutcome::HereOnly) => DeviceRevokeOutcome::RevokedHereOnly,
+            Ok(RevokeOutcome::Unknown) => DeviceRevokeOutcome::Unknown,
             Err(error) => DeviceRevokeOutcome::Unavailable(account_failure(error)),
         },
     )

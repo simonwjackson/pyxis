@@ -5865,6 +5865,19 @@
           ]
         },
         {
+          "description": "The token stops working here only: the account is federated, but federation is\noff or did not start, so the other cores still accept the device until it is\nrevoked there (D157).",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "revokedHereOnly"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "status": {

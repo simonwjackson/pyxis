@@ -122,7 +122,10 @@ mod tests {
         );
 
         accounts.replica.bind(&AccountId::new(&grant.account.id));
-        assert!(accounts.revoke_device(&auth, &grant.device.id).unwrap());
+        assert_eq!(
+            accounts.revoke_device(&auth, &grant.device.id).unwrap(),
+            crate::accounts::RevokeOutcome::Revoked
+        );
         assert!(accounts
             .authenticate(&grant.bearer_token)
             .unwrap()
@@ -139,7 +142,11 @@ mod tests {
         crate::federation::guard::mark(dir.path(), &grant.account.id).unwrap();
         accounts.attach_peers(Arc::new(NoPeers { opening: false }));
         let auth = accounts.authenticate(&grant.bearer_token).unwrap().unwrap();
-        assert!(accounts.revoke_device(&auth, &grant.device.id).unwrap());
+        assert_eq!(
+            accounts.revoke_device(&auth, &grant.device.id).unwrap(),
+            crate::accounts::RevokeOutcome::HereOnly,
+            "the outcome says the revoke stays here"
+        );
         assert!(accounts
             .authenticate(&grant.bearer_token)
             .unwrap()
