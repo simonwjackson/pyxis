@@ -22,7 +22,8 @@ struct Saved {
 static FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn lock() -> std::sync::MutexGuard<'static, ()> {
-    FILE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    FILE.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[derive(Clone)]

@@ -154,12 +154,20 @@ fn tag_and_bearer(request: &str) -> (String, String) {
         .lines()
         .find_map(|l| l.strip_prefix("authorization: Bearer "))
         .unwrap_or_default();
-    (rpc["_tag"].as_str().unwrap_or_default().into(), bearer.into())
+    (
+        rpc["_tag"].as_str().unwrap_or_default().into(),
+        bearer.into(),
+    )
 }
 
 impl LoopbackCore {
     fn tags(&self) -> Vec<String> {
-        self.seen.lock().unwrap().iter().map(|(t, _)| t.clone()).collect()
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(t, _)| t.clone())
+            .collect()
     }
     fn saw_token(&self) -> bool {
         self.seen.lock().unwrap().iter().any(|(_, b)| b == TOKEN)
@@ -385,7 +393,10 @@ async fn a_typed_address_the_account_never_listed_never_gets_the_saved_token() {
     let a = LoopbackCore::start("a").await;
     let stranger = LoopbackCore::start("stranger").await;
     let dir = tempfile::tempdir().unwrap();
-    let device = saved_device(dir.path(), serde_json::json!({"address": a.url(), "token": TOKEN}));
+    let device = saved_device(
+        dir.path(),
+        serde_json::json!({"address": a.url(), "token": TOKEN}),
+    );
     let _ = device.connect(&stranger.url(), None).await;
     assert!(!stranger.tags().is_empty(), "the typed core was asked");
     assert!(!stranger.saw_token(), "{:?}", stranger.seen.lock().unwrap());
