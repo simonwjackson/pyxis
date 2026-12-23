@@ -381,7 +381,17 @@ impl Engine {
         let mut exports = Vec::new();
         for domain in &self.domains {
             let values = domain.export(&local_id).map_err(|e| e.0)?;
-            exports.extend(values.into_iter().map(|e| (domain.name(), e)));
+            // A record every peer would refuse must never be written: it would stop the
+            // peers taking anything more from this core's log.
+            exports.extend(values.into_iter().filter_map(|e| {
+                match domain.validate(&e.key, &e.value) {
+                    Ok(()) => Some((domain.name(), e)),
+                    Err(error) => {
+                        tracing::warn!(domain = domain.name(), key = %e.key, %error, "an export fails its own check; not written");
+                        None
+                    }
+                }
+            }));
         }
         let me = self.id();
         // Every tick exports; an export the log already carries writes no state. A save
@@ -520,23 +530,31 @@ impl Engine {
         records: Vec<Record>,
     ) -> Result<Imported, Fault> {
         let mut checked = Vec::with_capacity(records.len());
+        // A signed record whose value this core refuses stops its own log here, and only
+        // that log: logs stay contiguous, and every other log of the batch still applies.
+        let mut refused: BTreeMap<LogId, u64> = BTreeMap::new();
         for record in records {
             if record.account != *account || record.check().is_err() {
                 return Err("peer sent an invalid record".into());
             }
-            if record.domain == MEMBERSHIP {
-                if membership::MemberValue::decode(&record.value).is_none()
-                    || record.key.parse::<NodeId>().is_err()
-                {
-                    return Err("peer sent an invalid membership record".into());
-                }
-            } else if let Some(domain) = self.domain(&record.domain) {
-                domain
-                    .validate(&record.key, &record.value)
-                    .map_err(|e| e.0)?;
+            let problem = if record.domain == MEMBERSHIP {
+                (membership::MemberValue::decode(&record.value).is_none()
+                    || record.key.parse::<NodeId>().is_err())
+                .then(|| "invalid membership record".to_string())
+            } else {
+                self.domain(&record.domain)
+                    .and_then(|d| d.validate(&record.key, &record.value).err())
+                    .map(|e| e.0)
+            };
+            if let Some(problem) = problem {
+                tracing::warn!(author = %record.author, seq = record.seq, domain = %record.domain, key = %record.key, %problem, "refused a record; its log stops there for this batch");
+                let at = refused.entry(record.log()).or_insert(record.seq);
+                *at = (*at).min(record.seq);
+                continue;
             }
             checked.push(record);
         }
+        checked.retain(|r| refused.get(&r.log()).is_none_or(|bad| r.seq < *bad));
         // Fork pairs come again every round; a batch that adds nothing writes no state.
         let known = self.read(|s| {
             s.binding(account).is_some_and(|b| {

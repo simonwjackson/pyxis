@@ -73,6 +73,14 @@ pub fn api_origin(value: &str) -> Result<String, String> {
     if !matches!(url.scheme(), "http" | "https") {
         return Err(invalid("must use http or https"));
     }
+    let unspecified = url
+        .host_str()
+        .map(|h| h.trim_matches(['[', ']']))
+        .and_then(|h| h.parse::<IpAddr>().ok())
+        .is_some_and(|ip| ip.is_unspecified());
+    if unspecified {
+        return Err(invalid("names no host a client can reach (0.0.0.0 or ::)"));
+    }
     if url.host_str().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
@@ -82,18 +90,27 @@ pub fn api_origin(value: &str) -> Result<String, String> {
     {
         return Err(invalid("must be an origin, such as https://pyxis.example"));
     }
-    Ok(url.origin().ascii_serialization())
+    let origin = url.origin().ascii_serialization();
+    if origin.len() > MAX_API_URL {
+        return Err(invalid("is longer than 512 characters"));
+    }
+    Ok(origin)
 }
+
+/// The longest API URL a peer accepts (`federation::access_domain`).
+pub const MAX_API_URL: usize = 512;
 
 /// The URL of the bind address. An unspecified bind (all interfaces) advertises loopback:
 /// the core cannot know which of its addresses a client can reach.
 fn bind_url(host: IpAddr, port: u16) -> String {
-    match host {
+    let url = match host {
         IpAddr::V4(v4) if v4.is_unspecified() => format!("http://127.0.0.1:{port}"),
         IpAddr::V6(v6) if v6.is_unspecified() => format!("http://[::1]:{port}"),
         IpAddr::V4(v4) => format!("http://{v4}:{port}"),
         IpAddr::V6(v6) => format!("http://[{v6}]:{port}"),
-    }
+    };
+    // The canonical form peers check (`http://host:80` is `http://host`).
+    api_origin(&url).unwrap_or(url)
 }
 
 /// Environment lookup, injectable so resolution stays testable without touching the real
@@ -200,7 +217,23 @@ mod tests {
         let lan = resolve(Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 5))), &[]);
         assert_eq!(lan.api_url, "http://192.168.1.5:4488");
 
-        for bad in ["ftp://x", "https://x/rpc", "https://u:p@x", "not a url"] {
+        // Port 80 is the default of http: the canonical origin a peer checks drops it.
+        let port80 = Settings::resolve(None, Some(80), None, None, None, &MapEnv::new(&[]));
+        assert_eq!(port80.api_url, "http://127.0.0.1");
+        assert_eq!(
+            api_origin(&port80.api_url).as_deref(),
+            Ok("http://127.0.0.1")
+        );
+        let long = format!("https://{}.example", "a".repeat(600));
+        for bad in [
+            "ftp://x",
+            "https://x/rpc",
+            "https://u:p@x",
+            "not a url",
+            "http://0.0.0.0:4488",
+            "http://[::]:1",
+            long.as_str(),
+        ] {
             let settings = resolve(None, &[("PYXIS_API_URL", bad)]);
             assert_eq!(settings.api_url, "http://127.0.0.1:4488", "{bad}");
             assert!(settings.api_url_warning.is_some(), "{bad}");

@@ -470,3 +470,162 @@ fn an_export_with_nothing_new_does_not_rewrite_the_state_file() {
     }
     assert_eq!(saved(), after_write, "no save replaced the state file");
 }
+
+/// A domain that refuses the value `bad` and exports what it is given.
+struct Picky(Vec<(&'static str, &'static [u8])>);
+
+impl Domain for Picky {
+    fn name(&self) -> &'static str {
+        "picky"
+    }
+
+    fn export(&self, _: &AccountId) -> Result<Vec<Export>, crate::federation::domain::DomainError> {
+        Ok(self
+            .0
+            .iter()
+            .map(|(key, value)| Export {
+                key: (*key).into(),
+                value: value.to_vec(),
+                basis: Basis::OwnLatest,
+            })
+            .collect())
+    }
+
+    fn validate(
+        &self,
+        _: &str,
+        value: &[u8],
+    ) -> Result<(), crate::federation::domain::DomainError> {
+        if value == b"bad" {
+            return Err(crate::federation::domain::DomainError::new("bad value"));
+        }
+        Ok(())
+    }
+
+    fn project(
+        &self,
+        _: &AccountId,
+        _: &str,
+        _: &[Head],
+    ) -> Result<Projection, crate::federation::domain::DomainError> {
+        Ok(Projection::Unchanged)
+    }
+}
+
+/// One founder `a` that admitted `others`, as a state a core opens from.
+fn founded(a: &Writer, others: &[&Writer]) -> (AccountKey, Bytes<32>, Log) {
+    let nonce = Bytes::<32>::random();
+    let account = AccountKey::derive(&a.id(), &nonce.0);
+    let mut log = Log::default();
+    let mut subjects = vec![(a.id(), "a".to_string())];
+    subjects.extend(
+        others
+            .iter()
+            .enumerate()
+            .map(|(i, w)| (w.id(), format!("p{i}"))),
+    );
+    for (subject, label) in subjects {
+        let value = admission(&label, 1, vec![], &log).encode();
+        log.write(
+            a,
+            account,
+            MEMBERSHIP,
+            &subject.to_string(),
+            value,
+            &Basis::Independent,
+        );
+    }
+    (account, nonce, log)
+}
+
+fn open_picky(dir: &std::path::Path, state: State, picky: Picky) -> Engine {
+    state.save(&dir.join("federation")).unwrap();
+    let config = FederationConfig::from_env(&On).unwrap().unwrap();
+    let store = Store::open(dir).unwrap();
+    let picky = Arc::new(picky);
+    Engine::open(config, store, move |_| vec![picky as Arc<dyn Domain>], None).unwrap()
+}
+
+/// A core never writes a record its own check refuses: every peer would refuse it, and
+/// with it everything after it in this core's log.
+#[test]
+fn an_export_that_fails_its_own_check_is_not_written() {
+    let (dir, a) = core_dir();
+    let (account, nonce, log) = founded(&a, &[]);
+    let mut binding = Binding::new("default", account, nonce, a.id());
+    binding.log = log;
+    binding.refresh();
+    let state = State {
+        bindings: vec![binding],
+        ..State::default()
+    };
+    let engine = open_picky(
+        dir.path(),
+        state,
+        Picky(vec![("good", b"ok"), ("worse", b"bad")]),
+    );
+    assert_eq!(engine.export(&account).unwrap(), 1);
+    engine.read(|s| {
+        let b = s.binding(&account).unwrap();
+        assert_eq!(b.log.by_key("picky", "good").len(), 1);
+        assert!(b.log.by_key("picky", "worse").is_empty());
+    });
+}
+
+/// One refused record stops only its own log: the other members' records in the same
+/// batch are stored, so one bad writer cannot stall the account.
+#[test]
+fn a_refused_record_stops_its_own_log_and_the_rest_of_the_batch_applies() {
+    let (dir, a) = core_dir();
+    let (_b_dir, b) = key();
+    let (_c_dir, c) = key();
+    let (account, nonce, log) = founded(&a, &[&b, &c]);
+    let mut binding = Binding::new("default", account, nonce, a.id());
+    binding.log = log;
+    binding.refresh();
+    let state = State {
+        bindings: vec![binding],
+        ..State::default()
+    };
+    let engine = open_picky(dir.path(), state, Picky(Vec::new()));
+    let mut b_log = Log::default();
+    let b_bad = b_log.write(
+        &b,
+        account,
+        "picky",
+        "x",
+        b"bad".to_vec(),
+        &Basis::Independent,
+    );
+    let b_after = b_log.write(
+        &b,
+        account,
+        "picky",
+        "y",
+        b"ok".to_vec(),
+        &Basis::Independent,
+    );
+    let mut c_log = Log::default();
+    let c_good = c_log.write(
+        &c,
+        account,
+        "picky",
+        "z",
+        b"ok".to_vec(),
+        &Basis::Independent,
+    );
+
+    let imported = engine
+        .import(&account, vec![b_bad, b_after, c_good])
+        .unwrap();
+    assert_eq!(imported.stored, 1);
+    engine.read(|s| {
+        let held = s.binding(&account).unwrap();
+        assert_eq!(held.log.by_key("picky", "z").len(), 1, "c's record applies");
+        assert!(held.log.by_key("picky", "x").is_empty());
+        assert!(
+            held.log.by_key("picky", "y").is_empty(),
+            "b's log stops at the refusal"
+        );
+    });
+}
