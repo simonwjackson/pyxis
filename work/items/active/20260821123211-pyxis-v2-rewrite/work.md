@@ -23,6 +23,15 @@ requirements and decisions were captured directly into `plan.md` sections
 
 ## Current position
 
+**2026-12-23, any core of the account (D151, D152, PD14, PD15; branch
+`forgerie/player-connects-to-any-core-364e`, not landed).** `account.cores.list` names
+every core with the API URL it advertises (`PYXIS_API_URL`, else its bind address); device
+tokens work on every core through published verifiers in the new `access` domain. The
+player keeps every core in `device.json`, tries this host's core first and switches
+without a restart; its session follows by `session.continue`. Deploy needs both cores on
+this build: unzen with `PYXIS_API_URL=https://pyxis.hummingbird-lake.ts.net`. A device
+token unzen issued before this build works on asama only after unzen runs it once.
+
 **2026-12-20, M17 stage 1 (branch `federation/peers`, not landed).** Per-account peer
 federation (D41–D52): `docs/architecture/federation-authority.md` (U65), the federation
 core (U66), peers, pairing and the operator socket (U67), and the listen journal as the
