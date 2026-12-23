@@ -1,3 +1,4 @@
+use super::cores::{self, Cores};
 use super::wire::*;
 use reqwest::{redirect::Policy, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -122,41 +123,53 @@ impl<T> Response<T> {
 pub struct Client {
     pub device_name: String,
     pub(super) http: reqwest::Client,
-    pub(super) url: Url,
+    /// The cores of the account and the one in use, shared by every clone (PD14).
+    pub(super) cores: Cores,
     pub(super) token: Option<String>,
     pub(super) device_id: Option<String>,
+    /// Where the core list is kept; `None` for a probe or a client pinned to one core.
+    pub(super) device: Option<super::Device>,
+    /// A pinned client talks to one core and never switches (a probe, or a command to
+    /// the core that hosts a session).
+    pub(super) pinned: bool,
+    /// Overrides every request deadline (probes answer fast or count as down).
+    pub(super) limit: Option<Duration>,
 }
 
 impl Client {
     pub(super) fn new(address: &str, token: Option<String>) -> Result<Self> {
-        let address = if address.contains("://") {
-            address.to_owned()
-        } else {
-            format!("http://{address}")
-        };
-        let mut url = Url::parse(&address).map_err(|_| Error::Address)?;
-        if !matches!(url.scheme(), "http" | "https")
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.path() != "/"
-            || url.query().is_some()
-            || url.fragment().is_some()
-        {
-            return Err(Error::Address);
-        }
-        url.set_path("/rpc");
+        let url = cores::origin(address).ok_or(Error::Address)?;
+        Self::over(Cores::new(&url, Vec::new()), token)
+    }
+
+    /// A client of these cores, starting with the one `cores` names as current.
+    pub(super) fn over(cores: Cores, token: Option<String>) -> Result<Self> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
+            .connect_timeout(Duration::from_secs(5))
             .redirect(Policy::none())
             .build()
             .map_err(|_| Error::Defect)?;
         Ok(Self {
             http,
-            url,
+            cores,
             token,
             device_id: None,
             device_name: NAME.into(),
+            device: None,
+            pinned: false,
+            limit: None,
         })
+    }
+
+    /// The origin of the core in use, such as `https://pyxis.example/`.
+    pub(super) fn base(&self) -> Url {
+        Url::parse(&self.cores.url()).expect("a core URL is a checked origin")
+    }
+
+    /// The cores this client knows and the one in use, for the screen.
+    pub fn cores(&self) -> &Cores {
+        &self.cores
     }
 
     pub(super) async fn call<T: DeserializeOwned>(
@@ -177,17 +190,44 @@ impl Client {
         }
         response.resolve(tag).and(Err(Error::Defect))
     }
+    /// One request to the core in use. When it never reached that core (no connection, or
+    /// a gateway in front of it answered that the core is down), the client switches to
+    /// another core of the account and sends it there once. A timeout is not resent, since
+    /// the core may have acted on it; the next request goes to another core if this one is
+    /// down.
     async fn request<T: DeserializeOwned>(
         &self,
         tag: &'static str,
         payload: impl Serialize,
     ) -> Result<Response<T>> {
+        let body =
+            serde_json::to_value(Request { _tag: tag, payload }).map_err(|_| Error::Defect)?;
+        let url = self.cores.url();
+        match self.post(&url, tag, &body).await {
+            Err(Sent::NotSent) if !self.pinned => match self.fail_over(&url, false).await {
+                Some(next) => self.post(&next, tag, &body).await.map_err(Sent::error),
+                None => Err(Error::Unreachable),
+            },
+            Err(Sent::Timeout) if !self.pinned => {
+                let check = self.clone();
+                tokio::spawn(async move { check.fail_over(&url, true).await });
+                Err(Error::Timeout)
+            }
+            result => result.map_err(Sent::error),
+        }
+    }
+    async fn post<T: DeserializeOwned>(
+        &self,
+        base: &str,
+        tag: &'static str,
+        body: &serde_json::Value,
+    ) -> std::result::Result<Response<T>, Sent> {
         let mut req = self
             .http
-            .post(self.url.clone())
-            .timeout(deadline(tag))
+            .post(format!("{base}/rpc"))
+            .timeout(self.limit.unwrap_or_else(|| deadline(tag)))
             .header("x-pyxis-contract", CONTRACT)
-            .json(&Request { _tag: tag, payload });
+            .json(body);
         if let Some(token) = &self.token {
             if tag != "system.status.get" {
                 req = req.bearer_auth(token);
@@ -195,8 +235,14 @@ impl Client {
         }
         let started = std::time::Instant::now();
         let response = req.send().await.map_err(|e| {
-            tracing::warn!(tag, timeout = e.is_timeout(), "RPC transport failed");
-            network_error(e)
+            tracing::warn!(tag, base, timeout = e.is_timeout(), "RPC transport failed");
+            if e.is_connect() {
+                Sent::NotSent
+            } else if e.is_timeout() {
+                Sent::Timeout
+            } else {
+                Sent::Failed(network_error(e))
+            }
         })?;
         tracing::debug!(
             tag,
@@ -205,11 +251,16 @@ impl Client {
             "RPC response"
         );
         match response.status().as_u16() {
-            200 => response.json::<Response<T>>().await.map_err(network_error),
-            401 => Err(Error::AuthRequired),
-            403 => Err(Error::Rejected),
-            500..=599 => Err(Error::Unreachable),
-            _ => Err(Error::Defect),
+            200 => response
+                .json::<Response<T>>()
+                .await
+                .map_err(|e| Sent::Failed(network_error(e))),
+            401 => Err(Sent::Failed(Error::AuthRequired)),
+            403 => Err(Sent::Failed(Error::Rejected)),
+            // A gateway (the tailnet sidecar) answers for a core that is not running.
+            502..=504 => Err(Sent::NotSent),
+            500..=599 => Err(Sent::Failed(Error::Unreachable)),
+            _ => Err(Sent::Failed(Error::Defect)),
         }
     }
 
@@ -313,6 +364,24 @@ pub(super) fn deadline(tag: &str) -> Duration {
         "source.search.run" => super::source::SEARCH_DEADLINE + PLUGIN_CALL + MARGIN,
         tag if tag.starts_with("source.") => PLUGIN_CALL + MARGIN,
         _ => Duration::from_secs(20),
+    }
+}
+
+/// How one send went, before the answer is read.
+enum Sent {
+    /// It never reached the core: safe to send to another one.
+    NotSent,
+    Timeout,
+    Failed(Error),
+}
+
+impl Sent {
+    fn error(self) -> Error {
+        match self {
+            Sent::NotSent => Error::Unreachable,
+            Sent::Timeout => Error::Timeout,
+            Sent::Failed(e) => e,
+        }
     }
 }
 

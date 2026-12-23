@@ -1,3 +1,5 @@
+use super::cores::{self, Cores, Known};
+use super::failover::Choice;
 use super::{Client, Error};
 use serde::{Deserialize, Serialize};
 use std::{env, fs, io::ErrorKind, os::unix::fs::PermissionsExt, path::PathBuf};
@@ -5,11 +7,17 @@ use std::{env, fs, io::ErrorKind, os::unix::fs::PermissionsExt, path::PathBuf};
 #[derive(Serialize, Deserialize)]
 struct Saved {
     name: Option<String>,
+    /// The core used last. A file from before PD14 holds only this; the list is learned
+    /// on first contact.
     address: String,
     token: Option<String>,
     device_id: Option<String>,
+    /// Every core of the account this device knows, as the account listed them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cores: Vec<Known>,
 }
 
+#[derive(Clone)]
 pub struct Device(PathBuf);
 
 impl Device {
@@ -53,30 +61,99 @@ impl Device {
         Ok(self.read()?.map(|s| s.address))
     }
 
+    /// Every core this device knows, the last one used included.
+    fn known(saved: &Saved) -> Vec<Known> {
+        let mut known = saved.cores.clone();
+        if let Some(url) = cores::origin(&saved.address) {
+            if !known.iter().any(|k| k.url == url) {
+                known.push(Known::address(&url));
+            }
+        }
+        known
+    }
+
+    /// Open the saved device on any core of its account, or sign in at a typed address.
+    ///
+    /// With the saved address and no code, every known core is probed and the first that
+    /// accepts the token is used, this host's core first (PD14). When none accepts it but
+    /// a listed core answers, the saved address moves to that core and the device needs a
+    /// pairing code there. A typed address that is not a known core, or any code, signs
+    /// in at that address: the saved token first, then a claim or the pairing code.
     pub async fn connect(&self, address: &str, code: Option<&str>) -> Result<Client, Error> {
-        let address = address.trim().to_owned();
-        let saved = self.read()?.filter(|s| s.address == address);
-        let mut client = Client::new(&address, saved.as_ref().and_then(|s| s.token.clone()))?;
+        let typed = cores::origin(address).ok_or(Error::Address)?;
+        let saved = self.read()?;
+        let known = saved.as_ref().map(Self::known).unwrap_or_default();
+        let token = saved.as_ref().and_then(|s| s.token.clone());
+        let ours = code.is_none() && token.is_some() && known.iter().any(|k| k.url == typed);
+        let mut client = Client::over(Cores::new(&typed, known.clone()), token.clone())?;
         if let Some(name) = saved.as_ref().and_then(|s| s.name.clone()) {
             client.device_name = name;
         }
-        client.device_id = saved.and_then(|s| s.device_id);
-        if client.token.is_none() {
+        client.device_id = saved.as_ref().and_then(|s| s.device_id.clone());
+        client.device = Some(self.clone());
+        if ours {
+            return match client.choose().await {
+                Choice::Use(_) => Ok(client),
+                Choice::Refused(url) => {
+                    self.move_to(&url)?;
+                    Err(Error::PairingRequired)
+                }
+                Choice::Down => Err(Error::Unreachable),
+            };
+        }
+        if code.is_some() {
+            client.token = None;
+        }
+        let signed = match client.token {
+            Some(_) => client.sign_in(None).await,
+            None => Err(Error::AuthRequired),
+        };
+        if matches!(signed, Err(Error::AuthRequired)) {
+            client.token = None;
+            client.device_id = None;
             self.save(&Saved {
-                address: address.clone(),
+                address: typed.clone(),
                 token: None,
                 device_id: None,
-                name: None,
+                name: saved.as_ref().and_then(|s| s.name.clone()),
+                cores: known.clone(),
             })?;
+            client.sign_in(code).await?;
+        } else {
+            signed?;
         }
-        client.sign_in(code).await?;
         self.save(&Saved {
-            address,
+            address: typed,
             token: client.token.clone(),
             device_id: client.device_id.clone(),
             name: Some(client.device_name.clone()),
+            cores: known,
         })?;
+        client.refresh_cores().await;
         Ok(client)
+    }
+
+    /// Keep the core in use and the cores the account listed.
+    pub(super) fn remember(
+        &self,
+        client: &Client,
+        url: &str,
+        known: &[Known],
+    ) -> Result<(), Error> {
+        let mut saved = self.read()?.ok_or(Error::Storage)?;
+        if saved.token != client.token {
+            return Err(Error::AuthRequired);
+        }
+        saved.address = url.into();
+        saved.cores = known.to_vec();
+        self.save(&saved)
+    }
+
+    /// The core a pairing code is for: a listed core that answered and refused the token.
+    fn move_to(&self, url: &str) -> Result<(), Error> {
+        let mut saved = self.read()?.ok_or(Error::Storage)?;
+        saved.address = url.into();
+        self.save(&saved)
     }
 
     pub(super) fn identify(&self, client: &Client, id: String) -> Result<(), Error> {

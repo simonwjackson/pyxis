@@ -51,17 +51,29 @@ enum Frame {
 
 impl Client {
     pub async fn realtime(&self, commands: mpsc::Sender<Notice>) {
-        let mut url = self.url.clone();
-        let protocol = if url.scheme() == "https" { "wss" } else { "ws" };
-        if url.set_scheme(protocol).is_err() {
-            return;
-        }
-        url.set_path("/realtime");
         let mut delay = 1;
         loop {
-            if let Ok(Ok((mut socket, _))) =
-                timeout(Duration::from_secs(12), connect_async(url.as_str())).await
-            {
+            // The core in use now: after a switch the socket follows it.
+            let core = self.cores.url();
+            let mut url = self.base();
+            let protocol = if url.scheme() == "https" { "wss" } else { "ws" };
+            if url.set_scheme(protocol).is_err() {
+                return;
+            }
+            url.set_path("/realtime");
+            let connected = timeout(Duration::from_secs(12), connect_async(url.as_str())).await;
+            if !matches!(connected, Ok(Ok(_))) {
+                // Nothing to say on this core: find one that answers, so the screen and
+                // the next request switch even while nobody taps.
+                if self
+                    .fail_over(&core, true)
+                    .await
+                    .is_some_and(|next| next != core)
+                {
+                    delay = 1;
+                }
+            }
+            if let Ok(Ok((mut socket, _))) = connected {
                 let hello = serde_json::json!({"_tag":"realtime.hello","payload":{"contractId":CONTRACT,"bearerToken":self.token,"topics":["sessions"],"sessionRetirements":true}});
                 if socket
                     .send(Message::Text(hello.to_string().into()))

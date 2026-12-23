@@ -93,14 +93,14 @@ impl Client {
     /// `size` asks the core for a provider picture at that many pixels (`GET /artwork`);
     /// None fetches the reference as it is (the original).
     fn cover(&self, reference: &str, size: Option<u32>) -> Option<Fetch> {
-        let url = self.url.join(reference).ok()?;
-        let own = url.origin() == self.url.origin();
+        let url = self.base().join(reference).ok()?;
+        let own = url.origin() == self.base().origin();
         if !own && url.scheme() != "https" {
             return None;
         }
         let (url, own, original) = match size {
             Some(px) if !own => {
-                let mut route = self.url.join("/artwork").ok()?;
+                let mut route = self.base().join("/artwork").ok()?;
                 route
                     .query_pairs_mut()
                     .append_pair("src", url.as_str())
@@ -110,7 +110,7 @@ impl Client {
             _ => (url, own, None),
         };
         let key = Sha256::new()
-            .chain_update(self.url.as_str())
+            .chain_update(self.base().as_str())
             .chain_update(self.token.as_deref()?)
             .chain_update(url.as_str())
             .finalize();
@@ -194,7 +194,7 @@ impl Client {
                 .to_str()
                 .ok()?;
             let next = url.join(location).ok()?;
-            if next.scheme() != "https" || next.origin() == self.url.origin() {
+            if next.scheme() != "https" || next.origin() == self.base().origin() {
                 return None;
             }
             response = self.http.get(next).send().await.ok()?;

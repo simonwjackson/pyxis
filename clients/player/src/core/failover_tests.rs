@@ -1,0 +1,301 @@
+//! Failover against in-process cores that speak the RPC wire: each one answers
+//! `system.status.get`, `account.cores.list` and `account.settings.get`, accepts one
+//! device token, and can be stopped and started again on its port.
+use super::*;
+use crate::core::Device;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+const TOKEN: &str = "pyx_dev_failover";
+
+/// One core: its port, the token it accepts, what it lists, and how many RPCs it served.
+struct LoopbackCore {
+    port: u16,
+    label: String,
+    accepts: Arc<Mutex<String>>,
+    lists: Arc<Mutex<Vec<(String, String)>>>,
+    served: Arc<AtomicUsize>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl LoopbackCore {
+    async fn start(label: &str) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut core = LoopbackCore {
+            port,
+            label: label.into(),
+            accepts: Arc::new(Mutex::new(TOKEN.into())),
+            lists: Default::default(),
+            served: Default::default(),
+            task: None,
+        };
+        core.serve(listener);
+        core
+    }
+    fn url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+    fn known(&self) -> Known {
+        Known {
+            url: self.url(),
+            label: self.label.clone(),
+            node_id: Some(format!("node-{}", self.label)),
+        }
+    }
+    fn served(&self) -> usize {
+        self.served.load(Ordering::SeqCst)
+    }
+    /// List these cores in `account.cores.list`.
+    fn list(&self, cores: &[&LoopbackCore]) {
+        *self.lists.lock().unwrap() = cores.iter().map(|c| (c.url(), c.label.clone())).collect();
+    }
+    fn stop(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+    async fn restart(&mut self) {
+        self.stop();
+        tokio::task::yield_now().await;
+        let listener = TcpListener::bind(("127.0.0.1", self.port)).await.unwrap();
+        self.serve(listener);
+    }
+    fn serve(&mut self, listener: TcpListener) {
+        let (accepts, lists, served) = (
+            self.accepts.clone(),
+            self.lists.clone(),
+            self.served.clone(),
+        );
+        let label = self.label.clone();
+        self.task = Some(tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                let (accepts, lists, served, label) = (
+                    accepts.clone(),
+                    lists.clone(),
+                    served.clone(),
+                    label.clone(),
+                );
+                tokio::spawn(async move {
+                    let request = read_request(&mut socket).await;
+                    let token = accepts.lock().unwrap().clone();
+                    let lists = lists.lock().unwrap().clone();
+                    let body = answer(&request, &token, &lists, &label);
+                    served.fetch_add(1, Ordering::SeqCst);
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = socket.write_all(reply.as_bytes()).await;
+                });
+            }
+        }));
+    }
+}
+
+impl Drop for LoopbackCore {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+async fn read_request(socket: &mut tokio::net::TcpStream) -> String {
+    let mut data = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = socket.read(&mut buf).await.unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        data.extend_from_slice(&buf[..n]);
+        let text = String::from_utf8_lossy(&data);
+        if let Some(end) = text.find("\r\n\r\n") {
+            let length = text[..end]
+                .lines()
+                .find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.eq_ignore_ascii_case("content-length")
+                        .then(|| v.trim().parse::<usize>().ok())?
+                })
+                .unwrap_or(0);
+            if data.len() >= end + 4 + length {
+                break;
+            }
+        }
+    }
+    String::from_utf8_lossy(&data).into_owned()
+}
+
+fn answer(request: &str, token: &str, lists: &[(String, String)], label: &str) -> String {
+    let (head, body) = request.split_once("\r\n\r\n").unwrap_or_default();
+    let rpc: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let tag = rpc["_tag"].as_str().unwrap_or_default();
+    let bearer = head
+        .lines()
+        .find_map(|l| l.strip_prefix("authorization: Bearer "))
+        .unwrap_or_default();
+    let ready = |value: serde_json::Value| serde_json::json!({ "_tag": tag, "outcome": { "status": "ready", "value": value } });
+    let reply = match tag {
+        "system.status.get" => ready(
+            serde_json::json!({ "contractId": super::super::client::CONTRACT, "pluginCount": 0 }),
+        ),
+        _ if bearer != token => {
+            serde_json::json!({ "_tag": "rpc.failure", "outcome": { "status": "rejected",
+            "value": { "code": "auth.invalidToken", "message": "", "retryable": false } } })
+        }
+        "account.cores.list" => ready(serde_json::Value::Array(
+            lists
+                .iter()
+                .enumerate()
+                .map(|(i, (url, l))| {
+                    serde_json::json!({ "nodeId": format!("node-{l}"), "label": l, "apiUrl": url,
+                        "thisCore": i == 0 && l == label })
+                })
+                .collect(),
+        )),
+        _ => ready(serde_json::json!({ "core": label })),
+    };
+    reply.to_string()
+}
+
+fn client(cores: &[&LoopbackCore]) -> Client {
+    let known: Vec<Known> = cores.iter().map(|c| c.known()).collect();
+    let first = known[0].url.clone();
+    Client::over(Cores::new(&first, known), Some(TOKEN.into())).unwrap()
+}
+
+/// The core that answered an ordinary read.
+async fn served_by(client: &Client) -> Result<String, Error> {
+    let answer: serde_json::Value = client.call("account.settings.get", Empty {}).await?;
+    Ok(answer["core"].as_str().unwrap_or_default().to_string())
+}
+
+#[tokio::test]
+async fn fails_over_from_a_dead_core_to_a_live_one_and_back() {
+    let mut a = LoopbackCore::start("a").await;
+    let mut b = LoopbackCore::start("b").await;
+    let c = LoopbackCore::start("c").await;
+    for core in [&a, &b, &c] {
+        core.list(&[&a, &b, &c]);
+    }
+    let client = client(&[&a, &b, &c]);
+    let mut changes = client.cores().subscribe();
+    assert_eq!(served_by(&client).await.unwrap(), "a");
+
+    a.stop();
+    // The same request reaches b: nothing was sent to a, so it is sent once more.
+    assert_eq!(served_by(&client).await.unwrap(), "b");
+    assert_eq!(client.cores().url(), b.url());
+    assert!(
+        changes.has_changed().unwrap(),
+        "the screen hears the switch"
+    );
+    assert_eq!(changes.borrow_and_update().url, b.url());
+    // Every clone follows: library, playback and realtime hold clones.
+    let clone = client.clone();
+    assert_eq!(served_by(&clone).await.unwrap(), "b");
+
+    a.restart().await;
+    b.stop();
+    assert_eq!(
+        served_by(&client).await.unwrap(),
+        "a",
+        "back to the first in order"
+    );
+
+    a.stop();
+    assert_eq!(
+        served_by(&client).await.unwrap(),
+        "c",
+        "a third core takes over"
+    );
+    assert_eq!(client.cores().current().known.len(), 3);
+    drop(c);
+    assert_eq!(served_by(&client).await, Err(Error::Unreachable));
+}
+
+#[tokio::test]
+async fn a_core_that_refuses_the_token_is_skipped() {
+    let mut a = LoopbackCore::start("a").await;
+    let b = LoopbackCore::start("b").await;
+    let c = LoopbackCore::start("c").await;
+    *b.accepts.lock().unwrap() = "another device".into();
+    for core in [&a, &b, &c] {
+        core.list(&[&a, &b, &c]);
+    }
+    let client = client(&[&a, &b, &c]);
+    a.stop();
+    assert_eq!(served_by(&client).await.unwrap(), "c");
+    assert_eq!(client.cores().url(), c.url());
+    assert!(b.served() >= 1, "b answered, then refused the token");
+}
+
+#[tokio::test]
+async fn more_than_two_cores_are_learned_from_any_core_and_kept() {
+    let a = LoopbackCore::start("a").await;
+    let (b, c, d) = (
+        LoopbackCore::start("b").await,
+        LoopbackCore::start("c").await,
+        LoopbackCore::start("d").await,
+    );
+    a.list(&[&a, &b, &c, &d]);
+    let client = client(&[&a]);
+    assert_eq!(client.choose().await, Choice::Use(a.url()));
+    let known = client.cores().current().known;
+    assert_eq!(known.len(), 4, "{known:?}");
+    assert_eq!(client.cores().name_of("node-d").as_deref(), Some("d"));
+}
+
+#[tokio::test]
+async fn an_address_only_device_file_keeps_working_and_learns_the_list() {
+    let mut a = LoopbackCore::start("a").await;
+    let b = LoopbackCore::start("b").await;
+    a.list(&[&a, &b]);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("pyxis-player/device.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let old = serde_json::json!({"name": "phone", "address": a.url(), "token": TOKEN, "device_id": "01DEV"});
+    std::fs::write(&file, old.to_string()).unwrap();
+
+    let device = Device::at(dir.path().to_owned());
+    let client = device.connect(&a.url(), None).await.unwrap();
+    assert_eq!(client.cores().url(), a.url());
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved["cores"].as_array().unwrap().len(), 2, "{saved}");
+    assert_eq!(saved["token"], TOKEN);
+    assert_eq!(saved["device_id"], "01DEV");
+
+    // Next start with a gone: the saved list leads to b, and the file says so.
+    a.stop();
+    let client = device
+        .connect(&device.address().unwrap().unwrap(), None)
+        .await
+        .unwrap();
+    assert_eq!(served_by(&client).await.unwrap(), "b");
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved["address"], b.url());
+}
+
+#[test]
+fn a_refusing_core_is_offered_for_pairing_only_when_the_account_listed_it() {
+    let listed = Known::address("http://127.0.0.1:2");
+    let local = Known::address(cores::LOCAL_CORE);
+    let order = vec![local.clone(), listed.clone()];
+    let refused = [Probe::Refused, Probe::Refused];
+    assert_eq!(
+        pick(&order, &refused, std::slice::from_ref(&listed), ""),
+        Choice::Refused(listed.url.clone())
+    );
+    let only_local = [Probe::Refused, Probe::Down];
+    assert_eq!(pick(&order, &only_local, &[listed], ""), Choice::Down);
+    let healthy = [Probe::Down, Probe::Healthy(Vec::new())];
+    assert_eq!(
+        pick(&order, &healthy, &[], ""),
+        Choice::Use("http://127.0.0.1:2".into())
+    );
+}

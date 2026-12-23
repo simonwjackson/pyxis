@@ -25,7 +25,7 @@ pub struct Stream {
 }
 impl Client {
     pub fn stream(&self, id: &str) -> Stream {
-        let mut url = self.url.clone();
+        let mut url = self.base();
         url.path_segments_mut()
             .expect("HTTP origin")
             .clear()
