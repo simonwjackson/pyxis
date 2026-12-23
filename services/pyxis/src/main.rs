@@ -181,7 +181,7 @@ async fn main() -> anyhow::Result<()> {
         }
     };
     let state = match &federation {
-        Some(federation) => state.with_federation(federation.slot()),
+        Some(federation) => state.with_federation(federation.slot(), federation.failed()),
         None => state,
     };
     let media = state.media.clone();

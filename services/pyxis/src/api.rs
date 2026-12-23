@@ -188,12 +188,18 @@ impl AppState {
     }
 
     /// Let RPC read and settle federated conflicts once the engine opens.
-    pub fn with_federation(mut self, slot: EngineSlot) -> Self {
+    /// `failed` is set when the engine could not open (`Federation::failed`).
+    pub fn with_federation(
+        mut self,
+        slot: EngineSlot,
+        failed: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
         // Device tokens other cores of the account issued authenticate here too (D152).
         self.accounts
-            .attach_peers(Arc::new(crate::federation::access_domain::EnginePeers(
-                slot.clone(),
-            )));
+            .attach_peers(Arc::new(crate::federation::access_domain::EnginePeers {
+                slot: slot.clone(),
+                failed,
+            }));
         self.federation = slot;
         self
     }

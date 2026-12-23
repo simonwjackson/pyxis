@@ -40,6 +40,8 @@ pub(crate) type LiveRounds = BTreeMap<(NodeId, AccountKey), Vec<(u64, Cancellati
 pub struct Federation {
     stop: CancellationToken,
     engine: Arc<OnceLock<Arc<Engine>>>,
+    /// Set when the engine could not open: the core serves without federation.
+    failed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Drop for Federation {
@@ -70,7 +72,8 @@ impl Federation {
     ) -> Federation {
         let stop = CancellationToken::new();
         let slot: Arc<OnceLock<Arc<Engine>>> = Arc::default();
-        let (task_stop, task_slot) = (stop.clone(), slot.clone());
+        let failed: Arc<std::sync::atomic::AtomicBool> = Arc::default();
+        let (task_stop, task_slot, task_failed) = (stop.clone(), slot.clone(), failed.clone());
         tokio::spawn(async move {
             let opened = crate::ambient::blocking(move || {
                 Engine::open_core(config, store, listen, library, sessions, events, media)
@@ -78,8 +81,14 @@ impl Federation {
             .await;
             let engine = match opened {
                 Ok(Ok(engine)) => Arc::new(engine),
-                Ok(Err(error)) => return tracing::error!(%error, "federation did not start"),
-                Err(error) => return tracing::error!(%error, "federation did not start"),
+                Ok(Err(error)) => {
+                    task_failed.store(true, std::sync::atomic::Ordering::SeqCst);
+                    return tracing::error!(%error, "federation did not start");
+                }
+                Err(error) => {
+                    task_failed.store(true, std::sync::atomic::Ordering::SeqCst);
+                    return tracing::error!(%error, "federation did not start");
+                }
             };
             let _ = task_slot.set(engine.clone());
             // D113: members' verified copies become remote candidates for playback.
@@ -94,7 +103,11 @@ impl Federation {
             tracing::info!(node = %engine.node.id(), "federation started");
             super::network::run(engine, task_stop).await;
         });
-        Federation { stop, engine: slot }
+        Federation {
+            stop,
+            engine: slot,
+            failed,
+        }
     }
 
     /// The engine once it has opened; `None` while starting or after a start failure.
@@ -105,6 +118,11 @@ impl Federation {
     /// The slot the engine appears in once it opens, for readers such as the RPC layer.
     pub fn slot(&self) -> Arc<OnceLock<Arc<Engine>>> {
         self.engine.clone()
+    }
+
+    /// True once the engine failed to open; it stays false while it is still opening.
+    pub fn failed(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.failed.clone()
     }
 }
 

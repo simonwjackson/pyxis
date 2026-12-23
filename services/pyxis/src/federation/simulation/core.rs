@@ -138,7 +138,7 @@ impl SimCore {
             let slot: Arc<OnceLock<Arc<Engine>>> = Arc::default();
             let _ = slot.set(engine.clone());
             Ok(Up {
-                state: state.with_federation(slot),
+                state: state.with_federation(slot, Default::default()),
                 engine,
             })
         });

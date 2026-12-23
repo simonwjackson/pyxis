@@ -215,12 +215,18 @@ impl Accounts {
         let account = &auth.account_id;
         let _replica = self.replica.lock();
         // A federated account whose binding the engine has not opened yet captures no fact:
-        // the token would die here and stay valid on every other core (D152).
-        if self.peers.get().is_some()
-            && crate::federation::guard::is_marked(self.store.state_dir(), account.as_str())
-            && !self.replica.is_bound(account)
-        {
+        // the token would die here and stay valid on every other core (D152). Wait only
+        // while the engine is still opening; with federation off or failed, revoke here.
+        let unbound = crate::federation::guard::is_marked(self.store.state_dir(), account.as_str())
+            && !self.replica.is_bound(account);
+        if unbound && self.peers.get().is_some_and(|p| p.opening()) {
             return Err(AccountError::FederationStarting);
+        }
+        if unbound {
+            tracing::warn!(
+                device = device_id,
+                "federation is off or did not start: this revocation stays on this core"
+            );
         }
         let local = self
             .store

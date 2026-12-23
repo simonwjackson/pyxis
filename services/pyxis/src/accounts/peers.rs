@@ -29,6 +29,9 @@ pub trait PeerCredentials: Send + Sync {
     /// The device whose published verifier equals `token_hash`, if a current member
     /// published one.
     fn device(&self, token_hash: &str) -> Option<PeerDevice>;
+
+    /// True while federation is configured and its engine is still opening.
+    fn opening(&self) -> bool;
 }
 
 /// Where the verifiers appear once federation opens. Shared by every clone of
@@ -79,12 +82,18 @@ mod tests {
     use crate::accounts::{AccountError, ClaimOutcome};
     use crate::db::store::Store;
 
-    /// Verifiers from no other core: federation is on, and no peer published any.
-    struct NoPeers;
+    /// Verifiers from no other core: federation is on, no peer published any, and the
+    /// engine is still opening or failed to open.
+    struct NoPeers {
+        opening: bool,
+    }
 
     impl PeerCredentials for NoPeers {
         fn device(&self, _: &str) -> Option<PeerDevice> {
             None
+        }
+        fn opening(&self) -> bool {
+            self.opening
         }
     }
 
@@ -96,7 +105,7 @@ mod tests {
             panic!("claim");
         };
         crate::federation::guard::mark(dir.path(), &grant.account.id).unwrap();
-        accounts.attach_peers(Arc::new(NoPeers));
+        accounts.attach_peers(Arc::new(NoPeers { opening: true }));
         let auth = accounts.authenticate(&grant.bearer_token).unwrap().unwrap();
 
         let early = accounts.revoke_device(&auth, &grant.device.id);
@@ -113,6 +122,23 @@ mod tests {
         );
 
         accounts.replica.bind(&AccountId::new(&grant.account.id));
+        assert!(accounts.revoke_device(&auth, &grant.device.id).unwrap());
+        assert!(accounts
+            .authenticate(&grant.bearer_token)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn after_a_failed_federation_start_a_revocation_applies_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let accounts = Accounts::open(Store::open(dir.path()).unwrap()).unwrap();
+        let ClaimOutcome::Ready(grant) = accounts.claim_device("phone").unwrap() else {
+            panic!("claim");
+        };
+        crate::federation::guard::mark(dir.path(), &grant.account.id).unwrap();
+        accounts.attach_peers(Arc::new(NoPeers { opening: false }));
+        let auth = accounts.authenticate(&grant.bearer_token).unwrap().unwrap();
         assert!(accounts.revoke_device(&auth, &grant.device.id).unwrap());
         assert!(accounts
             .authenticate(&grant.bearer_token)

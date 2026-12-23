@@ -243,12 +243,20 @@ fn device_for(engine: &Engine, token_hash: &str) -> Option<PeerDevice> {
 }
 
 /// The engine as the verifier source of `accounts`, once it opens.
-pub struct EnginePeers(pub Arc<std::sync::OnceLock<Arc<Engine>>>);
+pub struct EnginePeers {
+    pub slot: Arc<std::sync::OnceLock<Arc<Engine>>>,
+    /// Set when the engine could not open (`Federation::failed`).
+    pub failed: Arc<std::sync::atomic::AtomicBool>,
+}
 
 impl PeerCredentials for EnginePeers {
     fn device(&self, token_hash: &str) -> Option<PeerDevice> {
-        let engine: &Arc<Engine> = self.0.get()?;
+        let engine: &Arc<Engine> = self.slot.get()?;
         device_for(engine, token_hash)
+    }
+
+    fn opening(&self) -> bool {
+        self.slot.get().is_none() && !self.failed.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
