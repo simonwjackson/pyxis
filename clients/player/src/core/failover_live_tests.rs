@@ -65,11 +65,19 @@ impl LiveCore {
             .expect("start pyxis");
         self.child = Some(child);
         let deadline = Instant::now() + Duration::from_secs(30);
-        while self.control(&["status"]).get("addrs").is_none_or(Value::is_null) {
+        while self
+            .control(&["status"])
+            .get("addrs")
+            .is_none_or(Value::is_null)
+        {
             assert!(Instant::now() < deadline, "core did not start");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        while self.rpc("system.status.get", json!({}), None).await.is_err() {
+        while self
+            .rpc("system.status.get", json!({}), None)
+            .await
+            .is_err()
+        {
             assert!(Instant::now() < deadline, "API did not start");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -120,7 +128,10 @@ impl Drop for LiveCore {
     }
 }
 
-async fn eventually<F: std::future::Future<Output = bool>>(what: &str, mut check: impl FnMut() -> F) {
+async fn eventually<F: std::future::Future<Output = bool>>(
+    what: &str,
+    mut check: impl FnMut() -> F,
+) {
     let deadline = Instant::now() + Duration::from_secs(45);
     while !check().await {
         assert!(Instant::now() < deadline, "timed out: {what}");
@@ -142,7 +153,15 @@ async fn live_failover_between_two_federated_cores_keeps_the_token_and_the_queue
         .as_str()
         .expect("ticket")
         .to_string();
-    let joined = b.control(&["join", "--account", "default", "--ticket", &ticket, "--label", "b"]);
+    let joined = b.control(&[
+        "join",
+        "--account",
+        "default",
+        "--ticket",
+        &ticket,
+        "--label",
+        "b",
+    ]);
     let code = joined["code"].as_str().expect("join code").to_string();
     a.control(&["admit", "--account", "default", "--code", &code]);
     eventually("b joins a's account", || async {
@@ -155,7 +174,10 @@ async fn live_failover_between_two_federated_cores_keeps_the_token_and_the_queue
         .rpc("auth.pairing.create", json!({}), Some(&owner))
         .await
         .unwrap();
-    let pairing = pairing["outcome"]["value"]["code"].as_str().unwrap().to_string();
+    let pairing = pairing["outcome"]["value"]["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let home = tempfile::tempdir().unwrap();
     let device = Device::at(home.path().to_owned());
     let mut client = device.connect(&a.url(), Some(&pairing)).await.unwrap();
@@ -164,7 +186,13 @@ async fn live_failover_between_two_federated_cores_keeps_the_token_and_the_queue
         client.cores().current().known.len() == 2
     })
     .await;
-    let labels: Vec<String> = client.cores().current().known.iter().map(|k| k.name()).collect();
+    let labels: Vec<String> = client
+        .cores()
+        .current()
+        .known
+        .iter()
+        .map(|k| k.name())
+        .collect();
     assert!(labels.contains(&"b".to_string()), "{labels:?}");
 
     // A queue on a, hosted by this device.
@@ -208,9 +236,10 @@ async fn live_failover_between_two_federated_cores_keeps_the_token_and_the_queue
     let albums = client.albums().await.unwrap();
     assert!(albums.iter().any(|x| x.title == "Rain"));
     assert_eq!(client.cores().url(), b.url());
-    let saved: Value =
-        serde_json::from_slice(&std::fs::read(home.path().join("pyxis-player/device.json")).unwrap())
-            .unwrap();
+    let saved: Value = serde_json::from_slice(
+        &std::fs::read(home.path().join("pyxis-player/device.json")).unwrap(),
+    )
+    .unwrap();
     assert_eq!(saved["address"], b.url(), "the device file follows");
 
     // The session's queue survives as a view on b, and continues there.
