@@ -577,9 +577,11 @@ async fn the_core_in_use_over_plain_http_proves_its_node_id_again_on_every_start
     assert!(!local.saw_token(), "{:?}", local.seen.lock().unwrap());
 }
 
-/// Every client that carries the token to a URL is made by `authorized_at` (D155). The
-/// guard reads the player's sources: only `failover.rs` may copy the token into a client
-/// for another core, and no helper that skipped the trust table may come back.
+/// Every client that carries the token to a URL is made by `authorized_at` (D155, D157).
+/// The guard reads the player's sources (tests excluded) and finds every line that could
+/// put the token on a request: a new core list, a token copied or assigned, a bearer
+/// header, a realtime hello, a switch of core. Each such line is pinned here, with the
+/// file it is in and why it is safe; a new one, a moved one or a second copy fails.
 #[test]
 fn no_code_outside_authorized_at_attaches_the_token_to_a_new_url() {
     fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -592,6 +594,20 @@ fn no_code_outside_authorized_at_attaches_the_token_to_a_new_url() {
             }
         }
     }
+    /// A line that can carry the token somewhere. Declarations and clearing are not.
+    fn risky(code: &str) -> bool {
+        let token_field = code.contains("token: ")
+            && !code.contains("token: None")
+            && !code.contains("token: Option<String>");
+        let token_assigned = code.contains(".token = ") && !code.contains(".token = None");
+        code.contains("at_core(")
+            || code.contains("Cores::new(")
+            || code.contains("cores.set(")
+            || code.contains("bearer_auth(")
+            || code.contains("bearerToken")
+            || token_field
+            || token_assigned
+    }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     sources(&root, &mut files);
@@ -602,36 +618,45 @@ fn no_code_outside_authorized_at_attaches_the_token_to_a_new_url() {
             continue;
         }
         let text = std::fs::read_to_string(&file).unwrap();
-        for (number, line) in text.lines().enumerate() {
-            let code = line.trim_start();
-            if code.starts_with("//") {
-                continue;
-            }
-            let copies_token = code.contains("token: self.token") && !name.ends_with("media.rs");
-            let new_core = code.contains("Cores::new(");
-            if code.contains("at_core(") || copies_token || new_core {
-                found.push(format!("{name}:{}: {code}", number + 1));
+        for line in text.lines() {
+            let code = line.trim();
+            if !code.starts_with("//") && risky(code) {
+                found.push(format!("{name}: {code}"));
             }
         }
     }
-    // failover.rs: anonymous_at (no token) and authorized_at (the one copy of the token).
-    // device.rs: the saved cores, the core in use first. client.rs: Client::new, tests only.
-    // media.rs: a stream from the core in use (`Client::stream` uses `base()`).
-    let allowed = [
-        "failover.rs: cores: Cores::new(url, Vec::new()),",
+    let mut allowed = vec![
+        // The one copy of the token into a client for a URL, after the trust table.
         "failover.rs: token: self.token.clone(),",
+        // anonymous_at: a client for a URL, without the token.
+        "failover.rs: cores: Cores::new(url, Vec::new()),",
+        // adopt: switch to a core a probe found healthy through authorized_at.
+        "failover.rs: self.cores.set(url, known.clone());",
+        // connect: the saved cores, the core in use first; a typed address clears it.
         "device.rs: let mut client = Client::over(Cores::new(&typed, known.clone()), token.clone())?;",
+        // The device file keeps the token the core in use accepted.
+        "device.rs: token: client.token.clone(),",
+        // Client::new, tests only.
         "client.rs: Self::over(Cores::new(&url, Vec::new()), token)",
+        // sign_in: the grant of the typed core, on a client pinned to it.
+        "client.rs: self.token = Some(grant.bearer_token);",
+        // request: every RPC goes to the core in use (`cores.url()`).
+        "client.rs: req = req.bearer_auth(token);",
+        // A cover from the core in use (`base()`); never to a provider CDN.
+        "artwork.rs: request = request.bearer_auth(self.token.as_ref()?);",
+        // Client::stream and its download thread: a stream from the core in use (`base()`).
+        "media.rs: token: self.token.clone(),",
+        "media.rs: token: self.token.clone(),",
+        "media.rs: req = req.bearer_auth(token);",
+        // The realtime hello to the core in use (`base()`).
+        r#"realtime.rs: let hello = serde_json::json!({"_tag":"realtime.hello","payload":{"contractId":CONTRACT,"bearerToken":self.token,"topics":["sessions"],"sessionRetirements":true}});"#,
+        // The grant's wire shape.
+        "wire.rs: pub bearer_token: String,",
     ];
-    let unexpected: Vec<&String> = found
-        .iter()
-        .filter(|f| {
-            !allowed.iter().any(|a| {
-                let (file, code) = a.split_once(": ").unwrap();
-                f.starts_with(file) && f.ends_with(code)
-            })
-        })
-        .collect();
-    assert!(unexpected.is_empty(), "{unexpected:#?}");
-    assert_eq!(found.len(), allowed.len(), "{found:#?}");
+    found.sort();
+    allowed.sort();
+    assert_eq!(
+        found, allowed,
+        "a line that can carry the token moved or appeared"
+    );
 }
