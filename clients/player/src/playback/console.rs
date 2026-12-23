@@ -1,7 +1,8 @@
+use super::own;
 use super::*;
 use crate::core::{
     realtime::{Change, Notice},
-    session::Command,
+    session::{Command, PeerHost},
 };
 
 pub(super) enum Refresh {
@@ -35,18 +36,60 @@ impl<F: Fn(Update)> Host<F> {
             (self.notify)(Update::Session(Session::default()));
         }
     }
+    /// Why a view cannot be controlled through its host core, or empty (PD15).
+    pub(super) fn annotate(&self, s: &mut Session) {
+        let Some((node, host)) = self.views.get(&s.id) else {
+            return;
+        };
+        let cores = self.client.cores();
+        let name = cores.name_of(node).unwrap_or_else(|| "its core".into());
+        s.host_core = Some(node.clone());
+        s.unavailable = match host {
+            PeerHost::Reachable if cores.url_of(node).is_some() => String::new(),
+            PeerHost::Reachable => {
+                format!("Unavailable: {name} has no address this device can use")
+            }
+            PeerHost::Unreachable => format!("Unavailable: {name} is unreachable"),
+            PeerHost::Removed => format!("Unavailable: {name} left the account"),
+        };
+    }
     pub(super) async fn refresh(&mut self, reason: Refresh) -> Result<(), Error> {
-        let mut own = None;
         let rows = self.client.sessions().await?;
+        // A core without federation lists no views.
+        let peers = self.client.peer_sessions().await.unwrap_or_default();
+        self.views = peers
+            .into_iter()
+            .map(|p| (p.session.id, (p.host_core, p.host)))
+            .collect();
+        let mine: Vec<&Session> = rows
+            .iter()
+            .filter(|s| self.client.local(s) && !self.views.contains_key(&s.id))
+            .collect();
+        let viewed: Vec<(&Session, PeerHost)> = rows
+            .iter()
+            .filter(|s| self.client.local(s))
+            .filter_map(|s| self.views.get(&s.id).map(|(_, host)| (s, *host)))
+            .collect();
+        let choice = own::choose(&mine, &viewed);
+        let mut own = None;
         self.others.clear();
-        for s in rows {
-            if self.client.local(&s) {
-                own = Some(s);
-            } else {
-                self.others.insert(s.id.clone(), s);
+        for mut s in rows {
+            let ours = self.client.local(&s);
+            match &choice {
+                own::Own::Local(id) if *id == s.id => own = Some(s),
+                own::Own::Continue(id) if *id == s.id => {}
+                // This device's older sessions here are superseded; they expire (D35).
+                _ if ours && !self.views.contains_key(&s.id) => {}
+                _ => {
+                    self.annotate(&mut s);
+                    self.others.insert(s.id.clone(), s);
+                }
             }
         }
-        let mut session = own.unwrap_or_default();
+        let mut session = match choice {
+            own::Own::Continue(view) => self.continue_here(&view).await?,
+            _ => own.unwrap_or_default(),
+        };
         // A saved Playing snapshot is not a new Play command. Pause before
         // sync_local can open audio or publish the snapshot to MPRIS.
         if matches!(reason, Refresh::Launch) && session.transport == Transport::Playing {
@@ -59,6 +102,27 @@ impl<F: Fn(Update)> Host<F> {
         self.sync_local(session).await;
         self.project();
         Ok(())
+    }
+    /// Continue this device's session from a view, here on the core in use (D68). While
+    /// the audio plays on, the new session takes its position, so the track goes on where
+    /// it is rather than where the last summary left it.
+    async fn continue_here(&mut self, view: &str) -> Result<Session, Error> {
+        let mut s = self.client.continue_view(view).await?;
+        tracing::info!(view, session = %s.id, "continued this device's session here");
+        let audible = self.audio.is_some() && s.current().is_some();
+        if audible && s.current() == self.session.current() {
+            let playing = self.session.transport == Transport::Playing;
+            s.run(
+                &self.client,
+                Seek {
+                    position_ms: self.position(),
+                },
+            )
+            .await?;
+            s.run(&self.client, if playing { Play {} } else { Pause {} })
+                .await?;
+        }
+        Ok(s)
     }
     async fn sync_local(&mut self, s: Session) {
         let changed = self.session.current() != s.current()
@@ -95,11 +159,14 @@ impl<F: Fn(Update)> Host<F> {
                     self.others.remove(&id);
                 }
             }
-            Notice::Change(Change::State(s)) if self.client.local(&s) => {
+            // A view of this device's session on another core is not the local session.
+            Notice::Change(Change::State(s))
+                if self.client.local(&s) && !self.views.contains_key(&s.id) =>
+            {
                 if self.session.id == s.id && self.session.revision >= s.revision {
                     return Ok(());
                 }
-                self.sync_local(s).await;
+                self.sync_local(*s).await;
                 if !self.selected.is_empty() {
                     return Ok(());
                 }
@@ -124,6 +191,8 @@ impl<F: Fn(Update)> Host<F> {
                         }
                     }
                 }
+                let mut s = *s;
+                self.annotate(&mut s);
                 self.others.insert(s.id.clone(), s);
                 if !selected {
                     self.list();

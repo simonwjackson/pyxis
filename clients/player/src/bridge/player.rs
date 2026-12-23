@@ -258,6 +258,7 @@ fn row(s: &Session, albums: &[Album]) -> crate::Session {
             s.updated_at.split('T').next().unwrap_or_default()
         )
         .into(),
+        unavailable: s.unavailable.as_str().into(),
         ..Default::default()
     }
 }

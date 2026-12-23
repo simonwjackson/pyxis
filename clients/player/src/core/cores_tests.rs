@@ -17,7 +17,7 @@ fn this_hosts_core_is_tried_first_then_the_rest_as_listed() {
     assert_eq!(order, [asama, unzen.clone(), third.clone()]);
 
     // A device file from before the list: the default local core is tried first anyway.
-    let order = trial_order(&[unzen.clone()]);
+    let order = trial_order(std::slice::from_ref(&unzen));
     assert_eq!(order[0].url, LOCAL_CORE);
     assert_eq!(order[1], unzen);
 }

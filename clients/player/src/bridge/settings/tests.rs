@@ -24,6 +24,7 @@ fn rows_report_the_core_and_mark_unbacked_rows_unavailable() {
         plugins: Ok(plugins()),
         priority: Ok(vec!["pandora".into(), "ytmusic".into()]),
         speakers: vec![("Sonos".into(), Ok(2))],
+        cores: Default::default(),
     };
     let rows = rows(&facts, "asama");
     let groups: Vec<_> = rows.iter().map(|r| r.group.as_str()).collect();
@@ -75,6 +76,7 @@ fn a_core_with_no_plugins_and_refused_reads_degrades_row_by_row() {
         plugins: Ok(vec![]),
         priority: Err(Error::Rejected),
         speakers: vec![],
+        cores: Default::default(),
     };
     let rows = rows(&facts, "");
     assert_eq!(find(&rows, "Account").value, "One of 2 accounts");
@@ -87,6 +89,7 @@ fn a_core_with_no_plugins_and_refused_reads_degrades_row_by_row() {
         plugins: Err(Error::Unreachable),
         priority: Err(Error::Unreachable),
         speakers: vec![],
+        cores: Default::default(),
     };
     let rows = super::rows(&refused, "x");
     assert!(!find(&rows, "Account").available && !find(&rows, "Sources").available);
@@ -125,12 +128,14 @@ fn a_row_looks_tappable_only_when_it_has_an_action_that_is_handled() {
             ("Sonos".into(), Ok(1)),
             ("Sonos 2".into(), Err(Error::Rejected)),
         ],
+        cores: Default::default(),
     };
     let refused = Facts {
         accounts: Err(Error::Unreachable),
         plugins: Err(Error::Unreachable),
         priority: Err(Error::Unreachable),
         speakers: vec![],
+        cores: Default::default(),
     };
     for facts in [full, refused] {
         for row in rows(&facts, "asama") {
@@ -188,4 +193,46 @@ fn source_order_puts_saved_priority_first_and_a_tap_rotates_it() {
     );
     assert_eq!(source_order(&[], &plugins), ["ytmusic", "pandora"]);
     assert!(next_order(&[]).is_empty());
+}
+
+#[test]
+fn every_known_core_is_a_read_only_row_and_the_one_in_use_says_so() {
+    use crate::core::cores::{Current, Known};
+    let core = |url: &str, label: &str| Known {
+        url: url.into(),
+        label: label.into(),
+        node_id: None,
+    };
+    let facts = Facts {
+        accounts: Ok(vec![account("default")]),
+        plugins: Ok(vec![]),
+        priority: Ok(vec![]),
+        speakers: vec![],
+        cores: Current {
+            url: "http://127.0.0.1:4488".into(),
+            known: vec![
+                core("http://127.0.0.1:4488", "asama"),
+                core("https://pyxis.hummingbird-lake.ts.net", "unzen"),
+                core("https://third.example", ""),
+            ],
+        },
+    };
+    let rows = rows(&facts, "asama");
+    let listed: Vec<(&str, &str)> = rows
+        .iter()
+        .filter(|r| r.group == "Cores")
+        .map(|r| (r.label.as_str(), r.value.as_str()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("asama", "In use"),
+            ("unzen", "pyxis.hummingbird-lake.ts.net"),
+            ("third.example", "third.example"),
+        ]
+    );
+    assert!(rows
+        .iter()
+        .filter(|r| r.group == "Cores")
+        .all(|r| r.action.is_empty() && r.available));
 }

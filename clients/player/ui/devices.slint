@@ -16,7 +16,7 @@ component SessionCard inherits Rectangle {
     in property <bool> narrow;
     property <bool> real: !Data.fx;
     // A speaker reports unreachable whenever nothing drives it; it can still take music.
-    property <bool> usable: root.s.reachable || root.s.output;
+    property <bool> usable: (root.s.reachable || root.s.output) && root.s.unavailable == "";
     // A core sends transport in lowercase; the card names it in sentence case.
     property <string> transport: root.s.transport == "playing" ? "Playing" : root.s.transport == "paused" ? "Paused" : root.s.transport == "idle" ? "Idle" : root.s.transport;
     property <bool> busy: root.real && Core.session-busy;
@@ -57,7 +57,7 @@ component SessionCard inherits Rectangle {
                 horizontal-stretch: 1;
                 Text { text: root.s.name; font-size: Theme.t-lg; font-weight: 700; color: root.usable ? Theme.bone : Theme.ash; overflow: elide; }
                 Text {
-                    text: root.s.reachable ? root.s.kind : root.s.output ? "Speaker idle" : root.s.kind + ", offline. " + root.s.last-seen;
+                    text: root.s.unavailable != "" ? root.s.unavailable : root.s.reachable ? root.s.kind : root.s.output ? "Speaker idle" : root.s.kind + ", offline. " + root.s.last-seen;
                     font-size: Theme.t-sm;
                     color: Theme.ash;
                     overflow: elide;

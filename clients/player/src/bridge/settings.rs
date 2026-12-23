@@ -6,6 +6,7 @@
 //! action it may set is in ACTIONS, and `actions.rs` handles each of them.
 use super::Bridge;
 use crate::adapters::{message, model};
+use crate::core::cores::Current;
 use crate::core::{wire, Client, Error};
 use crate::{AppWindow, Core, Setting};
 use slint::ComponentHandle;
@@ -27,6 +28,8 @@ pub(super) struct Facts {
     pub priority: Answer<Vec<String>>,
     /// Each output plugin's name and how many rooms it reaches.
     pub speakers: Vec<(String, Answer<usize>)>,
+    /// The cores of the account this device knows, and the one in use (PD14).
+    pub cores: Current,
 }
 
 impl Facts {
@@ -49,6 +52,7 @@ impl Facts {
             plugins,
             priority: settings.map(|s| s.source_priority),
             speakers,
+            cores: client.cores().current(),
         }
     }
 }
@@ -166,6 +170,20 @@ fn sources(rows: &mut Vec<Setting>, facts: &Facts) {
     });
 }
 
+/// One read-only row per core: its name, and "In use" or its address (PD14).
+fn cores(rows: &mut Vec<Setting>, current: &Current) {
+    for core in &current.known {
+        let value = if core.url == current.url {
+            "In use"
+        } else {
+            core.url
+                .split_once("://")
+                .map_or(core.url.as_str(), |(_, rest)| rest)
+        };
+        rows.push(info("Cores", &core.name(), value, "desktop"));
+    }
+}
+
 /// The rows in screen order. Pure, so the mapping is tested without a core.
 pub(super) fn rows(facts: &Facts, device: &str) -> Vec<Setting> {
     let mut rows = Vec::new();
@@ -184,6 +202,7 @@ pub(super) fn rows(facts: &Facts, device: &str) -> Vec<Setting> {
         "phone",
         "pair",
     ));
+    cores(&mut rows, &facts.cores);
     sources(&mut rows, facts);
     for (name, rooms) in &facts.speakers {
         rows.push(match rooms {
@@ -230,7 +249,16 @@ pub(super) fn install(bridge: &Bridge, app: &AppWindow, client: Client) {
         "rename" => view.rename(rpc.clone(), state.clone(), text.to_string()),
         other => tracing::warn!(action = other, "unknown settings edit"),
     });
-    bridge.reload(client, edits);
+    bridge.reload(client.clone(), edits.clone());
+    // The core rows and the speakers follow a switch of core (PD14).
+    let (view, mut changes) = (bridge.clone(), client.cores().subscribe());
+    changes.mark_unchanged();
+    bridge.runtime.spawn(async move {
+        while changes.changed().await.is_ok() && view.current() {
+            changes.mark_unchanged();
+            view.reload(client.clone(), edits.clone());
+        }
+    });
 }
 
 impl Bridge {

@@ -89,7 +89,10 @@ fn connect(keep: mpsc::Sender<()>) -> Result<(cpal::Stream, Device), ()> {
         SampleFormat::I16 => build::<i16>(&device, &config, rx, failed.clone()),
         SampleFormat::U16 => build::<u16>(&device, &config, rx, failed.clone()),
         SampleFormat::I32 => build::<i32>(&device, &config, rx, failed.clone()),
-        other => Err(tracing::error!(?other, "unsupported device sample format")),
+        other => {
+            tracing::error!(?other, "unsupported device sample format");
+            Err(())
+        }
     }?;
     stream
         .play()

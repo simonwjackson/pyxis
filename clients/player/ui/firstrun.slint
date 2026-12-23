@@ -81,7 +81,7 @@ export component FirstRunScreen inherits Rectangle {
                 }
                 Text {
                     text: root.pairing
-                        ? Core.core-address + " has more than one account. On a device that is already signed in, open Settings, choose Pair a new device, and type the code here."
+                        ? Core.core-address + " needs a pairing code for this device. On a device that is already signed in, open Settings, choose Pair a new device, and type the code here."
                         : "Type the address of the computer that runs your Pyxis core. You only do this once.";
                     font-size: Theme.t-md;
                     color: Theme.ash;

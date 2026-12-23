@@ -72,10 +72,19 @@ impl Bridge {
                 Ok(device) => device.connect(&address, code.as_deref()).await,
                 Err(e) => Err(e),
             };
+            // No core accepted the token: the device pairs on the listed core that answered.
+            let pairing_at = matches!(result, Err(Error::PairingRequired))
+                .then(|| Device::local().and_then(|d| d.address()).ok().flatten())
+                .flatten();
             let active = session.clone();
             session.post(move |app| match result {
                 Ok(client) => active.ready(app, client),
-                Err(error) => problem(app, error, code.is_some()),
+                Err(error) => {
+                    if let Some(url) = pairing_at {
+                        app.global::<Core>().set_core_address(url.into());
+                    }
+                    problem(app, error, code.is_some())
+                }
             });
         });
     }
@@ -147,6 +156,8 @@ impl Bridge {
         ui.set_stations_feed(loading());
         search::install(self, app, client.clone(), Catalog::default());
         settings::install(self, app, client.clone());
+        ui.set_core_address(client.cores().url().into());
+        self.follow(client.clone());
         ui.set_connection(Connection::Ready);
         let session = self.clone();
         let rpc = client.clone();
@@ -184,6 +195,25 @@ impl Bridge {
                 player::install(app, active.clone(), client.clone(), catalog.clone());
                 search::install(&active, app, client, catalog);
             });
+        });
+    }
+}
+
+impl Bridge {
+    /// Show the core in use whenever the client switches (PD14). Library, playback and
+    /// settings keep their client: every clone already uses the new core.
+    fn follow(&self, client: Client) {
+        let session = self.clone();
+        let mut changes = client.cores().subscribe();
+        changes.mark_unchanged();
+        self.runtime.spawn(async move {
+            while changes.changed().await.is_ok() {
+                if !session.current() {
+                    return;
+                }
+                let url = changes.borrow_and_update().url.clone();
+                session.post(move |app| app.global::<Core>().set_core_address(url.into()));
+            }
         });
     }
 }

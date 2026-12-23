@@ -23,7 +23,7 @@ pub struct Directive {
 #[serde(tag = "_tag", content = "payload")]
 pub enum Change {
     #[serde(rename = "session.state")]
-    State(Session),
+    State(Box<Session>),
     #[serde(rename = "session.retired")]
     Retired { id: String },
 }

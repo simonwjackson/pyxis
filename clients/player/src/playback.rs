@@ -1,4 +1,5 @@
 mod console;
+mod own;
 mod remote;
 use crate::{
     audio::{Audio, Device, Status},
@@ -66,6 +67,9 @@ struct Host<F> {
     catalog: Catalog,
     session: Session,
     others: std::collections::BTreeMap<String, Session>,
+    /// Sessions other cores host, by id: the host core's node id and how the core in use
+    /// sees it (PD15).
+    views: std::collections::BTreeMap<String, (String, crate::core::session::PeerHost)>,
     selected: String,
     sends: tokio::task::JoinSet<remote::Completion>,
     pending_seek: Option<(String, u64, u32)>,
@@ -84,6 +88,7 @@ impl<F: Fn(Update)> Host<F> {
             catalog,
             session: Session::default(),
             others: Default::default(),
+            views: Default::default(),
             selected: String::new(),
             sends: Default::default(),
             pending_seek: None,
@@ -469,9 +474,17 @@ pub async fn run(
             (host.notify)(Update::Problem(
                 "Could not update this device’s session.".into(),
             ));
-            if let Some(s) = host.client.own_session().await? {
-                host.session = s;
-                host.start();
+            // The session may now be a view on another core: refresh picks or continues
+            // this device's own session on the core in use (PD15).
+            // While no core answers, the loop keeps the queue and tries again.
+            let before = host.session.id.clone();
+            match host.refresh(console::Refresh::Reconnect).await {
+                Ok(()) if host.session.id == before => host.start(),
+                Ok(()) => {}
+                Err(error) => {
+                    tracing::warn!(?error, "no core answers; trying again");
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
             }
         }
     }

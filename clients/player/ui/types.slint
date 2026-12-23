@@ -129,6 +129,8 @@ export struct Session {
     queue-count: int,
     position: string,
     last-seen: string,
+    // Why the session cannot be controlled now (its core is unreachable); empty when it can.
+    unavailable: string,
 }
 
 // LyricLine with its place relative to now: -1 sung, 0 now, 1 to come.

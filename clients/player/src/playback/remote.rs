@@ -77,12 +77,26 @@ impl<F: Fn(Update)> Host<F> {
             .others
             .get(&id)
             .ok_or(Error::Session("This session no longer exists."))?;
+        if !s.unavailable.is_empty() {
+            return Err(Error::Session(
+                "The core that runs this session cannot be reached now.",
+            ));
+        }
         self.message(true, &format!("Sending to {}…", s.name));
         // Realtime may confirm the seek before the HTTP response arrives.
         if let [Seek { position_ms }] = commands.as_slice() {
             self.pending_seek = Some((id.clone(), s.revision, *position_ms));
         }
-        let rpc = self.client.clone();
+        // A view is controlled on the core that hosts it: cores do not forward commands
+        // (D61), and the device token works on every core of the account (D152).
+        let rpc = match s
+            .host_core
+            .as_deref()
+            .and_then(|n| self.client.cores().url_of(n))
+        {
+            Some(url) => self.client.at_core(&url),
+            None => self.client.clone(),
+        };
         self.sends.spawn(async move {
             for command in commands {
                 // The core acknowledges output effects only after committing them.

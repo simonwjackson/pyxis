@@ -23,6 +23,12 @@ pub struct Session {
     pub transport: Transport,
     pub position_ms: u32,
     pub duration_ms: Option<u32>,
+    /// For a view of a session another core hosts: that core's node id (PD15).
+    #[serde(skip)]
+    pub host_core: Option<String>,
+    /// Why this session cannot be controlled now; empty when it can.
+    #[serde(skip)]
+    pub unavailable: String,
 }
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -117,6 +123,7 @@ impl Session {
     }
 }
 impl Client {
+    #[cfg(test)]
     pub async fn own_session(&self) -> Result<Option<Session>, Error> {
         let Some(device) = self.device_id.as_ref() else {
             return Ok(None);
@@ -202,5 +209,41 @@ impl Client {
         self.call::<serde::de::IgnoredAny>("listen.events.append", Append { events: [event] })
             .await?;
         Ok(())
+    }
+}
+
+/// How the core in use sees the core that hosts a view.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum PeerHost {
+    Reachable,
+    Unreachable,
+    Removed,
+}
+
+/// A session another core of the account hosts, as the core in use sees it.
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerSession {
+    pub session: Session,
+    pub host_core: String,
+    pub host: PeerHost,
+}
+
+impl Client {
+    /// Views of sessions other cores host. Empty from a core without federation.
+    pub async fn peer_sessions(&self) -> Result<Vec<PeerSession>, Error> {
+        self.call("session.peers.list", super::wire::Empty {}).await
+    }
+    /// A new session hosted here by this device, copied from a view's queue, cursor and
+    /// position (`session.continue`, D68).
+    pub async fn continue_view(&self, view: &str) -> Result<Session, Error> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Continue<'a> {
+            session_id: &'a str,
+        }
+        self.call("session.continue", Continue { session_id: view })
+            .await
     }
 }

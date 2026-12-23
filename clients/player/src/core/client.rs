@@ -1,4 +1,4 @@
-use super::cores::{self, Cores};
+use super::cores::Cores;
 use super::wire::*;
 use reqwest::{redirect::Policy, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -137,8 +137,9 @@ pub struct Client {
 }
 
 impl Client {
+    #[cfg(test)]
     pub(super) fn new(address: &str, token: Option<String>) -> Result<Self> {
-        let url = cores::origin(address).ok_or(Error::Address)?;
+        let url = super::cores::origin(address).ok_or(Error::Address)?;
         Self::over(Cores::new(&url, Vec::new()), token)
     }
 
@@ -204,7 +205,7 @@ impl Client {
             serde_json::to_value(Request { _tag: tag, payload }).map_err(|_| Error::Defect)?;
         let url = self.cores.url();
         match self.post(&url, tag, &body).await {
-            Err(Sent::NotSent) if !self.pinned => match self.fail_over(&url, false).await {
+            Err(Sent::Missed) if !self.pinned => match self.fail_over(&url, false).await {
                 Some(next) => self.post(&next, tag, &body).await.map_err(Sent::error),
                 None => Err(Error::Unreachable),
             },
@@ -237,7 +238,7 @@ impl Client {
         let response = req.send().await.map_err(|e| {
             tracing::warn!(tag, base, timeout = e.is_timeout(), "RPC transport failed");
             if e.is_connect() {
-                Sent::NotSent
+                Sent::Missed
             } else if e.is_timeout() {
                 Sent::Timeout
             } else {
@@ -258,7 +259,7 @@ impl Client {
             401 => Err(Sent::Failed(Error::AuthRequired)),
             403 => Err(Sent::Failed(Error::Rejected)),
             // A gateway (the tailnet sidecar) answers for a core that is not running.
-            502..=504 => Err(Sent::NotSent),
+            502..=504 => Err(Sent::Missed),
             500..=599 => Err(Sent::Failed(Error::Unreachable)),
             _ => Err(Sent::Failed(Error::Defect)),
         }
@@ -370,7 +371,7 @@ pub(super) fn deadline(tag: &str) -> Duration {
 /// How one send went, before the answer is read.
 enum Sent {
     /// It never reached the core: safe to send to another one.
-    NotSent,
+    Missed,
     Timeout,
     Failed(Error),
 }
@@ -378,7 +379,7 @@ enum Sent {
 impl Sent {
     fn error(self) -> Error {
         match self {
-            Sent::NotSent => Error::Unreachable,
+            Sent::Missed => Error::Unreachable,
             Sent::Timeout => Error::Timeout,
             Sent::Failed(e) => e,
         }
