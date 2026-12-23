@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::accounts::AuthContext;
+use crate::lan_stream::LanStream;
 use crate::library::{Library, LibraryError};
 use crate::media::{Media, MediaError};
 use crate::plugin_credentials::{CredentialError, CredentialVault};
@@ -37,6 +37,9 @@ pub enum OutputError {
     RollbackFailed(String),
     #[error("PYXIS_LAN_BASE_URL must be an absolute LAN HTTP URL before an output can play")]
     LanUrlRequired,
+    /// The LAN stream is configured but not bound; the reason names the address.
+    #[error("{0}")]
+    LanStreamUnavailable(String),
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -161,7 +164,7 @@ pub struct OutputCatalog {
     library: Library,
     media: Media,
     stream_tokens: OutputStreamTokens,
-    lan_base_url: Option<Url>,
+    lan_stream: LanStream,
     target_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     plugin_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     target_owners: Arc<Mutex<HashMap<String, String>>>,
@@ -175,29 +178,25 @@ impl OutputCatalog {
         library: Library,
         media: Media,
         stream_tokens: OutputStreamTokens,
-        lan_base_url: Option<String>,
+        lan_stream: LanStream,
     ) -> Self {
-        let lan_base_url = lan_base_url
-            .and_then(|value| Url::parse(&value).ok())
-            .filter(|url| {
-                url.scheme() == "http"
-                    && url.host_str().is_some()
-                    && url.path() == "/"
-                    && url.query().is_none()
-                    && url.fragment().is_none()
-            });
         OutputCatalog {
             plugins,
             credentials,
             library,
             media,
             stream_tokens,
-            lan_base_url,
+            lan_stream,
             target_locks: Arc::new(Mutex::new(HashMap::new())),
             plugin_locks: Arc::new(Mutex::new(HashMap::new())),
             target_owners: Arc::new(Mutex::new(HashMap::new())),
             active_streams: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// The LAN stream speakers pull from; `api::serve` binds it.
+    pub fn lan_stream(&self) -> &LanStream {
+        &self.lan_stream
     }
 
     pub fn serialize_plugin<T>(&self, plugin_id: &str, operation: impl FnOnce() -> T) -> T {
@@ -865,9 +864,13 @@ impl OutputCatalog {
         selected_format: Option<&str>,
     ) -> Result<String, OutputError> {
         let mut url = self
-            .lan_base_url
-            .clone()
+            .lan_stream
+            .url()
+            .cloned()
             .ok_or(OutputError::LanUrlRequired)?;
+        if let Some(reason) = self.lan_stream.status().unavailable_reason() {
+            return Err(OutputError::LanStreamUnavailable(reason));
+        }
         {
             let mut segments = url
                 .path_segments_mut()

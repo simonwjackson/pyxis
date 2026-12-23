@@ -120,7 +120,12 @@ export PYXIS_LAN_BASE_URL=http://192.168.1.2:9000
 ```
 
 Use an address assigned to the Pyxis host, not `0.0.0.0`, because that address is embedded in
-speaker URLs as well as used for binding.
+speaker URLs as well as used for binding. Give the host a fixed address (a DHCP reservation):
+when the address is not on the host, or the port is taken, the core still starts and serves
+everything else (D149). The LAN listener logs one warning and retries the bind with backoff
+(1 s doubling to 30 s), so it comes up once the address appears. Until then
+`output.targets.list` carries `streamUnavailable` with the reason and Play fails with
+`output.lanStreamUnavailable`.
 
 ## Pandora configuration
 

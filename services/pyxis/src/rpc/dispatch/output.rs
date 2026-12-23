@@ -23,6 +23,7 @@ pub(super) fn output_targets_list(
             );
             publish_output_plugin_sessions(state, &auth, &request.plugin_id);
             RpcResponse::OutputTargetsList(OutputTargetsListOutcome::Ready(rpc_output_topology(
+                state,
                 request.plugin_id,
                 topology,
             )))
@@ -277,6 +278,7 @@ pub(super) fn output_group_set(
                 );
                 publish_output_plugin_sessions(state, &auth, &request.plugin_id);
                 RpcResponse::OutputGroupSet(OutputGroupSetOutcome::Ready(rpc_output_topology(
+                    state,
                     request.plugin_id,
                     topology,
                 )))
@@ -810,6 +812,9 @@ pub(super) fn output_failure(error: OutputError) -> RpcFailure {
             "output.lanUrlRequired",
             "PYXIS_LAN_BASE_URL must be configured before an output can play",
         ),
+        OutputError::LanStreamUnavailable(reason) => {
+            RpcFailure::retryable("output.lanStreamUnavailable", reason)
+        }
         OutputError::Credentials(error) => {
             RpcFailure::retryable("output.configUnavailable", error.to_string())
         }
@@ -823,11 +828,13 @@ pub(super) fn output_failure(error: OutputError) -> RpcFailure {
 }
 
 pub(super) fn rpc_output_topology(
+    state: &AppState,
     plugin_id: String,
     topology: OutputTopology,
 ) -> RpcOutputTopology {
     RpcOutputTopology {
         plugin_id,
+        stream_unavailable: state.outputs.lan_stream().status().unavailable_reason(),
         groups: topology
             .groups
             .into_iter()

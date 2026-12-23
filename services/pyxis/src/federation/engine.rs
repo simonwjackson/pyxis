@@ -127,6 +127,8 @@ pub struct Engine {
     /// Outgoing connections per peer, reused across rounds.
     pub(crate) connections: Mutex<BTreeMap<NodeId, iroh::endpoint::Connection>>,
     pub(crate) endpoint: OnceLock<iroh::Endpoint>,
+    /// Whether the endpoint is bound, or why not (D149); `status` reports it.
+    pub(crate) endpoint_status: crate::optional_listener::ListenerStatus,
     pub(crate) wake: tokio::sync::Notify,
     /// One join attempt at a time, so an explicit `join` and the background poll never
     /// hold two pairing streams to one inviter.
@@ -222,6 +224,7 @@ impl Engine {
             live_ids: Default::default(),
             connections: Mutex::default(),
             endpoint: OnceLock::new(),
+            endpoint_status: crate::optional_listener::ListenerStatus::new("federation endpoint"),
             wake: tokio::sync::Notify::new(),
             joining: tokio::sync::Mutex::new(()),
             sessions: OnceLock::new(),
@@ -301,6 +304,7 @@ impl Engine {
                 // Sync rounds and media transfers in flight, with any peer.
                 "liveRounds": live,
                 "addrs": addr.map(|a| a.ip_addrs().map(ToString::to_string).collect::<Vec<_>>()),
+                "endpoint": self.endpoint_status.to_json(),
                 "bindings": bindings,
                 "joins": joins,
             })

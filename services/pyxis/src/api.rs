@@ -5,6 +5,7 @@
 //! hiding behavior behind a running process. `/rpc` and `/stream/:trackId` answer browsers
 //! on allowlisted origins (`crate::origins`); the other routes stay same-origin only.
 
+use std::future::IntoFuture;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -39,6 +40,8 @@ use crate::stations::Stations;
 use crate::stream::{self, OutputStreamTokens, StreamService};
 
 pub(crate) const MAX_RPC_BODY_BYTES: usize = 1024 * 1024;
+/// How long open responses may finish after a stop signal.
+const SHUTDOWN_DRAIN: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Where the federation engine appears once it opens (`Federation::slot`).
 pub type EngineSlot =
@@ -122,7 +125,7 @@ impl AppState {
             library.clone(),
             media.clone(),
             output_stream_tokens.clone(),
-            lan_base_url,
+            crate::lan_stream::LanStream::from_base_url(lan_base_url),
         );
         let persisted_output_sessions = sessions
             .all_output_sessions()
@@ -157,6 +160,11 @@ impl AppState {
     pub fn with_allowed_origins(mut self, allowed_origins: AllowedOrigins) -> Self {
         self.allowed_origins = allowed_origins;
         self
+    }
+
+    /// The LAN stream speakers pull from; `serve` binds it (D149).
+    pub fn lan_stream(&self) -> &crate::lan_stream::LanStream {
+        self.outputs.lan_stream()
     }
 
     /// Let RPC read and settle federated conflicts once the engine opens.
@@ -236,44 +244,35 @@ pub async fn serve(settings: &Settings, state: AppState) -> anyhow::Result<()> {
     let expiry_monitor = spawn_session_expiry(state.clone());
     let output_monitor = spawn_output_monitor(state.clone());
     let fidelity_monitor = spawn_fidelity_monitor(state.clone());
-    let lan_url = std::env::var("PYXIS_LAN_BASE_URL")
-        .ok()
-        .and_then(|value| reqwest::Url::parse(&value).ok());
-    let Some(lan_url) = lan_url else {
-        let shutdown_state = state.clone();
-        let result = primary
-            .with_graceful_shutdown(async move {
-                shutdown_signal().await;
-                shutdown_state.fidelity_upgrader.cancel();
-            })
-            .await
-            .context("serve HTTP");
-        state.fidelity_upgrader.cancel();
-        device_sleep.abort();
-        output_sleep.abort();
-        output_monitor.abort();
-        expiry_monitor.abort();
-        fidelity_monitor.abort();
-        return result;
-    };
-    let host = lan_url.host_str().context("LAN URL has no host")?;
-    let port = lan_url
-        .port_or_known_default()
-        .context("LAN URL has no port")?;
-    let lan_listener = TcpListener::bind(format!("{host}:{port}"))
-        .await
-        .with_context(|| format!("bind LAN stream {host}:{port}"))?;
-    let lan_address = lan_listener
-        .local_addr()
-        .context("read LAN stream address")?;
-    tracing::info!(address = %lan_address, "pyxis LAN stream listening");
-    let lan = axum::serve(lan_listener, stream_router(state.clone()));
+    // Optional (D149): it binds with backoff on its own task and never ends the core.
+    let stop = tokio_util::sync::CancellationToken::new();
+    let lan = tokio::spawn(
+        state
+            .lan_stream()
+            .clone()
+            .serve(stream_router(state.clone()), stop.clone()),
+    );
 
+    let shutdown_state = state.clone();
+    let signalled = stop.clone();
+    let serving = primary
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            shutdown_state.fidelity_upgrader.cancel();
+            signalled.cancel();
+        })
+        .into_future();
+    // A browser can hold a /stream response open for a whole track: drain for a short
+    // while, then stop anyway.
     let result = tokio::select! {
-        result = primary => result.context("serve HTTP"),
-        result = lan => result.context("serve LAN stream"),
-        () = shutdown_signal() => Ok(()),
+        result = serving => result.context("serve HTTP"),
+        () = async {
+            stop.cancelled().await;
+            tokio::time::sleep(SHUTDOWN_DRAIN).await;
+        } => Ok(()),
     };
+    stop.cancel();
+    lan.abort();
     state.fidelity_upgrader.cancel();
     device_sleep.abort();
     output_sleep.abort();

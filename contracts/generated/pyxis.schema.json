@@ -6052,6 +6052,13 @@
         },
         "authoritative": {
           "type": "boolean"
+        },
+        "streamUnavailable": {
+          "description": "Why speakers cannot pull audio from this core now, for example the LAN stream\ncannot bind its address (D149). Absent while plays can stream. The rooms stay\nlisted; a play fails with `output.lanStreamUnavailable` until it clears.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,

@@ -78,6 +78,11 @@ pub struct RpcOutputTopology {
     pub groups: Vec<RpcOutputGroup>,
     pub refreshed_at: f64,
     pub authoritative: bool,
+    /// Why speakers cannot pull audio from this core now, for example the LAN stream
+    /// cannot bind its address (D149). Absent while plays can stream. The rooms stay
+    /// listed; a play fails with `output.lanStreamUnavailable` until it clears.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_unavailable: Option<String>,
 }
 
 #[typeshare]

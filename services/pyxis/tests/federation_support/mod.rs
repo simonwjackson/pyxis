@@ -91,6 +91,22 @@ impl Core {
     }
 
     pub async fn start(&mut self) {
+        self.spawn();
+        let federated = !self
+            .env
+            .iter()
+            .any(|(k, v)| k == "PYXIS_FEDERATION" && v == "off");
+        self.wait_until_started(federated).await;
+    }
+
+    /// Start and return once the API answers, without waiting for the federation
+    /// endpoint: for a core whose endpoint cannot bind yet (D149).
+    pub async fn start_api(&mut self) {
+        self.spawn();
+        self.wait_until_started(false).await;
+    }
+
+    fn spawn(&mut self) {
         assert!(self.child.is_none(), "{} already runs", self.name);
         let mut command = match &self.media_tmpfs {
             None => Command::new(env!("CARGO_BIN_EXE_pyxis")),
@@ -144,10 +160,9 @@ impl Core {
             command.env(key, value);
         }
         self.child = Some(command.spawn().expect("start pyxis"));
-        let federated = !self
-            .env
-            .iter()
-            .any(|(k, v)| k == "PYXIS_FEDERATION" && v == "off");
+    }
+
+    async fn wait_until_started(&self, federated: bool) {
         let deadline = Instant::now() + WAIT;
         loop {
             if self

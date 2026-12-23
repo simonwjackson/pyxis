@@ -258,19 +258,30 @@ async fn handle(engine: &Arc<Engine>, stream: UnixStream) -> std::io::Result<()>
 /// already proves no other server owns this state directory.
 pub async fn serve(engine: Arc<Engine>, stop: CancellationToken) {
     let path = socket_path(&engine.state_dir);
-    let _ = std::fs::remove_file(&path);
-    let listener = match UnixListener::bind(&path) {
-        Ok(listener) => listener,
-        Err(error) => return tracing::error!(%error, "federation control socket did not start"),
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Err(error) = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+    // Optional (D149): retried with backoff; the core and the sync loop run without it.
+    let status = crate::optional_listener::ListenerStatus::new("federation control socket");
+    let bind = || async {
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        #[cfg(unix)]
         {
-            return tracing::error!(%error, "federation control socket permissions");
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| format!("{} permissions: {e}", path.display()))?;
         }
-    }
+        Ok::<_, String>(listener)
+    };
+    let Some(listener) = crate::optional_listener::bind_with_retry(
+        &status,
+        crate::optional_listener::Backoff::DEFAULT,
+        &stop,
+        bind,
+        |_| path.display().to_string(),
+    )
+    .await
+    else {
+        return;
+    };
     let slots = Arc::new(Semaphore::new(8));
     loop {
         let accepted = tokio::select! {

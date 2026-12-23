@@ -758,6 +758,12 @@ export interface RpcOutputTopology {
 	groups: RpcOutputGroup[];
 	refreshedAt: number;
 	authoritative: boolean;
+	/**
+	 * Why speakers cannot pull audio from this core now, for example the LAN stream
+	 * cannot bind its address (D149). Absent while plays can stream. The rooms stay
+	 * listed; a play fails with `output.lanStreamUnavailable` until it clears.
+	 */
+	streamUnavailable?: string;
 }
 
 export interface RpcPairingCode {

@@ -120,14 +120,23 @@ pub async fn connect(
 }
 
 pub async fn run(engine: Arc<Engine>, stop: CancellationToken) {
-    let endpoint = match bind(&engine).await {
-        Ok(endpoint) => endpoint,
-        Err(error) => return tracing::error!(%error, "federation network did not start"),
+    // Its own task, started first: a control socket that fails to bind must not end the
+    // sync loop, and `status` answers while the endpoint waits for its address.
+    let control = tokio::spawn(super::control::serve(engine.clone(), stop.clone()));
+    // Optional (D149): a port in use or an address not yet configured is retried.
+    let Some(endpoint) = crate::optional_listener::bind_with_retry(
+        &engine.endpoint_status,
+        crate::optional_listener::Backoff::DEFAULT,
+        &stop,
+        || bind(&engine),
+        |endpoint| format!("{:?}", own_addr(endpoint)),
+    )
+    .await
+    else {
+        control.abort();
+        return;
     };
     let _ = engine.endpoint.set(endpoint.clone());
-    tracing::info!(addr = ?own_addr(&endpoint), "federation endpoint bound");
-    // Its own task: a control socket that fails to bind must not end the sync loop.
-    let control = tokio::spawn(super::control::serve(engine.clone(), stop.clone()));
     // The media mirror passes run on their own task, so a slow transfer never delays a
     // sync round (M20).
     let mirror = tokio::spawn(super::media::transfer::run(engine.clone(), stop.clone()));
