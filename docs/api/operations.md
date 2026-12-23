@@ -11,6 +11,7 @@ Read [README.md](README.md) first for the envelope rules, and
 | Operation | Scope | Outcome statuses |
 |---|---|---|
 | `system.status.get` | public | `ready`, `unavailable` |
+| `system.identity.prove` | public | `ready`, `invalid`, `unavailable` |
 | `auth.device.claim` | public | `ready`, `pairingRequired`, `unavailable` |
 | `auth.device.pair` | public | `ready`, `invalidCode`, `expired`, `unavailable` |
 | `auth.pairing.create` | `account:admin` | `ready`, `unavailable` |
@@ -241,6 +242,12 @@ switch to another core when one goes away. `apiUrl` is the origin the core adver
 (`PYXIS_API_URL`); a loopback URL such as `http://127.0.0.1:4488` works only on that
 core's own host. A device token works on every core of the account (D152), so the client
 keeps one token.
+
+A client that reaches a core over plain http (loopback or LAN) sends its token only after
+the core proves the node id the account listed for that URL: `system.identity.prove
+{nonce}` (public) answers the node id and an Ed25519 signature, by the node key, over
+`pyxis/api/v1/identity`, a zero byte and the 32 nonce bytes (D155). Any other process on
+that port cannot sign, so it gets no token. https URLs rely on TLS.
 
 ## Library
 

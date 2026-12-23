@@ -126,6 +126,16 @@ export interface DeviceRevokeRequest {
 export interface EmptyRequest {
 }
 
+/**
+ * Ask a core to prove its federation identity (D155): it signs `nonce` with its node key.
+ * A client sends its device token over plain http only to a core that proved the node id
+ * the account listed for that URL.
+ */
+export interface IdentityProveRequest {
+	/** 32 random bytes as 64 lowercase hex characters, fresh for every request. */
+	nonce: string;
+}
+
 export interface JournalListRequest {
 	from?: string;
 	to?: string;
@@ -662,6 +672,16 @@ export interface RpcFidelity {
 	lossless: boolean;
 	bitrateKbps?: number;
 	sampleRateHz?: number;
+}
+
+export interface RpcIdentityProof {
+	/** The core's node id: the hex Ed25519 public key. */
+	nodeId: string;
+	/**
+	 * Hex Ed25519 signature over `pyxis/api/v1/identity`, a zero byte and the 32 nonce
+	 * bytes.
+	 */
+	signature: string;
 }
 
 export interface RpcKnownFormat {
@@ -1427,6 +1447,13 @@ export type DeviceRevokeOutcome =
 	| { status: "unknown", value?: undefined }
 	| { status: "unavailable", value: RpcFailure };
 
+export type IdentityProveOutcome =
+	| { status: "ready", value: RpcIdentityProof }
+	/** The nonce is not 64 hex characters. */
+	| { status: "invalid", value: RpcFailure }
+	/** Federation is off or not open: this core has no node identity to prove. */
+	| { status: "unavailable", value: RpcFailure };
+
 export type JournalListOutcome =
 	| { status: "ready", value: JournalPage }
 	| { status: "invalid", value: RpcFailure }
@@ -1524,6 +1551,7 @@ export type RpcProtocolFailureOutcome =
 
 export type RpcRequest =
 	| { _tag: "system.status.get", payload: EmptyRequest }
+	| { _tag: "system.identity.prove", payload: IdentityProveRequest }
 	| { _tag: "auth.device.claim", payload: DeviceClaimRequest }
 	| { _tag: "auth.device.pair", payload: DevicePairRequest }
 	| { _tag: "auth.pairing.create", payload: EmptyRequest }
@@ -1595,6 +1623,7 @@ export type RpcRequest =
 
 export type RpcResponse =
 	| { _tag: "system.status.get", outcome: SystemStatusOutcome }
+	| { _tag: "system.identity.prove", outcome: IdentityProveOutcome }
 	| { _tag: "auth.device.claim", outcome: DeviceClaimOutcome }
 	| { _tag: "auth.device.pair", outcome: DevicePairOutcome }
 	| { _tag: "auth.pairing.create", outcome: PairingCreateOutcome }

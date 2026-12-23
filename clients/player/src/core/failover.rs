@@ -40,6 +40,29 @@ pub(super) enum Choice {
     Down,
 }
 
+/// What a probe may send to one core (D155).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Trust {
+    /// The device token: the core in use, or a listed https URL (TLS names the host).
+    Token,
+    /// The token only after the core proves this node id: a listed plain-http URL.
+    Prove(String),
+    /// Never the token: a core no listing named, or a plain-http one with no node id.
+    NoToken,
+}
+
+/// The trust for `known`: `listed` says the account named it, `current` is the core in
+/// use. Pure, so the rule is tested alone.
+pub(super) fn trust(known: &Known, listed: bool, current: &str) -> Trust {
+    if !listed {
+        return Trust::NoToken;
+    }
+    if known.url == current || known.url.starts_with("https://") {
+        return Trust::Token;
+    }
+    known.node_id.clone().map_or(Trust::NoToken, Trust::Prove)
+}
+
 /// The core to use from `order` and what each probe said: the first healthy one, else
 /// the first listed core that refused the token. Pure, so the rule is tested alone.
 pub(super) fn pick(order: &[Known], probes: &[Probe], listed: &[Known], skip: &str) -> Choice {
@@ -73,19 +96,24 @@ impl Client {
         }
     }
 
-    /// With `token` false (a core no listing named, such as this host's default port),
-    /// the probe sends no bearer: whatever listens there learns nothing, and a core that
-    /// answers `auth.required` is offered for pairing, never used.
-    async fn probe(&self, url: &str, token: bool) -> Probe {
+    /// The token goes only where `trust` allows (D155). Without it, whatever listens
+    /// there learns nothing, and a core that answers `auth.required` is offered for
+    /// pairing, never used.
+    async fn probe(&self, url: &str, trust: Trust) -> Probe {
         let mut probe = self.at_core(url);
         probe.limit = Some(PROBE);
-        if !token {
-            probe.token = None;
-        }
+        let token = probe.token.take();
         if probe.status().await.is_err() {
             return Probe::Down;
         }
-        if !token {
+        let trusted = match &trust {
+            Trust::Token => true,
+            Trust::Prove(node) => probe.proves(node).await,
+            Trust::NoToken => false,
+        };
+        probe.token = token;
+        if !trusted {
+            probe.token = None;
             let asked: Result<serde::de::IgnoredAny, Error> =
                 probe.call("account.cores.list", Empty {}).await;
             return match asked {
@@ -127,7 +155,12 @@ impl Client {
         let now = self.cores.current();
         let order = cores::trial_order(&now.known, &self.cores.local);
         let listed = |url: &str| now.known.iter().any(|k| k.url == url);
-        let probes = join_all(order.iter().map(|k| self.probe(&k.url, listed(&k.url)))).await;
+        let probes = join_all(
+            order
+                .iter()
+                .map(|k| self.probe(&k.url, trust(k, listed(&k.url), &now.url))),
+        )
+        .await;
         let mut choice = pick(&order, &probes, &now.known, skip);
         if choice == Choice::Down && !skip.is_empty() {
             choice = pick(&order, &probes, &now.known, "");
@@ -186,7 +219,7 @@ impl Client {
             if now != failed {
                 return Some(now);
             }
-            if only_if_down && matches!(self.probe(failed, true).await, Probe::Healthy(_)) {
+            if only_if_down && matches!(self.probe(failed, Trust::Token).await, Probe::Healthy(_)) {
                 return Some(now);
             }
             match self.select(failed).await {
@@ -199,7 +232,7 @@ impl Client {
     /// Ask the core in use for the account's cores again and keep the answer.
     pub async fn refresh_cores(&self) {
         let url = self.cores.url();
-        if let Probe::Healthy(listed) = self.probe(&url, true).await {
+        if let Probe::Healthy(listed) = self.probe(&url, Trust::Token).await {
             let _switching = self.cores.switching.lock().await;
             if self.cores.url() == url {
                 self.adopt(&url, listed);

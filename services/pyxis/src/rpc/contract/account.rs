@@ -242,3 +242,36 @@ pub enum AccountCoresListOutcome {
     Ready(Vec<RpcAccountCore>),
     Unavailable(RpcFailure),
 }
+
+/// Ask a core to prove its federation identity (D155): it signs `nonce` with its node key.
+/// A client sends its device token over plain http only to a core that proved the node id
+/// the account listed for that URL.
+#[typeshare]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IdentityProveRequest {
+    /// 32 random bytes as 64 lowercase hex characters, fresh for every request.
+    pub nonce: String,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RpcIdentityProof {
+    /// The core's node id: the hex Ed25519 public key.
+    pub node_id: String,
+    /// Hex Ed25519 signature over `pyxis/api/v1/identity`, a zero byte and the 32 nonce
+    /// bytes.
+    pub signature: String,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "status", content = "value", rename_all = "camelCase")]
+pub enum IdentityProveOutcome {
+    Ready(RpcIdentityProof),
+    /// The nonce is not 64 hex characters.
+    Invalid(RpcFailure),
+    /// Federation is off or not open: this core has no node identity to prove.
+    Unavailable(RpcFailure),
+}

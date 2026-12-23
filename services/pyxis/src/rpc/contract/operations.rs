@@ -9,6 +9,8 @@ use super::*;
 pub enum RpcRequest {
     #[serde(rename = "system.status.get")]
     SystemStatusGet(EmptyRequest),
+    #[serde(rename = "system.identity.prove")]
+    SystemIdentityProve(IdentityProveRequest),
     #[serde(rename = "auth.device.claim")]
     AuthDeviceClaim(DeviceClaimRequest),
     #[serde(rename = "auth.device.pair")]
@@ -165,6 +167,8 @@ pub enum RpcProtocolFailureOutcome {
 pub enum RpcResponse {
     #[serde(rename = "system.status.get")]
     SystemStatusGet(SystemStatusOutcome),
+    #[serde(rename = "system.identity.prove")]
+    SystemIdentityProve(IdentityProveOutcome),
     #[serde(rename = "auth.device.claim")]
     AuthDeviceClaim(DeviceClaimOutcome),
     #[serde(rename = "auth.device.pair")]
@@ -309,8 +313,9 @@ pub enum RpcResponse {
 }
 
 impl RpcRequest {
-    pub const KNOWN_TAGS: [&'static str; 69] = [
+    pub const KNOWN_TAGS: [&'static str; 70] = [
         "system.status.get",
+        "system.identity.prove",
         "auth.device.claim",
         "auth.device.pair",
         "auth.pairing.create",
@@ -388,6 +393,7 @@ impl RpcRequest {
     pub fn tag(&self) -> &'static str {
         match self {
             RpcRequest::SystemStatusGet(_) => "system.status.get",
+            RpcRequest::SystemIdentityProve(_) => "system.identity.prove",
             RpcRequest::AuthDeviceClaim(_) => "auth.device.claim",
             RpcRequest::AuthDevicePair(_) => "auth.device.pair",
             RpcRequest::AuthPairingCreate(_) => "auth.pairing.create",
@@ -470,6 +476,7 @@ impl RpcRequest {
         matches!(
             self,
             RpcRequest::SystemStatusGet(_)
+                | RpcRequest::SystemIdentityProve(_)
                 | RpcRequest::AuthDeviceClaim(_)
                 | RpcRequest::AuthDevicePair(_)
                 | RpcRequest::AuthDeviceContinue(_)
@@ -479,6 +486,7 @@ impl RpcRequest {
     pub fn required_scope(&self) -> Option<&'static str> {
         match self {
             RpcRequest::SystemStatusGet(_)
+            | RpcRequest::SystemIdentityProve(_)
             | RpcRequest::AuthDeviceClaim(_)
             | RpcRequest::AuthDevicePair(_) => None,
             RpcRequest::ListenJournalList(_) => Some("listen:read"),
@@ -557,11 +565,12 @@ impl RpcRequest {
 }
 
 impl RpcResponse {
-    pub const KNOWN_OPERATION_TAGS: [&'static str; 69] = RpcRequest::KNOWN_TAGS;
+    pub const KNOWN_OPERATION_TAGS: [&'static str; 70] = RpcRequest::KNOWN_TAGS;
 
     pub fn tag(&self) -> &'static str {
         match self {
             RpcResponse::SystemStatusGet(_) => "system.status.get",
+            RpcResponse::SystemIdentityProve(_) => "system.identity.prove",
             RpcResponse::AuthDeviceClaim(_) => "auth.device.claim",
             RpcResponse::AuthDevicePair(_) => "auth.device.pair",
             RpcResponse::AuthPairingCreate(_) => "auth.pairing.create",

@@ -22,6 +22,11 @@ pub enum Purpose {
     Record,
     /// A record of any other lane: the same fields plus the lane.
     LaneRecord,
+    /// Proof to an API client that this core holds the node key (D155): exactly 32
+    /// nonce bytes. Its framed bytes start with `pyxis/api/`, never `pyxis/federation/`,
+    /// so it never verifies as a record; and never 64 spaces, the start of every TLS 1.3
+    /// CertificateVerify content iroh's handshake signs.
+    ApiIdentity,
 }
 
 impl Purpose {
@@ -29,6 +34,7 @@ impl Purpose {
         match self {
             Purpose::Record => b"pyxis/federation/v1/record",
             Purpose::LaneRecord => b"pyxis/federation/v2/record",
+            Purpose::ApiIdentity => b"pyxis/api/v1/identity",
         }
     }
 }
@@ -131,6 +137,24 @@ mod tests {
         }
         fs::write(dir.path().join("node.key"), b"short").unwrap();
         assert!(NodeKey::load_or_create(dir.path()).is_err());
+    }
+
+    #[test]
+    fn an_identity_proof_can_never_be_a_record_or_handshake_signature() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = NodeKey::load_or_create(dir.path()).unwrap();
+        let nonce = [7u8; 32];
+        let proof = key.sign(Purpose::ApiIdentity, &nonce);
+        assert!(verify(&key.id(), Purpose::ApiIdentity, &nonce, &proof));
+        for other in [Purpose::Record, Purpose::LaneRecord] {
+            assert!(!verify(&key.id(), other, &nonce, &proof));
+        }
+        let framed = framed(Purpose::ApiIdentity, &nonce);
+        assert!(framed.starts_with(b"pyxis/api/v1/identity\0"));
+        assert!(!framed.starts_with(b"pyxis/federation/"));
+        // TLS 1.3 signs 64 spaces, a context string and a zero byte first (RFC 8446 4.4.3).
+        assert_ne!(framed[0], b' ');
+        assert_eq!(framed.len(), b"pyxis/api/v1/identity".len() + 1 + 32);
     }
 
     #[test]

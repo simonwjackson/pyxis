@@ -2,6 +2,7 @@
 //! `system.status.get`, `account.cores.list` and `account.settings.get`, accepts one
 //! device token, and can be stopped and started again on its port.
 use super::*;
+use ed25519_dalek::Signer;
 use crate::core::Device;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -9,6 +10,16 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 const TOKEN: &str = "pyx_dev_failover";
+
+/// The node key of the core labelled `label`, the same on every start.
+fn key(label: &str) -> ed25519_dalek::SigningKey {
+    use sha2::Digest;
+    ed25519_dalek::SigningKey::from_bytes(&sha2::Sha256::digest(label.as_bytes()).into())
+}
+
+fn node_hex(label: &str) -> String {
+    crate::core::identity::hex(key(label).verifying_key().as_bytes())
+}
 
 /// One core: its port, the token it accepts, what it lists, and how many RPCs it served.
 struct LoopbackCore {
@@ -21,6 +32,9 @@ struct LoopbackCore {
     seen: Arc<Mutex<Vec<(String, String)>>>,
     /// The HTTP status every answer has; 200 answers RPCs, anything else only the status.
     reply: Arc<Mutex<u16>>,
+    /// Whose node key answers `system.identity.prove`: its own label, another core's, or
+    /// none (a process that is not a core of this account).
+    identity: Arc<Mutex<Option<String>>>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -36,6 +50,7 @@ impl LoopbackCore {
             served: Default::default(),
             seen: Default::default(),
             reply: Arc::new(Mutex::new(200)),
+            identity: Arc::new(Mutex::new(Some(label.into()))),
             task: None,
         };
         core.serve(listener);
@@ -48,7 +63,7 @@ impl LoopbackCore {
         Known {
             url: self.url(),
             label: self.label.clone(),
-            node_id: Some(format!("node-{}", self.label)),
+            node_id: Some(node_hex(&self.label)),
         }
     }
     fn served(&self) -> usize {
@@ -77,6 +92,7 @@ impl LoopbackCore {
             self.seen.clone(),
             self.reply.clone(),
         );
+        let identity = self.identity.clone();
         let label = self.label.clone();
         self.task = Some(tokio::spawn(async move {
             loop {
@@ -89,7 +105,7 @@ impl LoopbackCore {
                     served.clone(),
                     label.clone(),
                 );
-                let (seen, reply) = (seen.clone(), reply.clone());
+                let (seen, reply, identity) = (seen.clone(), reply.clone(), identity.clone());
                 tokio::spawn(async move {
                     let request = read_request(&mut socket).await;
                     let token = accepts.lock().unwrap().clone();
@@ -97,7 +113,8 @@ impl LoopbackCore {
                     seen.lock().unwrap().push(tag_and_bearer(&request));
                     let status = *reply.lock().unwrap();
                     let body = if status == 200 {
-                        answer(&request, &token, &lists, &label)
+                        let identity = identity.lock().unwrap().clone();
+                        answer(&request, &token, &lists, &label, identity.as_deref())
                     } else {
                         String::new()
                     };
@@ -174,7 +191,13 @@ impl LoopbackCore {
     }
 }
 
-fn answer(request: &str, token: &str, lists: &[(String, String)], label: &str) -> String {
+fn answer(
+    request: &str,
+    token: &str,
+    lists: &[(String, String)],
+    label: &str,
+    identity: Option<&str>,
+) -> String {
     let (head, body) = request.split_once("\r\n\r\n").unwrap_or_default();
     let rpc: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
     let tag = rpc["_tag"].as_str().unwrap_or_default();
@@ -187,6 +210,16 @@ fn answer(request: &str, token: &str, lists: &[(String, String)], label: &str) -
         "system.status.get" => ready(
             serde_json::json!({ "contractId": super::super::client::CONTRACT, "pluginCount": 0 }),
         ),
+        "system.identity.prove" => match identity {
+            Some(signer) => {
+                let nonce = crate::core::identity::unhex::<32>(rpc["payload"]["nonce"].as_str().unwrap_or_default()).unwrap();
+                let signature = key(signer).sign(&crate::core::identity::framed(&nonce));
+                ready(serde_json::json!({ "nodeId": node_hex(signer),
+                    "signature": crate::core::identity::hex(&signature.to_bytes()) }))
+            }
+            None => serde_json::json!({ "_tag": "rpc.failure", "outcome": { "status": "rejected",
+                "value": { "code": "rpc.unknownOperation", "message": "", "retryable": false } } }),
+        },
         _ if bearer != token => {
             serde_json::json!({ "_tag": "rpc.failure", "outcome": { "status": "rejected",
             "value": { "code": "auth.invalidToken", "message": "", "retryable": false } } })
@@ -196,7 +229,7 @@ fn answer(request: &str, token: &str, lists: &[(String, String)], label: &str) -
                 .iter()
                 .enumerate()
                 .map(|(i, (url, l))| {
-                    serde_json::json!({ "nodeId": format!("node-{l}"), "label": l, "apiUrl": url,
+                    serde_json::json!({ "nodeId": node_hex(l), "label": l, "apiUrl": url,
                         "thisCore": i == 0 && l == label })
                 })
                 .collect(),
@@ -291,7 +324,7 @@ async fn more_than_two_cores_are_learned_from_any_core_and_kept() {
     assert_eq!(client.choose().await, Choice::Use(a.url()));
     let known = client.cores().current().known;
     assert_eq!(known.len(), 4, "{known:?}");
-    assert_eq!(client.cores().name_of("node-d").as_deref(), Some("d"));
+    assert_eq!(client.cores().name_of(&node_hex("d")).as_deref(), Some("d"));
 }
 
 #[tokio::test]
@@ -447,4 +480,50 @@ async fn a_gateway_timeout_is_not_sent_again_to_another_core() {
         "{:?}",
         b.tags()
     );
+}
+
+/// The core in use is an https core that is down; the account also lists `local`, a
+/// plain-http core on this host, under its node id.
+async fn after_https_core_dies(local: &LoopbackCore) -> Choice {
+    let gone = Known {
+        url: "https://unzen.invalid".into(),
+        label: "unzen".into(),
+        node_id: Some(node_hex("unzen")),
+    };
+    let cores = Cores::new(&gone.url, vec![gone.clone(), local.known()]);
+    let client = Client::over(cores, Some(TOKEN.into())).unwrap();
+    client.choose().await
+}
+
+#[tokio::test]
+async fn a_process_on_a_listed_http_port_that_cannot_prove_the_node_id_gets_no_token() {
+    let local = LoopbackCore::start("asama").await;
+    *local.identity.lock().unwrap() = None;
+    assert_eq!(after_https_core_dies(&local).await, Choice::Refused(local.url()));
+    assert!(!local.saw_token(), "{:?}", local.seen.lock().unwrap());
+}
+
+#[tokio::test]
+async fn a_core_proving_another_node_id_gets_no_token() {
+    let local = LoopbackCore::start("asama").await;
+    *local.identity.lock().unwrap() = Some("someone else".into());
+    assert_eq!(after_https_core_dies(&local).await, Choice::Refused(local.url()));
+    assert!(!local.saw_token(), "{:?}", local.seen.lock().unwrap());
+}
+
+#[tokio::test]
+async fn a_listed_http_core_that_proves_its_node_id_gets_the_token() {
+    let local = LoopbackCore::start("asama").await;
+    local.list(&[&local]);
+    assert_eq!(after_https_core_dies(&local).await, Choice::Use(local.url()));
+    let tags = local.tags();
+    let proved = tags.iter().position(|t| t == "system.identity.prove").unwrap();
+    let first_token = local
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .position(|(_, b)| b == TOKEN)
+        .unwrap();
+    assert!(proved < first_token, "the proof comes before the token: {tags:?}");
 }

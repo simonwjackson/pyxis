@@ -55,6 +55,22 @@
           "properties": {
             "_tag": {
               "type": "string",
+              "const": "system.identity.prove"
+            },
+            "payload": {
+              "$ref": "#/$defs/IdentityProveRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
               "const": "auth.device.claim"
             },
             "payload": {
@@ -1143,6 +1159,20 @@
     "EmptyRequest": {
       "type": "object",
       "additionalProperties": false
+    },
+    "IdentityProveRequest": {
+      "description": "Ask a core to prove its federation identity (D155): it signs `nonce` with its node key.\nA client sends its device token over plain http only to a core that proved the node id\nthe account listed for that URL.",
+      "type": "object",
+      "properties": {
+        "nonce": {
+          "description": "32 random bytes as 64 lowercase hex characters, fresh for every request.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "nonce"
+      ]
     },
     "DeviceClaimRequest": {
       "type": "object",
@@ -3226,6 +3256,22 @@
           "properties": {
             "_tag": {
               "type": "string",
+              "const": "system.identity.prove"
+            },
+            "outcome": {
+              "$ref": "#/$defs/IdentityProveOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
               "const": "auth.device.claim"
             },
             "outcome": {
@@ -4419,6 +4465,78 @@
         "code",
         "message",
         "retryable"
+      ]
+    },
+    "IdentityProveOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcIdentityProof"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "The nonce is not 64 hex characters.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "invalid"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "Federation is off or not open: this core has no node identity to prove.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RpcIdentityProof": {
+      "type": "object",
+      "properties": {
+        "nodeId": {
+          "description": "The core's node id: the hex Ed25519 public key.",
+          "type": "string"
+        },
+        "signature": {
+          "description": "Hex Ed25519 signature over `pyxis/api/v1/identity`, a zero byte and the 32 nonce\nbytes.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "nodeId",
+        "signature"
       ]
     },
     "DeviceClaimOutcome": {

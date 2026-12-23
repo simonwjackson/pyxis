@@ -3,6 +3,7 @@ mod client;
 pub mod cores;
 mod device;
 mod failover;
+mod identity;
 mod media;
 pub mod realtime;
 pub mod session;

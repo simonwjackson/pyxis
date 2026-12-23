@@ -81,6 +81,7 @@ use crate::stations::{StationCreateOutcome, StationListOutcome, StationNextOutco
 pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>) -> RpcResponse {
     match request {
         RpcRequest::SystemStatusGet(request) => account::system_status_get(state, auth, request),
+        RpcRequest::SystemIdentityProve(request) => cores::prove(state, request),
         RpcRequest::AuthDeviceClaim(request) => account::auth_device_claim(state, auth, request),
         RpcRequest::AuthDevicePair(request) => account::auth_device_pair(state, auth, request),
         RpcRequest::AuthPairingCreate(request) => {

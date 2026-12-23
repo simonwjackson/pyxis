@@ -244,3 +244,51 @@ async fn a_revoked_devices_realtime_socket_closes_on_every_core() {
     .await;
     assert_eq!(refused, Ok(true), "b closes the revoked device's socket");
 }
+
+/// D155: a core proves its node id to a fresh nonce without any token, and only its node
+/// key verifies; a core without federation has no identity to prove.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_core_proves_its_node_id_to_a_nonce() {
+    use pyxis::federation::identity::{verify, Purpose};
+    let mut a = Core::new("a");
+    a.start().await;
+    let nonce = "ab".repeat(32);
+    let proved = a
+        .rpc(
+            json!({ "_tag": "system.identity.prove", "payload": { "nonce": nonce } }),
+            None,
+        )
+        .await;
+    assert_eq!(proved["outcome"]["status"], "ready", "{proved}");
+    let value = &proved["outcome"]["value"];
+    assert_eq!(value["nodeId"], a.node().await);
+    let node: pyxis::federation::NodeId = value["nodeId"].as_str().unwrap().parse().unwrap();
+    let hex = value["signature"].as_str().unwrap();
+    let signature: Vec<u8> = (0..hex.len() / 2)
+        .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
+        .collect();
+    assert!(verify(&node, Purpose::ApiIdentity, &[0xab; 32], &signature));
+    assert!(!verify(
+        &node,
+        Purpose::ApiIdentity,
+        &[0xac; 32],
+        &signature
+    ));
+    let short = a
+        .rpc(
+            json!({ "_tag": "system.identity.prove", "payload": { "nonce": "ab" } }),
+            None,
+        )
+        .await;
+    assert_eq!(short["outcome"]["status"], "invalid", "{short}");
+
+    let mut solo = Core::with_env("solo", &[("PYXIS_FEDERATION", "off")]);
+    solo.start().await;
+    let none = solo
+        .rpc(
+            json!({ "_tag": "system.identity.prove", "payload": { "nonce": nonce } }),
+            None,
+        )
+        .await;
+    assert_eq!(none["outcome"]["status"], "unavailable", "{none}");
+}
