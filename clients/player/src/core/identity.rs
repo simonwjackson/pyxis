@@ -91,7 +91,10 @@ mod tests {
         let other = hex(SigningKey::from_bytes(&[4; 32]).verifying_key().as_bytes());
         assert!(!verifies(&other, &nonce, &signature), "another node");
         let raw = hex(&key.sign(&nonce).to_bytes());
-        assert!(!verifies(&node, &nonce, &raw), "a signature without the domain");
+        assert!(
+            !verifies(&node, &nonce, &raw),
+            "a signature without the domain"
+        );
         assert!(!verifies("zz", &nonce, &signature));
     }
 }

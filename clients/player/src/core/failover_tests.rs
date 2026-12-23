@@ -2,8 +2,8 @@
 //! `system.status.get`, `account.cores.list` and `account.settings.get`, accepts one
 //! device token, and can be stopped and started again on its port.
 use super::*;
-use ed25519_dalek::Signer;
 use crate::core::Device;
+use ed25519_dalek::Signer;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -212,7 +212,10 @@ fn answer(
         ),
         "system.identity.prove" => match identity {
             Some(signer) => {
-                let nonce = crate::core::identity::unhex::<32>(rpc["payload"]["nonce"].as_str().unwrap_or_default()).unwrap();
+                let nonce = crate::core::identity::unhex::<32>(
+                    rpc["payload"]["nonce"].as_str().unwrap_or_default(),
+                )
+                .unwrap();
                 let signature = key(signer).sign(&crate::core::identity::framed(&nonce));
                 ready(serde_json::json!({ "nodeId": node_hex(signer),
                     "signature": crate::core::identity::hex(&signature.to_bytes()) }))
@@ -499,7 +502,10 @@ async fn after_https_core_dies(local: &LoopbackCore) -> Choice {
 async fn a_process_on_a_listed_http_port_that_cannot_prove_the_node_id_gets_no_token() {
     let local = LoopbackCore::start("asama").await;
     *local.identity.lock().unwrap() = None;
-    assert_eq!(after_https_core_dies(&local).await, Choice::Refused(local.url()));
+    assert_eq!(
+        after_https_core_dies(&local).await,
+        Choice::Refused(local.url())
+    );
     assert!(!local.saw_token(), "{:?}", local.seen.lock().unwrap());
 }
 
@@ -507,7 +513,10 @@ async fn a_process_on_a_listed_http_port_that_cannot_prove_the_node_id_gets_no_t
 async fn a_core_proving_another_node_id_gets_no_token() {
     let local = LoopbackCore::start("asama").await;
     *local.identity.lock().unwrap() = Some("someone else".into());
-    assert_eq!(after_https_core_dies(&local).await, Choice::Refused(local.url()));
+    assert_eq!(
+        after_https_core_dies(&local).await,
+        Choice::Refused(local.url())
+    );
     assert!(!local.saw_token(), "{:?}", local.seen.lock().unwrap());
 }
 
@@ -515,9 +524,15 @@ async fn a_core_proving_another_node_id_gets_no_token() {
 async fn a_listed_http_core_that_proves_its_node_id_gets_the_token() {
     let local = LoopbackCore::start("asama").await;
     local.list(&[&local]);
-    assert_eq!(after_https_core_dies(&local).await, Choice::Use(local.url()));
+    assert_eq!(
+        after_https_core_dies(&local).await,
+        Choice::Use(local.url())
+    );
     let tags = local.tags();
-    let proved = tags.iter().position(|t| t == "system.identity.prove").unwrap();
+    let proved = tags
+        .iter()
+        .position(|t| t == "system.identity.prove")
+        .unwrap();
     let first_token = local
         .seen
         .lock()
@@ -525,5 +540,8 @@ async fn a_listed_http_core_that_proves_its_node_id_gets_the_token() {
         .iter()
         .position(|(_, b)| b == TOKEN)
         .unwrap();
-    assert!(proved < first_token, "the proof comes before the token: {tags:?}");
+    assert!(
+        proved < first_token,
+        "the proof comes before the token: {tags:?}"
+    );
 }
