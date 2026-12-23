@@ -103,29 +103,33 @@ not make the speaker faster: a stalled position read can hold serialized output 
 five seconds longer at defaults. The core's overall plugin-call deadline remains 30 seconds;
 large individual deadlines do not extend that total budget.
 
-Set `PYXIS_LAN_BASE_URL` to the LAN-reachable HTTP origin speakers use to fetch Pyxis media,
-for example `http://192.168.1.2:9000`. The selected TCP port must be allowed by the host firewall;
-a listener that is reachable only from the host lets SOAP commands succeed but leaves speakers
-unable to fetch audio. When set, the core binds a second listener at that origin
-which serves only `/stream/:trackId`; RPC, realtime, health, and web routes remain on loopback
-and the tailnet edge. Output Play creates a short-lived track-bound URL under the LAN origin;
-account bearer tokens are never sent to speakers. Fixture tests prove discovery,
+Set `PYXIS_LAN_STREAM_PORT` to the TCP port speakers fetch Pyxis media from, for example
+`9000`. Speakers cannot use Tailscale, so this is the one listener on the LAN. The core binds a
+second listener on every IPv4 address at that port, which serves only `/stream/:trackId`; RPC,
+realtime, health, and web routes remain on loopback and the tailnet edge. Open the port in the
+host firewall on the LAN interface only: a port that is closed lets SOAP commands succeed but
+leaves speakers unable to fetch audio. No LAN address is configured: each Play builds the
+stream URL from this host's source address on the route to that speaker, looked up at that
+moment, so a new DHCP address needs no restart (D150). Output Play creates a short-lived
+track-bound URL; account bearer tokens are never sent to speakers. Fixture tests prove discovery,
 SOAP faults, core-hosted sessions, transport, volume, grouping, and stream-ticket binding. A
 real speaker is still required for M4 product acceptance.
 
 Configure the LAN listener in the environment where the core starts:
 
 ```sh
-export PYXIS_LAN_BASE_URL=http://192.168.1.2:9000
+export PYXIS_LAN_STREAM_PORT=9000
 ```
 
-Use an address assigned to the Pyxis host, not `0.0.0.0`, because that address is embedded in
-speaker URLs as well as used for binding. Give the host a fixed address (a DHCP reservation):
-when the address is not on the host, or the port is taken, the core still starts and serves
-everything else (D149). The LAN listener logs one warning and retries the bind with backoff
-(1 s doubling to 30 s), so it comes up once the address appears. Until then
-`output.targets.list` carries `streamUnavailable` with the reason and Play fails with
-`output.lanStreamUnavailable`.
+The older `PYXIS_LAN_BASE_URL=http://192.168.1.2:9000` still works: it binds that one address
+and puts it in every stream URL, so it breaks when DHCP moves the host. When both are set,
+`PYXIS_LAN_STREAM_PORT` wins and the core logs a warning.
+
+When the listener cannot bind (the port is taken, or a fixed address is not on the host), the
+core still starts and serves everything else (D149). The LAN listener logs one warning and
+retries the bind with backoff (1 s doubling to 30 s). Until it binds, `output.targets.list`
+carries `streamUnavailable` with the reason and Play fails with `output.lanStreamUnavailable`.
+Play fails the same way when the host has no route to the speaker.
 
 ## Pandora configuration
 

@@ -810,7 +810,7 @@ pub(super) fn output_failure(error: OutputError) -> RpcFailure {
         ),
         OutputError::LanUrlRequired => RpcFailure::permanent(
             "output.lanUrlRequired",
-            "PYXIS_LAN_BASE_URL must be configured before an output can play",
+            "PYXIS_LAN_STREAM_PORT (or PYXIS_LAN_BASE_URL) must be set before an output can play",
         ),
         OutputError::LanStreamUnavailable(reason) => {
             RpcFailure::retryable("output.lanStreamUnavailable", reason)

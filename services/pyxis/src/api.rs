@@ -78,17 +78,33 @@ impl AppState {
     }
 
     pub fn open_with_plugins(store: Store, plugins: PluginHost) -> anyhow::Result<Self> {
-        Self::open_with_plugins_and_lan_base(
+        Self::open_with_plugins_and_lan(
             store,
             plugins,
-            std::env::var("PYXIS_LAN_BASE_URL").ok(),
+            crate::lan_stream::LanStream::from_env(
+                std::env::var("PYXIS_LAN_BASE_URL").ok(),
+                std::env::var("PYXIS_LAN_STREAM_PORT").ok(),
+            ),
         )
     }
 
+    /// A fixed LAN base URL, as `PYXIS_LAN_BASE_URL` sets it.
     pub fn open_with_plugins_and_lan_base(
         store: Store,
         plugins: PluginHost,
         lan_base_url: Option<String>,
+    ) -> anyhow::Result<Self> {
+        Self::open_with_plugins_and_lan(
+            store,
+            plugins,
+            crate::lan_stream::LanStream::from_base_url(lan_base_url),
+        )
+    }
+
+    pub fn open_with_plugins_and_lan(
+        store: Store,
+        plugins: PluginHost,
+        lan_stream: crate::lan_stream::LanStream,
     ) -> anyhow::Result<Self> {
         let stream = StreamService::open(store.state_dir())?;
         // One replica lock for every register writer: library, settings and overrides.
@@ -125,7 +141,7 @@ impl AppState {
             library.clone(),
             media.clone(),
             output_stream_tokens.clone(),
-            crate::lan_stream::LanStream::from_base_url(lan_base_url),
+            lan_stream,
         );
         let persisted_output_sessions = sessions
             .all_output_sessions()

@@ -311,7 +311,7 @@ over on its own, for example when a track ends. Each background refresh also cop
 renderer's volume into the session, so a change made on the speaker shows up in Pyxis.
 
 Output Play mints a sealed, track-bound, six-hour stream token and supplies an
-absolute URL rooted at `PYXIS_LAN_BASE_URL`. This lets a speaker fetch `/stream/:trackId`
+absolute URL on the LAN stream: this host's address on the route to the speaker at `PYXIS_LAN_STREAM_PORT` (D150), or the fixed `PYXIS_LAN_BASE_URL`. This lets a speaker fetch `/stream/:trackId`
 without receiving an account bearer. The token authorizes only the selected track, candidate and format.
 It survives a core restart with the same `credentials.key`. Rotating that key invalidates it.
 While the LAN listener cannot bind its address, the topology from `output.targets.list` and

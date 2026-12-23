@@ -146,6 +146,7 @@ impl Core {
             // reserve sets it.
             .env("PYXIS_FEDERATION_MEDIA_RESERVE_BYTES", "0")
             .env_remove("PYXIS_LAN_BASE_URL")
+            .env_remove("PYXIS_LAN_STREAM_PORT")
             .stdout(if std::env::var("PYXIS_TEST_LOG").is_ok() {
                 Stdio::inherit()
             } else {

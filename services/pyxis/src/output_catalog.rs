@@ -35,7 +35,7 @@ pub enum OutputError {
     RendererOwnershipLost,
     #[error("speaker seek failed and rollback failed: {0}")]
     RollbackFailed(String),
-    #[error("PYXIS_LAN_BASE_URL must be an absolute LAN HTTP URL before an output can play")]
+    #[error("PYXIS_LAN_STREAM_PORT (or PYXIS_LAN_BASE_URL) must be set before an output can play")]
     LanUrlRequired,
     /// The LAN stream is configured but not bound; the reason names the address.
     #[error("{0}")]
@@ -169,6 +169,9 @@ pub struct OutputCatalog {
     plugin_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     target_owners: Arc<Mutex<HashMap<String, String>>>,
     active_streams: Arc<Mutex<HashMap<String, (String, blake3::Hash)>>>,
+    /// Each room's network address from the latest topology, per `target_key`: the LAN
+    /// stream names this host's route to it in stream URLs (D150).
+    target_addresses: Arc<Mutex<HashMap<String, String>>>,
 }
 
 impl OutputCatalog {
@@ -191,6 +194,7 @@ impl OutputCatalog {
             plugin_locks: Arc::new(Mutex::new(HashMap::new())),
             target_owners: Arc::new(Mutex::new(HashMap::new())),
             active_streams: Arc::new(Mutex::new(HashMap::new())),
+            target_addresses: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -332,7 +336,43 @@ impl OutputCatalog {
         let topology: OutputTopology = serde_json::from_value(value)
             .map_err(|error| OutputError::InvalidOutput(error.to_string()))?;
         validate_topology(&topology)?;
+        self.remember_addresses(plugin_id, &topology);
         Ok(topology)
+    }
+
+    fn remember_addresses(&self, plugin_id: &str, topology: &OutputTopology) {
+        let mut addresses = self
+            .target_addresses
+            .lock()
+            .expect("output target addresses poisoned");
+        for room in topology.groups.iter().flat_map(|group| &group.rooms) {
+            let output = OutputBinding {
+                plugin_id: plugin_id.to_string(),
+                target_id: room.id.clone(),
+            };
+            addresses.insert(target_key(&output), room.address.clone());
+        }
+    }
+
+    /// The room's address from the latest topology, discovering once when none is known.
+    fn target_address(
+        &self,
+        auth: &AuthContext,
+        output: &OutputBinding,
+    ) -> Result<Option<String>, OutputError> {
+        let known = |catalog: &Self| {
+            catalog
+                .target_addresses
+                .lock()
+                .expect("output target addresses poisoned")
+                .get(&target_key(output))
+                .cloned()
+        };
+        if let Some(address) = known(self) {
+            return Ok(Some(address));
+        }
+        self.discover(auth, &output.plugin_id)?;
+        Ok(known(self))
     }
 
     pub fn set_group(
@@ -351,6 +391,7 @@ impl OutputCatalog {
         let topology: OutputTopology = serde_json::from_value(value)
             .map_err(|error| OutputError::InvalidOutput(error.to_string()))?;
         validate_topology(&topology)?;
+        self.remember_addresses(plugin_id, &topology);
         Ok(topology)
     }
 
@@ -694,7 +735,9 @@ impl OutputCatalog {
                 output.plugin_id
             )));
         }
+        let speaker = self.target_address(auth, output)?;
         let stream_url = self.stream_url(
+            speaker.as_deref(),
             &auth.account_id,
             track_id,
             &candidate_id,
@@ -857,20 +900,23 @@ impl OutputCatalog {
 
     fn stream_url(
         &self,
+        speaker: Option<&str>,
         account_id: &crate::db::store::AccountId,
         track_id: &str,
         candidate_id: &str,
         preferred_formats: &[String],
         selected_format: Option<&str>,
     ) -> Result<String, OutputError> {
-        let mut url = self
-            .lan_stream
-            .url()
-            .cloned()
-            .ok_or(OutputError::LanUrlRequired)?;
         if let Some(reason) = self.lan_stream.status().unavailable_reason() {
             return Err(OutputError::LanStreamUnavailable(reason));
         }
+        let mut url = self
+            .lan_stream
+            .base_for(speaker)
+            .map_err(|error| match error {
+                crate::lan_stream::LanBaseError::NotConfigured => OutputError::LanUrlRequired,
+                other => OutputError::LanStreamUnavailable(other.to_string()),
+            })?;
         {
             let mut segments = url
                 .path_segments_mut()
