@@ -358,6 +358,12 @@ async fn readiness_blocks_on_files_only_here_until_they_are_pulled_or_accepted()
         only_here(&readiness(&a, ACCOUNT).await) == [ids[1].clone()]
     })
     .await;
+    // a refuses c as a target only once c's advertisement says it keeps no copies; until
+    // then a core counts as one that holds media.
+    eventually("a knows that c keeps no copies", || async {
+        media(&a, ACCOUNT).await["capabilities"][&c_node]["holdsMedia"] == false
+    })
+    .await;
     let report = readiness(&a, ACCOUNT).await;
     assert_eq!(report["ready"], false);
     assert!(report["blockers"]
