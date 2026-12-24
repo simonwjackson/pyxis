@@ -230,25 +230,17 @@ async fn a_copy_plays_at_once_while_a_better_version_never_arrives_then_is_repla
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_corrupt_relay_is_refused_and_the_copy_comes_from_the_origin() {
-    // Corrupt between mirror passes so the receiver must detect the damage (D137).
-    let (mut a, mut b, mut c) = (
-        Core::new("a"),
-        Core::with_env("b", &[("PYXIS_FEDERATION_INTERVAL_MS", "10000")]),
-        Core::new("c"),
-    );
+    // b never checks its copy again, so the receiver must detect the damage (D137).
+    let (mut a, mut b, mut c) = (Core::new("a"), unchecked_relay("b"), Core::new("c"));
     let file = audio(200_000, 5);
     seed(&a, ACCOUNT, &["own"], &[Seed::own("own", &file)]);
     for core in [&mut a, &mut b, &mut c] {
         core.start().await;
         core.claim().await;
     }
-    pair(&a, ACCOUNT, &b, ACCOUNT).await;
-    eventually("b holds a copy", || async {
-        has_copy(&b, ACCOUNT, "own").await
-    })
-    .await;
+    pair(&b, ACCOUNT, &a, ACCOUNT).await;
     // b's disk corrupts the copy; b has not read it since, so its row still says ready.
-    corrupt(&copy_file(&b));
+    rot_a_played_copy(&b, ACCOUNT, "own").await;
     let relay = b.node().await;
     a.kill();
     pair(&b, ACCOUNT, &c, ACCOUNT).await;

@@ -256,6 +256,26 @@ pub fn corrupt(path: &std::path::Path) {
     std::fs::write(path, bytes).unwrap();
 }
 
+/// A relay whose copy can rot unnoticed by itself (D137). A core checks its copies against
+/// their digests in each mirror pass; this one runs its first pass at start and its next
+/// one an hour later, so within a test only a receiver can find the damage, on a machine of
+/// any speed. It hosts its pairings: a joiner asks its inviter on its own interval.
+pub fn unchecked_relay(name: &str) -> Core {
+    Core::with_env(name, &[("PYXIS_FEDERATION_INTERVAL_MS", "3600000")])
+}
+
+/// Give an `unchecked_relay` a verified copy of `track`, then corrupt that copy on disk.
+/// Playing the track fetches it from a member and keeps it as a copy (D113), with no
+/// mirror pass.
+pub async fn rot_a_played_copy(relay: &Core, account: &str, track: &str) {
+    crate::federation_support::eventually("the relay keeps the copy it played", || async {
+        play(relay, account, track, None).await.status == 200
+            && has_copy(relay, account, track).await
+    })
+    .await;
+    corrupt(&copy_file(relay));
+}
+
 /// The id of the album with this title in a core's library.
 pub async fn album_id(core: &Core, account: &str, title: &str) -> Option<String> {
     let bearer = core.devices.get(account).expect("device").clone();

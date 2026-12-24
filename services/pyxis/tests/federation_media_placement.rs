@@ -276,11 +276,8 @@ async fn a_track_with_no_copy_here_plays_from_a_member_and_never_when_one_is_her
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_corrupt_peer_stream_is_detected_and_never_served() {
-    // Corrupt between mirror passes so the receiver must detect the damage (D137).
-    let (mut a, mut b) = (
-        Core::new("a"),
-        Core::with_env("b", &[("PYXIS_FEDERATION_INTERVAL_MS", "10000")]),
-    );
+    // b never checks its copy again, so the receiver must detect the damage (D137).
+    let (mut a, mut b) = (Core::new("a"), unchecked_relay("b"));
     let mut c = Core::with_env("c", &[("PYXIS_FEDERATION_MEDIA_HOLDS", "off")]);
     let file = audio(200_000, 51);
     seed(&a, ACCOUNT, &["own"], &[Seed::own("own", &file)]);
@@ -288,13 +285,9 @@ async fn a_corrupt_peer_stream_is_detected_and_never_served() {
         core.start().await;
         core.claim().await;
     }
-    pair(&a, ACCOUNT, &b, ACCOUNT).await;
-    eventually("b holds a copy", || async {
-        has_copy(&b, ACCOUNT, "own").await
-    })
-    .await;
+    pair(&b, ACCOUNT, &a, ACCOUNT).await;
     // b's disk rots; its row still says ready. a, the only clean holder, goes away.
-    corrupt(&copy_file(&b));
+    rot_a_played_copy(&b, ACCOUNT, "own").await;
     a.kill();
     pair(&b, ACCOUNT, &c, ACCOUNT).await;
     eventually("c sees the track as playable from a member", || async {
