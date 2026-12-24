@@ -202,6 +202,8 @@ async fn a_stale_peer_rejoins_with_an_old_host_epoch_and_is_refused() {
     x.play(ACCOUNT, &s, &["t1"]).await;
     let ty = y.create_session(ACCOUNT, "Y").await;
     let tz = z.create_session(ACCOUNT, "Z").await;
+    // Y asks for S below, so it must know S first, like every other asking core here.
+    sees(&y, &s, &["t1"]).await;
     sees(&z, &s, &["t1"]).await;
 
     z.kill();
