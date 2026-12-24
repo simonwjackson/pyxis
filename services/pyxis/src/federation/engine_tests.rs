@@ -629,3 +629,100 @@ fn a_refused_record_stops_its_own_log_and_the_rest_of_the_batch_applies() {
         );
     });
 }
+
+/// A domain that reports two or more heads as a conflict. A projection of a single head
+/// says it entered, then waits to be released: a slow projection that read its heads
+/// before a concurrent record arrived.
+struct Gated {
+    entered: Mutex<std::sync::mpsc::Sender<()>>,
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl Domain for Gated {
+    fn name(&self) -> &'static str {
+        "gated"
+    }
+
+    fn export(&self, _: &AccountId) -> Result<Vec<Export>, crate::federation::domain::DomainError> {
+        Ok(Vec::new())
+    }
+
+    fn validate(&self, _: &str, _: &[u8]) -> Result<(), crate::federation::domain::DomainError> {
+        Ok(())
+    }
+
+    fn project(
+        &self,
+        _: &AccountId,
+        _: &str,
+        heads: &[Head],
+    ) -> Result<Projection, crate::federation::domain::DomainError> {
+        if heads.len() > 1 {
+            return Ok(Projection::Conflict("two heads".into()));
+        }
+        self.entered.lock().unwrap().send(()).unwrap();
+        self.release.lock().unwrap().recv().unwrap();
+        Ok(Projection::Applied)
+    }
+}
+
+/// Two projections of one key overlap: a slow one that read one head, and one that read
+/// both concurrent heads and found the conflict. However they interleave, the conflict
+/// stays listed; a stale outcome stored last must not erase it.
+#[test]
+fn a_stale_projection_never_erases_a_conflict_found_after_it() {
+    let (dir, a) = core_dir();
+    let (_b_dir, b) = key();
+    let (_c_dir, c) = key();
+    let (account, nonce, log) = founded(&a, &[&b, &c]);
+    let mut binding = Binding::new("default", account, nonce, a.id());
+    binding.log = log;
+    binding.refresh();
+    State {
+        bindings: vec![binding],
+        ..State::default()
+    }
+    .save(&dir.path().join("federation"))
+    .unwrap();
+    let (entered_tx, entered) = std::sync::mpsc::channel();
+    let (release, release_rx) = std::sync::mpsc::channel();
+    let gated = Arc::new(Gated {
+        entered: Mutex::new(entered_tx),
+        release: Mutex::new(release_rx),
+    });
+    let config = FederationConfig::from_env(&On).unwrap().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let engine =
+        Engine::open(config, store, move |_| vec![gated as Arc<dyn Domain>], None).unwrap();
+    let write = |writer: &Writer, value: &[u8]| {
+        Log::default().write(
+            writer,
+            account,
+            "gated",
+            "k",
+            value.to_vec(),
+            &Basis::Independent,
+        )
+    };
+    let keys = BTreeSet::from([("gated".to_string(), "k".to_string())]);
+    engine.import(&account, vec![write(&b, b"one")]).unwrap();
+
+    let (engine, keys) = (&engine, &keys);
+    std::thread::scope(|scope| {
+        let slow = scope.spawn(|| engine.project(&account, keys));
+        entered.recv().unwrap();
+        engine.import(&account, vec![write(&c, b"two")]).unwrap();
+        let (done_tx, done) = std::sync::mpsc::channel();
+        let fresh = scope.spawn(move || {
+            engine.project(&account, keys);
+            done_tx.send(()).unwrap();
+        });
+        // Let the fresh projection finish first if the engine lets it run beside the slow one.
+        let _ = done.recv_timeout(std::time::Duration::from_millis(300));
+        release.send(()).unwrap();
+        slow.join().unwrap();
+        fresh.join().unwrap();
+    });
+    let listed = engine.conflicts.lock().unwrap().len();
+    assert_eq!(listed, 1, "the conflict of the two heads stays listed");
+}

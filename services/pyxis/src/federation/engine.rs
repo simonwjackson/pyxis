@@ -140,6 +140,11 @@ pub struct Engine {
     pub(crate) media: Option<Arc<MediaMirror>>,
     /// Projection conflicts from the latest pass, per (account, domain, key).
     conflicts: Mutex<BTreeMap<(AccountKey, String, String), String>>,
+    /// Held by each projection from reading its heads to storing its outcomes. Without it,
+    /// two overlapping projections of one key (an export's and a round's) can end in the
+    /// wrong order: the one that read fewer heads stores its outcome last and erases the
+    /// other's conflict, and nothing projects that key again.
+    projecting: Mutex<()>,
     /// Live rounds per (peer, account), cancelled when the peer loses membership.
     pub(crate) live: Mutex<LiveRounds>,
     pub(crate) live_ids: std::sync::atomic::AtomicU64,
@@ -241,6 +246,7 @@ impl Engine {
             domains,
             media,
             conflicts: Mutex::default(),
+            projecting: Mutex::default(),
             live: Mutex::default(),
             live_ids: Default::default(),
             connections: Mutex::default(),
@@ -659,6 +665,10 @@ impl Engine {
             return;
         };
         let local = AccountId::new(local);
+        let _one_at_a_time = self
+            .projecting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for domain in &self.domains {
             let name = domain.name();
             let items: Vec<(String, Vec<Head>)> = keys
