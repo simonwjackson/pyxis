@@ -17,6 +17,7 @@ pub fn message(error: Error) -> &'static str {
         Error::Address => "Enter a host name or an HTTP or HTTPS address.",
         Error::Unreachable => "Check the address and your network connection.",
         Error::Timeout => "The core took too long to reply.",
+        Error::Unavailable => "The core cannot do this right now. Try again.",
         Error::AuthRequired => {
             "This device is no longer signed in. Forget the core and connect again."
         }

@@ -227,6 +227,11 @@ fn answer(
             serde_json::json!({ "_tag": "rpc.failure", "outcome": { "status": "rejected",
             "value": { "code": "auth.invalidToken", "message": "", "retryable": false } } })
         }
+        // What asama's core answers when no Sonos speaker replies to its search.
+        "output.targets.list" | "session.command.run" => {
+            serde_json::json!({ "_tag": tag, "outcome": { "status": "unavailable",
+                "value": { "code": "sonos.unavailable", "message": "", "retryable": true } } })
+        }
         "account.cores.list" => ready(serde_json::Value::Array(
             lists
                 .iter()
@@ -296,6 +301,33 @@ async fn fails_over_from_a_dead_core_to_a_live_one_and_back() {
     assert_eq!(client.cores().current().known.len(), 3);
     drop(c);
     assert_eq!(served_by(&client).await, Err(Error::Unreachable));
+}
+
+/// The two answers that mean "not now" from a live core: a retryable failure and a 500.
+#[tokio::test]
+async fn a_core_that_answers_not_now_is_unavailable_and_never_failed_over() {
+    let a = LoopbackCore::start("a").await;
+    let b = LoopbackCore::start("b").await;
+    for core in [&a, &b] {
+        core.list(&[&a, &b]);
+    }
+    let client = client(&[&a, &b]);
+    let speakers = client.output_targets("sonos").await.map(|_| ());
+    assert_eq!(speakers, Err(Error::Unavailable));
+    assert_eq!(a.tags(), ["output.targets.list"], "asked once, no probe");
+
+    // A session command is still sent a second time, as before.
+    let mut session = crate::core::session::Session::default();
+    let play = crate::core::session::Command::Play {};
+    let played = session.run(&client, play).await;
+    assert_eq!(played, Err(Error::Unavailable));
+    let sent = |core: &LoopbackCore, tag| core.tags().iter().filter(|t| *t == tag).count();
+    assert_eq!(sent(&a, "session.command.run"), 2);
+
+    *a.reply.lock().unwrap() = 500;
+    assert_eq!(served_by(&client).await, Err(Error::Unavailable));
+    assert_eq!(client.cores().url(), a.url());
+    assert_eq!(b.served(), 0, "the other core was never asked");
 }
 
 #[tokio::test]

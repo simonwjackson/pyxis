@@ -94,12 +94,17 @@ fn a_core_with_no_plugins_and_refused_reads_degrades_row_by_row() {
     let rows = super::rows(&refused, "x");
     assert!(!find(&rows, "Account").available && !find(&rows, "Sources").available);
     let silent = Facts {
-        speakers: vec![("Sonos".into(), Err(Error::Unreachable))],
+        speakers: vec![
+            ("Sonos".into(), Err(Error::Unavailable)),
+            ("Cut off".into(), Err(Error::Unreachable)),
+        ],
         ..refused
     };
-    let sonos = super::rows(&silent, "x");
-    let sonos = find(&sonos, "Sonos");
+    let silent = super::rows(&silent, "x");
+    let sonos = find(&silent, "Sonos");
     assert!(!sonos.available && sonos.value == "No speakers found");
+    // No answer from the core says nothing about the speakers.
+    assert_eq!(find(&silent, "Cut off").value, message(Error::Unreachable));
 }
 
 #[test]

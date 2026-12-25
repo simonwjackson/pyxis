@@ -180,10 +180,7 @@ impl<F: Fn(Update)> Host<F> {
         tokio::spawn(async move {
             for delay in [0, 1, 3] {
                 tokio::time::sleep(Duration::from_secs(delay)).await;
-                if !matches!(
-                    rpc.listen(&event).await,
-                    Err(Error::Unreachable | Error::Timeout)
-                ) {
+                if !rpc.listen(&event).await.is_err_and(Error::transient) {
                     break;
                 }
             }

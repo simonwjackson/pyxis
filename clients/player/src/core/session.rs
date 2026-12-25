@@ -115,7 +115,7 @@ impl Session {
             command,
         };
         let mut result = client.call("session.command.run", &data).await;
-        if matches!(result, Err(Error::Timeout | Error::Unreachable)) {
+        if result.as_ref().is_err_and(|e: &Error| e.transient()) {
             result = client.call("session.command.run", &data).await;
         }
         *self = result?;

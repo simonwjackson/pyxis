@@ -315,6 +315,9 @@ impl<F: Fn(Update)> Host<F> {
                     Error::Timeout => {
                         "The core has not confirmed the request. Check the session before retrying."
                     }
+                    Error::Unavailable => {
+                        "Could not control the session. The core cannot do this right now."
+                    }
                     _ => "Could not control the session. Check the connection and try again.",
                 },
             );

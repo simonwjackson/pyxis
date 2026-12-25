@@ -208,9 +208,7 @@ pub(super) fn rows(facts: &Facts, device: &str) -> Vec<Setting> {
         rows.push(match rooms {
             Ok(n) => info("Speakers", name, &plural(*n, "room", "rooms"), "speaker"),
             // The core answered; its output plugin could not reach any speaker.
-            Err(Error::Unreachable | Error::Timeout) => {
-                unbacked("Speakers", name, "No speakers found", "speaker")
-            }
+            Err(Error::Unavailable) => unbacked("Speakers", name, "No speakers found", "speaker"),
             Err(e) => unbacked("Speakers", name, message(*e), "speaker"),
         });
     }

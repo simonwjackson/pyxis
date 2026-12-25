@@ -9,8 +9,12 @@ const NAME: &str = "Pyxis player (asama)";
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Error {
+    /// No answer: nothing at the address, or no core of the account is up.
     Unreachable,
     Timeout,
+    /// The core answered that it cannot do this now (no speaker answered it, a plugin is
+    /// restarting). The connection is fine, so no other core is tried.
+    Unavailable,
     AuthRequired,
     PairingRequired,
     Rejected,
@@ -24,6 +28,16 @@ pub enum Error {
     /// Another device changed the setting first; read it again and retry.
     Changed,
     Session(&'static str),
+}
+
+impl Error {
+    /// The same request may work when sent again: no answer came, or the core said so.
+    pub fn transient(self) -> bool {
+        matches!(
+            self,
+            Error::Unreachable | Error::Timeout | Error::Unavailable
+        )
+    }
 }
 
 /// A conflict carries a failure, or (account.settings.set) the settings that won.
@@ -77,6 +91,19 @@ enum Outcome<T> {
     Unsupported,
 }
 
+impl<T> Outcome<T> {
+    /// The failure code the core gave, for the log; empty for an outcome without one.
+    fn code(&self) -> String {
+        match self {
+            Outcome::Conflict(Conflict::Failure(f))
+            | Outcome::Rejected(f)
+            | Outcome::Invalid(f)
+            | Outcome::Unavailable(f) => f.code.clone(),
+            _ => String::new(),
+        }
+    }
+}
+
 impl<T> Response<T> {
     fn resolve(self, tag: &str) -> Result<T> {
         if self._tag != tag
@@ -112,7 +139,7 @@ impl<T> Response<T> {
                 "output.rendererOwnershipLost" => Error::Session("Another app controls this speaker. Choose Play to take over."),
                 "contract.mismatch" => Error::Defect,
                 "device.invalidName" => Error::Session("A name has 1 to 80 characters."),
-                _ if f.retryable => Error::Unreachable,
+                _ if f.retryable => Error::Unavailable,
                 _ => Error::Rejected,
             }),
         }
@@ -178,10 +205,11 @@ impl Client {
         tag: &'static str,
         payload: impl Serialize,
     ) -> Result<T> {
-        self.request(tag, payload)
-            .await?
+        let response = self.request(tag, payload).await?;
+        let code = response.outcome.code();
+        response
             .resolve(tag)
-            .inspect_err(|error| tracing::warn!(tag, ?error, "RPC refused"))
+            .inspect_err(|error| tracing::warn!(tag, ?error, code, "RPC refused"))
     }
     pub(super) async fn dispatch(&self, payload: impl Serialize) -> Result<()> {
         let tag = "session.command.send";
@@ -247,6 +275,7 @@ impl Client {
         })?;
         tracing::debug!(
             tag,
+            base,
             status = response.status().as_u16(),
             ms = started.elapsed().as_millis() as u64,
             "RPC response"
@@ -262,7 +291,7 @@ impl Client {
             // 503 never reached it. A 504 may have, after the core began work: a timeout.
             502 | 503 => Err(Sent::Missed),
             504 => Err(Sent::Timeout),
-            500..=599 => Err(Sent::Failed(Error::Unreachable)),
+            500..=599 => Err(Sent::Failed(Error::Unavailable)),
             _ => Err(Sent::Failed(Error::Defect)),
         }
     }
