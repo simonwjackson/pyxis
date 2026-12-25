@@ -7,7 +7,8 @@
 //! implementation and register it in [`super::engine::Federation::start`].
 //!
 //! Rules (see `docs/architecture/federation-authority.md`, "Domain interface"):
-//! - `export` reads committed local state only and must be idempotent. The engine writes
+//! - `export` reads committed local state and the current members only, and must be
+//!   idempotent: the same state and members give the same bytes. The engine writes
 //!   a record only when an exported value is not already the value of a current head of
 //!   its key, so a value the projector wrote is never exported again as a local write.
 //! - Deletion is an exported tombstone value. The engine never infers deletion (D51).
@@ -76,8 +77,10 @@ pub trait Domain: Send + Sync + 'static {
     /// Stable wire name. Never reuse a name. `membership` is reserved.
     fn name(&self) -> &'static str;
 
-    /// Local durable writes this core authored for one bound local account.
-    fn export(&self, account: &AccountId) -> Result<Vec<Export>, DomainError>;
+    /// Local durable writes this core authored for one bound local account. `members` are
+    /// the account's current members in this core's view, itself included: a value sealed
+    /// to them (D162) names them, so a change of membership changes the value.
+    fn export(&self, account: &AccountId, members: &[NodeId]) -> Result<Vec<Export>, DomainError>;
 
     /// Shape and size check for a value from any peer. `Err`: the record is refused.
     fn validate(&self, key: &str, value: &[u8]) -> Result<(), DomainError>;

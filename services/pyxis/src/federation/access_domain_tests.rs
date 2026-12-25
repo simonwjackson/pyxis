@@ -21,7 +21,7 @@ fn a_core_exports_its_api_url_and_a_verifier_per_device_it_issued() {
         panic!("claim");
     };
     let account = AccountId::new(&grant.account.id);
-    let exports = domain.export(&account).unwrap();
+    let exports = domain.export(&account, &[]).unwrap();
     let keys: Vec<&str> = exports.iter().map(|e| e.key.as_str()).collect();
     assert_eq!(
         keys,
@@ -50,7 +50,7 @@ fn a_core_exports_its_api_url_and_a_verifier_per_device_it_issued() {
 fn a_core_without_an_advertised_url_exports_none() {
     let (_dir, _store, domain, _) = domain("");
     assert!(domain
-        .export(&AccountId::new("default"))
+        .export(&AccountId::new("default"), &[])
         .unwrap()
         .is_empty());
 }

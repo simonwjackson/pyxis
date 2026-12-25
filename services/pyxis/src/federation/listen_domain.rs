@@ -61,7 +61,11 @@ impl Domain for ListenDomain {
         DOMAIN
     }
 
-    fn export(&self, account: &AccountId) -> Result<Vec<Export>, DomainError> {
+    fn export(
+        &self,
+        account: &AccountId,
+        _members: &[super::NodeId],
+    ) -> Result<Vec<Export>, DomainError> {
         // Only what a principal of this core wrote: a projected row is already carried by
         // the record it came from, and a row projected from a record whose author was later
         // removed must not be re-authored here (D101).

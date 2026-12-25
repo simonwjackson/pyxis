@@ -87,7 +87,11 @@ impl Domain for AccessDomain {
         DOMAIN
     }
 
-    fn export(&self, account: &AccountId) -> Result<Vec<Export>, DomainError> {
+    fn export(
+        &self,
+        account: &AccountId,
+        _members: &[super::NodeId],
+    ) -> Result<Vec<Export>, DomainError> {
         let mut out = Vec::new();
         if !self.api_url.is_empty() {
             out.push(Export {

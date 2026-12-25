@@ -68,7 +68,7 @@ fn tags(value: &[u8]) -> Vec<String> {
 }
 
 fn only_export(core: &Core) -> Export {
-    let mut exports = core.domain.export(&core.account).unwrap();
+    let mut exports = core.domain.export(&core.account, &[]).unwrap();
     assert_eq!(exports.len(), 1, "{exports:?}");
     exports.remove(0)
 }
@@ -95,7 +95,7 @@ fn settled(core: &Core) -> (String, String, Version) {
         "{projected:?}"
     );
     assert!(
-        core.domain.export(&core.account).unwrap().is_empty(),
+        core.domain.export(&core.account, &[]).unwrap().is_empty(),
         "settled"
     );
     (album.id, export.key, v0)
@@ -168,7 +168,7 @@ fn a_peer_edit_between_commit_and_export_survives_beside_the_local_edit() {
         album_now.tags,
         vec!["night".to_string(), "rain".to_string()]
     );
-    assert!(core.domain.export(&core.account).unwrap().is_empty());
+    assert!(core.domain.export(&core.account, &[]).unwrap().is_empty());
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn a_peer_head_that_carries_the_edit_settles_it() {
         "{projected:?}"
     );
     assert!(
-        core.domain.export(&core.account).unwrap().is_empty(),
+        core.domain.export(&core.account, &[]).unwrap().is_empty(),
         "the carried edit is settled"
     );
     let _ = v0;

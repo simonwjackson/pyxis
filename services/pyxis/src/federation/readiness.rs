@@ -46,9 +46,14 @@ impl Engine {
         evidence: &Evidence,
     ) -> Result<Coverage, Fault> {
         let me = self.id();
+        let members = self.read(|s| {
+            s.binding_for_local(local)
+                .map(|b| b.roster.member_ids())
+                .unwrap_or_default()
+        });
         let mut exports = Vec::new();
         for domain in self.domains() {
-            for export in domain.export(local_id).map_err(|e| e.0)? {
+            for export in domain.export(local_id, &members).map_err(|e| e.0)? {
                 exports.push((domain.name(), export));
             }
         }

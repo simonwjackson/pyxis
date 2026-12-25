@@ -335,6 +335,15 @@ impl Roster {
             .collect()
     }
 
+    /// The node ids of [`Roster::members`], in id order.
+    pub fn member_ids(&self) -> Vec<NodeId> {
+        self.admissions
+            .keys()
+            .filter(|id| self.is_member(id))
+            .copied()
+            .collect()
+    }
+
     /// Nodes with an effective removal and no later admission.
     pub fn removed(&self) -> Vec<NodeId> {
         self.removals

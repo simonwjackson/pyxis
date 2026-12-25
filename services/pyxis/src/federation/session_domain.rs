@@ -128,7 +128,11 @@ impl Domain for SessionDomain {
         DOMAIN
     }
 
-    fn export(&self, account: &AccountId) -> Result<Vec<Export>, DomainError> {
+    fn export(
+        &self,
+        account: &AccountId,
+        _members: &[super::NodeId],
+    ) -> Result<Vec<Export>, DomainError> {
         let exported = self
             .sessions
             .federated_export(account, &self.me)

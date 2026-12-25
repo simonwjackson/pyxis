@@ -115,11 +115,14 @@ impl SimCore {
             let engine = Engine::open_core(
                 config(),
                 store,
-                state.listen.clone(),
-                state.library.clone(),
-                state.sessions.clone(),
+                crate::federation::Services {
+                    listen: state.listen.clone(),
+                    library: state.library.clone(),
+                    sessions: state.sessions.clone(),
+                    media: state.media.clone(),
+                    credentials: state.plugin_credentials.clone(),
+                },
                 events,
-                state.media.clone(),
             )?;
             let engine = Arc::new(engine);
             // D113 as `Federation::start` registers it, dialing over the simulated network:

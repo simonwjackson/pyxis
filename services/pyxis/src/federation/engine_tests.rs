@@ -406,7 +406,11 @@ impl Domain for OneValue {
         "one"
     }
 
-    fn export(&self, _: &AccountId) -> Result<Vec<Export>, crate::federation::domain::DomainError> {
+    fn export(
+        &self,
+        _: &AccountId,
+        _: &[crate::federation::NodeId],
+    ) -> Result<Vec<Export>, crate::federation::domain::DomainError> {
         Ok(vec![Export {
             key: "k".into(),
             value: self.0.to_vec(),
@@ -454,7 +458,7 @@ fn an_export_with_nothing_new_does_not_rewrite_the_state_file() {
     state.save(&dir.path().join("federation")).unwrap();
     let config = FederationConfig::from_env(&On).unwrap().unwrap();
     let store = Store::open(dir.path()).unwrap();
-    let domains = |_| vec![Arc::new(OneValue(b"v")) as Arc<dyn Domain>];
+    let domains = |_: &NodeKey| vec![Arc::new(OneValue(b"v")) as Arc<dyn Domain>];
     let engine = Engine::open(config, store, domains, None).unwrap();
     let file = dir.path().join("federation/state.json");
     let saved = || std::fs::metadata(&file).unwrap().ino();
@@ -479,7 +483,11 @@ impl Domain for Picky {
         "picky"
     }
 
-    fn export(&self, _: &AccountId) -> Result<Vec<Export>, crate::federation::domain::DomainError> {
+    fn export(
+        &self,
+        _: &AccountId,
+        _: &[crate::federation::NodeId],
+    ) -> Result<Vec<Export>, crate::federation::domain::DomainError> {
         Ok(self
             .0
             .iter()
@@ -643,7 +651,11 @@ impl Domain for Gated {
         "gated"
     }
 
-    fn export(&self, _: &AccountId) -> Result<Vec<Export>, crate::federation::domain::DomainError> {
+    fn export(
+        &self,
+        _: &AccountId,
+        _: &[crate::federation::NodeId],
+    ) -> Result<Vec<Export>, crate::federation::domain::DomainError> {
         Ok(Vec::new())
     }
 

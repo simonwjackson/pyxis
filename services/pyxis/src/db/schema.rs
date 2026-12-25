@@ -423,6 +423,11 @@ pub fn plugin_credentials() -> CollectionDescriptor {
             field("pluginId", SchemaNode::Str),
             field("ciphertext", SchemaNode::Str),
             field("nonce", SchemaNode::Str),
+            // The edit a row holds and removals kept as rows (D162). Optional: rows from
+            // before D162 read as a local edit at `updatedAt`.
+            field("editAt", optional(SchemaNode::Num)),
+            field("editOrigin", optional(SchemaNode::Str)),
+            field("removed", optional(SchemaNode::Bool)),
         ],
     )
 }

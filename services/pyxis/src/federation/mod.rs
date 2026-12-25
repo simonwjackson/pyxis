@@ -16,6 +16,8 @@
 //! - [`listen_domain`]: the first domain, the listen journal.
 //! - [`access_domain`]: which cores serve an account, and the device verifiers they issued.
 //! - [`session_domain`]: playback sessions: host summaries and handoff across cores.
+//! - [`plugin_domain`]: the account's plugin configuration, [`sealed`] to the members
+//!   (D162).
 //! - [`media`]: the media mirror: signed manifests and the byte channel (M20).
 //! - [`engine`]: the background loop: export, rounds, joins, projection.
 //! - [`pairing`], [`sync`], [`network`], [`wire`]: the peer protocol; `transport`: the seam
@@ -43,8 +45,10 @@ pub mod media;
 pub mod membership;
 mod network;
 mod pairing;
+pub mod plugin_domain;
 mod readiness;
 pub mod records;
+pub mod sealed;
 pub mod session_domain;
 #[cfg(test)]
 mod simulation;
@@ -54,5 +58,5 @@ mod transport;
 mod wire;
 
 pub use config::FederationConfig;
-pub use engine::{Events, Federation};
+pub use engine::{Events, Federation, Services};
 pub use records::{AccountKey, NodeId, Record, Version};

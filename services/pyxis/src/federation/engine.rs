@@ -25,12 +25,14 @@ use super::library_domain::{LibraryDomain, LibraryEvents};
 use super::listen_domain::ListenDomain;
 use super::media::MediaMirror;
 use super::membership::{self, DOMAIN as MEMBERSHIP};
+use super::plugin_domain::PluginDomain;
 use super::records::{
     heads, AccountKey, Appended, Basis, Lane, LogId, NodeId, Record, Version, Writer,
 };
 use super::session_domain::SessionDomain;
 use super::state::{Binding, State};
 use crate::library::Library;
+use crate::plugin_credentials::CredentialVault;
 
 pub type Fault = String;
 /// Cancellation tokens of live rounds per (peer, account), each with a registration id.
@@ -57,6 +59,16 @@ pub struct Events {
     pub library: Arc<dyn LibraryEvents>,
 }
 
+/// The core's services that the replicated domains read and project into.
+pub struct Services {
+    pub listen: ListenLog,
+    pub library: Library,
+    pub sessions: Sessions,
+    pub media: Media,
+    /// Plugin configuration, replicated sealed to the members (D162).
+    pub credentials: CredentialVault,
+}
+
 impl Federation {
     /// Start in the background and return at once. Local startup never waits for key
     /// loading, the endpoint, a dial or a peer. A failure is logged and leaves the core
@@ -64,11 +76,8 @@ impl Federation {
     pub fn start(
         config: FederationConfig,
         store: Store,
-        listen: ListenLog,
-        library: Library,
-        sessions: Sessions,
+        services: Services,
         events: Events,
-        media: Media,
     ) -> Federation {
         let stop = CancellationToken::new();
         let slot: Arc<OnceLock<Arc<Engine>>> = Arc::default();
@@ -76,7 +85,7 @@ impl Federation {
         let (task_stop, task_slot, task_failed) = (stop.clone(), slot.clone(), failed.clone());
         tokio::spawn(async move {
             let opened = crate::ambient::blocking(move || {
-                Engine::open_core(config, store, listen, library, sessions, events, media)
+                Engine::open_core(config, store, services, events)
             })
             .await;
             let engine = match opened {
@@ -176,12 +185,16 @@ impl Engine {
     pub(crate) fn open_core(
         config: FederationConfig,
         store: Store,
-        listen: ListenLog,
-        library: Library,
-        sessions: Sessions,
+        services: Services,
         events: Events,
-        media: Media,
     ) -> Result<Engine, Fault> {
+        let Services {
+            listen,
+            library,
+            sessions,
+            media,
+            credentials,
+        } = services;
         let mirror = Arc::new(MediaMirror::new(
             media,
             config.media.capabilities,
@@ -193,13 +206,15 @@ impl Engine {
         // host) needs the node id, which exists once the key is loaded.
         let held = sessions.clone();
         let (access_store, api_url) = (store.clone(), config.api_url.clone());
-        let domains = move |me: NodeId| -> Vec<Arc<dyn Domain>> {
+        let domains = move |node: &NodeKey| -> Vec<Arc<dyn Domain>> {
+            let me = node.id();
             registered.set_node(me);
             let mut domains: Vec<Arc<dyn Domain>> = vec![
                 Arc::new(ListenDomain::new(listen)),
                 Arc::new(LibraryDomain::new(library, me).with_events(events.library)),
                 registered,
                 Arc::new(AccessDomain::new(access_store, me, api_url)),
+                Arc::new(PluginDomain::new(credentials, node.clone())),
             ];
             match SessionDomain::new(sessions, me, events.sessions) {
                 Ok(domain) => domains.push(Arc::new(domain)),
@@ -216,13 +231,13 @@ impl Engine {
     fn open(
         config: FederationConfig,
         store: Store,
-        domains: impl FnOnce(NodeId) -> Vec<Arc<dyn Domain>>,
+        domains: impl FnOnce(&NodeKey) -> Vec<Arc<dyn Domain>>,
         media: Option<Arc<MediaMirror>>,
     ) -> Result<Engine, Fault> {
         let state_dir = store.state_dir().to_path_buf();
         let dir = state_dir.join("federation");
         let node = NodeKey::load_or_create(&dir).map_err(|e| format!("node key: {e}"))?;
-        let domains = domains(node.id());
+        let domains = domains(&node);
         let state = State::load(&dir).map_err(|e| format!("federation state: {e}"))?;
         // Every start writes on a fresh lane, after every lane of its own this disk holds:
         // a disk restored from an older copy cannot know the records it wrote after the
@@ -394,7 +409,10 @@ impl Engine {
     /// (see [`carried`]), then project the keys it wrote, so a local write that is
     /// concurrent with a held head is merged or listed at once.
     pub(crate) fn export(&self, account: &AccountKey) -> Result<usize, Fault> {
-        let Some(local) = self.read(|s| s.binding(account).map(|b| b.local.clone())) else {
+        let Some((local, members)) = self.read(|s| {
+            s.binding(account)
+                .map(|b| (b.local.clone(), b.roster.member_ids()))
+        }) else {
             return Ok(0);
         };
         let local_id = AccountId::new(&local);
@@ -404,7 +422,7 @@ impl Engine {
         }
         let mut exports = Vec::new();
         for domain in &self.domains {
-            let values = domain.export(&local_id).map_err(|e| e.0)?;
+            let values = domain.export(&local_id, &members).map_err(|e| e.0)?;
             // A record every peer would refuse must never be written: it would stop the
             // peers taking anything more from this core's log.
             exports.extend(values.into_iter().filter_map(|e| {

@@ -217,7 +217,11 @@ impl Domain for MediaMirror {
         DOMAIN
     }
 
-    fn export(&self, account: &AccountId) -> Result<Vec<Export>, DomainError> {
+    fn export(
+        &self,
+        account: &AccountId,
+        _members: &[crate::federation::NodeId],
+    ) -> Result<Vec<Export>, DomainError> {
         let files = self
             .media
             .held_files(account)

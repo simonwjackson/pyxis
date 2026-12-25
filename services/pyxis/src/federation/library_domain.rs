@@ -265,7 +265,11 @@ impl Domain for LibraryDomain {
         self.library.replica().bind(account);
     }
 
-    fn export(&self, account: &AccountId) -> Result<Vec<Export>, DomainError> {
+    fn export(
+        &self,
+        account: &AccountId,
+        _members: &[super::NodeId],
+    ) -> Result<Vec<Export>, DomainError> {
         let mut out = Vec::new();
         for pending in self
             .library

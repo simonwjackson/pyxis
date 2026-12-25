@@ -58,7 +58,7 @@ pub struct AppState {
     pub(crate) outputs: OutputCatalog,
     pub(crate) album_cursors: crate::sealed_tokens::SealedTokens,
     pub(crate) output_stream_tokens: OutputStreamTokens,
-    pub(crate) plugin_credentials: CredentialVault,
+    pub plugin_credentials: CredentialVault,
     pub(crate) plugins: PluginHost,
     pub realtime: Realtime,
     pub sessions: Sessions,

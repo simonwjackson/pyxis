@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use pyxis::api::{self, AppState};
 use pyxis::db::store::Store;
 use pyxis::federation::control::FederationCommand;
-use pyxis::federation::{Events, Federation, FederationConfig};
+use pyxis::federation::{Events, Federation, FederationConfig, Services};
 use pyxis::instance_lock::InstanceLock;
 use pyxis::origins::AllowedOrigins;
 use pyxis::plugins::host::{HostPolicy, PluginHost};
@@ -165,14 +165,17 @@ async fn main() -> anyhow::Result<()> {
                 config
             },
             store.clone(),
-            state.listen.clone(),
-            state.library.clone(),
-            state.sessions.clone(),
+            Services {
+                listen: state.listen.clone(),
+                library: state.library.clone(),
+                sessions: state.sessions.clone(),
+                media: state.media.clone(),
+                credentials: state.plugin_credentials.clone(),
+            },
             Events {
                 sessions: Arc::new(RealtimeSessionEvents(state.clone())),
                 library: Arc::new(RealtimeLibraryEvents(state.clone())),
             },
-            state.media.clone(),
         )),
         Ok(None) => None,
         Err(error) => {

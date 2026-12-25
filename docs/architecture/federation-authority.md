@@ -18,7 +18,7 @@ hidden coordinator. When a core is switched off for good, the other peers keep t
 they already hold and keep accepting new local writes.
 
 Federation is not failover. No core takes over another core's role, sessions, plugins,
-credentials or byte cache. A client keeps talking to the core it is paired with. A peer
+device credentials or byte cache. A client keeps talking to the core it is paired with. A peer
 replicates facts that follow the account; everything else stays where it was made.
 
 Rules that hold for every domain:
@@ -36,9 +36,11 @@ Rules that hold for every domain:
 4. Absence proves nothing. A record that a peer does not send, a snapshot that omits a row,
    or a peer that is unreachable never deletes local data. Deletion is an explicit,
    signed tombstone record in the domain that owns the row (D51).
-5. Nothing secret leaves the core. Device and API tokens, pairing codes, plugin
-   credentials, `credentials.key`, sealed cursors and stream tokens, the node key and the
-   byte cache are local-only.
+5. Nothing secret leaves the core in clear. Device and API tokens, pairing codes,
+   `credentials.key`, sealed cursors and stream tokens, the node key and the byte cache
+   are local-only. The account's plugin configuration is the one secret that travels:
+   sealed to the node keys of the current members, so a record at rest or on the wire
+   opens only on a member core (D162).
 6. Authorize before disclosure. A core sends a summary, record, conflict or byte only to a
    peer that is a current member of that binding in its own view, over a connection
    authenticated by that peer's node key.
@@ -67,7 +69,7 @@ Never replicated, never sent to a peer, never copied when a core is retired.
 | API tokens | `apiTokens` | As devices |
 | Device pairing codes | in-memory `PairingRegistry` | One-time local secrets |
 | Federation invites, pending joins, node key | `federation/state.json`, `federation/node.key` | Local secrets and local decisions |
-| Plugin credentials | `pluginCredentials`, `credentials.key` | Provider credentials are never copied (goal) |
+| Plugin credentials at rest | `pluginCredentials` rows, `credentials.key` | Each core keeps its copy under its own key; the configuration itself follows the account sealed (`plugins`, D162) |
 | Sealed cursors and stream tokens | derived from `credentials.key` | Bound to this core's key |
 | Session command receipts | `sessionCommandReceipts` | Idempotency of commands this core applied |
 | Playlist command receipts | `playlistCommandReceipts` | Idempotency of commands this core applied |
@@ -93,6 +95,7 @@ Never replicated, never sent to a peer, never copied when a core is retired.
 | `sessions` (summaries, tombstones and handoff records; views on peers) | `sessions` | 3, built |
 | permitted media bytes | `media` mirror | M20, built |
 | which cores serve the account (API URL) and device token verifiers | `access` | built (D151, D152) |
+| plugin configuration (`pluginCredentials`), sealed to the members | `plugins` | built (D162) |
 
 ## Authority per collection
 
@@ -148,6 +151,26 @@ the merge rule; the deletion rule; how a conflict is read; the recovery path.
 - A domain of its own so a core that predates it stores the records without a validator
   and ignores them; new keys in `library` would stop its sync (unknown key).
 
+**`plugins`** (collection `pluginCredentials`, D162)
+- Writer: each core, for itself only. Key `config/<plugin id>/<node id>`; value
+  `{"at", "origin", "sealed"?}`: the latest edit this core holds for that plugin (Unix
+  milliseconds and the node that made it) and the configuration sealed to every current
+  member (`federation/sealed.rs`: XChaCha20-Poly1305 under a content key wrapped per
+  member by X25519 with the member's node key). No `sealed`: a removal. Exported with
+  `OwnLatest`; sealing is deterministic, so an unchanged edit and membership write no
+  record, and a membership change writes one.
+- Every core publishes what its vault holds, an edit learned from a peer included, so a
+  core that joins gets the configuration from any member that sees it as a member.
+- Merge: the latest `(at, origin)` wins on every core. A local edit is later than every
+  edit the core holds for that plugin, so a causal edit always wins; between concurrent
+  edits the clock decides. No conflict is listed.
+- Deletion: `plugin.config.remove` keeps a removal row, which travels like an edit.
+- At rest: `federation/state.json` and every peer's log hold only sealed bytes; each
+  vault row is encrypted under its core's `credentials.key`. A core removed from the
+  account receives no later record (rule 6) and is no recipient of a later seal; it keeps
+  the configuration it already held, so a person changes the provider password after
+  removing a core they no longer trust.
+
 ### Local-only collections
 
 | Collection | Writer | Account key | Rule |
@@ -155,7 +178,6 @@ the merge rule; the deletion rule; how a conflict is read; the recovery path.
 | `accounts` | `Accounts::open`, `account.create` | none (unscoped) | Local. Binding names the federated id |
 | `devices` | `auth.device.claim`, `auth.device.pair`, `auth.device.continue`, `account.create` | local account | Token hashes local; the device fact replicates as `device/<id>` (D59). Auto-claim guard (below) |
 | `apiTokens` | `auth.token.create/revoke` | local account | Local |
-| `pluginCredentials` | `plugin.config.set/remove` | local account | Local, sealed by `credentials.key` |
 | `mediaFiles` | media store, fidelity upgrades, `media import-local`, the media mirror | local account | Local rows with provenance and permission (D70); bytes only by the media mirror |
 | `trackCandidates` | source reads, library projection (U72a), fidelity upgrades, the media mirror | local account | Local, with provenance, derived from local plugins; projection derives them from replicated track references; a plugin candidate is a provider stream and never copies |
 | `fidelityUpgradeJobs` | fidelity upgrader | local account | Local |
@@ -650,7 +672,7 @@ Evidence a federation stage must respect, and what stage 2 changed (D59):
 | `library.*` writes | local principal | register edits with captured basis (D54), exported after commit |
 | `session.*` | host | stage 3: views read-only, handoff pulled by the target (D61, D62) |
 | `output.*` | local | the speaker stays local; one host core per output target (D65) |
-| `plugin.config.*` | local | never federates |
+| `plugin.config.*` | local principal | the edit replicates sealed to the members in `plugins` (D162) |
 | `source.*` | local plugins | never federates |
 
 Federation control is not an RPC in this stage (D44). It is an operator socket at
@@ -820,8 +842,9 @@ pub trait Domain: Send + Sync + 'static {
     /// Stable wire name. Never reuse a name. `membership` is reserved.
     fn name(&self) -> &'static str;
     /// Local durable writes this core authored for one bound local account. Called once
-    /// per interval; must be idempotent and read committed state only.
-    fn export(&self, account: &AccountId) -> Result<Vec<Export>, DomainError>;
+    /// per interval; must be idempotent and read committed state and `members` (the
+    /// current members, this core included; D162) only.
+    fn export(&self, account: &AccountId, members: &[NodeId]) -> Result<Vec<Export>, DomainError>;
     /// Shape and size check for a value from any peer. Err: the whole batch is refused.
     fn validate(&self, key: &str, value: &[u8]) -> Result<(), DomainError>;
     /// A rule on top of membership, e.g. "only the session host". Default: allow.

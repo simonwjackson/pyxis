@@ -50,11 +50,11 @@ fn equal_payloads_from_two_cores_count_once() {
     assert_eq!(log.all_events(&account).unwrap().len(), 1);
     // A projected event is never exported: the record it came from carries it, and a
     // record whose author is later removed must not be re-authored here (D101).
-    assert!(domain.export(&account).unwrap().is_empty());
+    assert!(domain.export(&account, &[]).unwrap().is_empty());
     // A local principal that sends the same event vouches for it, and then it is exported.
     log.append_from_client(&account, vec![event(ID, 1000)], "device")
         .unwrap();
-    let exported = domain.export(&account).unwrap();
+    let exported = domain.export(&account, &[]).unwrap();
     assert_eq!(exported.len(), 1);
     assert_eq!(exported[0].value, value);
     assert_eq!(
