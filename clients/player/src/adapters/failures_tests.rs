@@ -15,7 +15,10 @@ fn a_ready_answer_with_no_stations_and_a_failed_source_says_which_and_why() {
         r#"{{"stations":[],"failures":[{NOT_SET_UP}]}}"#
     )));
     assert_eq!(shown.feed.state, Load::Empty);
-    assert!(shown.feed.message.is_empty(), "never a refusal of the request");
+    assert!(
+        shown.feed.message.is_empty(),
+        "never a refusal of the request"
+    );
     assert_eq!(shown.failures.row_count(), 1);
     let failure = shown.failures.row_data(0).unwrap();
     assert_eq!(failure.message, "Pandora isn't set up on this core.");
@@ -61,8 +64,9 @@ fn no_list_shows_source_failures_outside_the_shared_layer() {
                 let builds_row = line.contains("SourceFailure {")
                     && !line.contains("struct SourceFailure")
                     && !line.contains("wire::SourceFailure");
-                let loops_failures =
-                    line.starts_with("for ") && line.contains("failures") && line.contains("Problem");
+                let loops_failures = line.starts_with("for ")
+                    && line.contains("failures")
+                    && line.contains("Problem");
                 let refuses_partial = line.contains("failures") && line.contains("Error::Rejected");
                 if builds_row || loops_failures || refuses_partial {
                     copies.push(format!("{name}: {line}"));
