@@ -6,6 +6,12 @@
 //! no reader has to know the difference. A durable write or delete of a held id takes the
 //! held record into account and releases it. A crash loses held records; only rebuildable
 //! rows may be held.
+//!
+//! Order: the newer record wins, whichever commit lands last. `Store` takes its write
+//! lock across reading the held records a commit writes or replaces, the commit, and
+//! their release, so a commit of held records never writes a snapshot that a durable
+//! write or delete has replaced meanwhile. A hold takes no lock: a record held while a
+//! commit runs is newer than it and stays held (`release_if`).
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -57,24 +63,20 @@ impl Held {
     }
 
     /// A durable write merges over the stored row, so a held row must be its base: put
-    /// the held fields under the written ones.
-    pub(super) fn fold(&self, collection: &str, id: &str, write: &mut Value) {
-        let Some(Value::Object(base)) = self.get(collection, id) else {
-            return;
-        };
-        let Value::Object(fields) = write else {
-            return;
-        };
-        for (name, value) in base {
-            fields.entry(name).or_insert(value);
+    /// the held fields under the written ones. Returns the held record used, which the
+    /// write releases once it is durable (`release_if`).
+    pub(super) fn fold(&self, collection: &str, id: &str, write: &mut Value) -> Option<Value> {
+        let held = self.get(collection, id)?;
+        if let (Value::Object(base), Value::Object(fields)) = (&held, write) {
+            for (name, value) in base {
+                fields.entry(name.clone()).or_insert_with(|| value.clone());
+            }
         }
+        Some(held)
     }
 
-    pub(super) fn release(&self, collection: &str, id: &str) {
-        self.lock().remove(&key(collection, id));
-    }
-
-    /// Release a record only if it is still the one committed (not replaced meanwhile).
+    /// Release a record only if it is still the one written (not held again meanwhile):
+    /// a record held after a write began is newer than that write and stays held.
     pub(super) fn release_if(&self, collection: &str, id: &str, committed: &Value) {
         let mut held = self.lock();
         if held.get(&key(collection, id)) == Some(committed) {

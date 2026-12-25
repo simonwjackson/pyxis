@@ -81,6 +81,10 @@ pub struct Store {
     commits: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Records accepted but not yet durable; every read sees them (`super::held`).
     pub(super) held: super::held::Held,
+    /// Held while a write reads the held records it writes or replaces, commits and
+    /// releases them, so no commit can land a held snapshot older than a durable write
+    /// (`super::held`, order). Reads and holds never take it.
+    writing: std::sync::Arc<std::sync::Mutex<()>>,
 }
 
 impl Store {
@@ -124,7 +128,15 @@ impl Store {
             state_dir: state_dir.to_path_buf(),
             commits: Default::default(),
             held: Default::default(),
+            writing: Default::default(),
         })
+    }
+
+    /// The write lock over held records and the commits that write or replace them.
+    fn writing(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.writing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Retire the current-v2 placement field in one durable transaction. Its absence is
@@ -345,6 +357,9 @@ impl Store {
     /// Commit an account's held records of a collection in one durable commit. A record
     /// held again meanwhile stays held for the next call. Returns how many were written.
     pub fn commit_held(&self, collection: &str, account: &AccountId) -> Result<usize> {
+        // The snapshot is taken under the write lock: a durable write or delete of one of
+        // these ids either released it before (and the snapshot leaves it out) or waits.
+        let _writing = self.writing();
         let writes = self
             .held
             .snapshot(collection, account.as_str())
@@ -369,12 +384,14 @@ impl Store {
         writes: &[StoreWrite],
         deletes: &[(String, String)],
     ) -> Result<()> {
+        let _writing = self.writing();
         self.apply_inner(account, writes, deletes, false)
     }
 
-    /// `apply`, folding held records under the writes to their ids. Afterwards the held
-    /// records written or deleted are released; with `committing_held`, only those not
-    /// replaced while the commit ran.
+    /// `apply` under the write lock, folding held records under the writes to their ids.
+    /// Afterwards the held records written or deleted are released, each only if it was
+    /// not held again while the commit ran; with `committing_held` the writes are the
+    /// held records themselves.
     fn apply_inner(
         &self,
         account: &AccountId,
@@ -388,22 +405,35 @@ impl Store {
         let deletes = deletes.to_vec();
         let account_id = account.as_str().to_string();
         let mut writes = writes.to_vec();
+        let mut released = Vec::new();
         for write in &mut writes {
-            if write.mode == WriteMode::Merge {
-                self.held
-                    .fold(&write.collection, &write.id, &mut write.value);
-            }
+            let base = match write.mode {
+                WriteMode::Merge if !committing_held => {
+                    self.held
+                        .fold(&write.collection, &write.id, &mut write.value)
+                }
+                _ => self.held.get(&write.collection, &write.id),
+            };
             let Value::Object(fields) = &mut write.value else {
                 unreachable!("store write is not an object")
             };
             fields.insert("id".into(), Value::String(write.id.clone()));
             fields.insert("accountId".into(), Value::String(account_id.clone()));
+            // A held commit writes exactly the snapshot; a record held after it is newer.
+            let base = if committing_held {
+                Some(write.value.clone())
+            } else {
+                base
+            };
+            if let Some(base) = base {
+                released.push((write.collection.clone(), write.id.clone(), base));
+            }
         }
-        let written: Vec<(String, String, Value)> = writes
-            .iter()
-            .map(|w| (w.collection.clone(), w.id.clone(), w.value.clone()))
-            .collect();
-        let deleted = deletes.clone();
+        for (collection, id) in &deletes {
+            if let Some(base) = self.held.get(collection, id) {
+                released.push((collection.clone(), id.clone(), base));
+            }
+        }
         self.mutate(move |database| {
             for (collection, id) in &deletes {
                 if database
@@ -460,15 +490,8 @@ impl Store {
             Ok(())
         })
         .map_err(engine)?;
-        for (collection, id, value) in &written {
-            if committing_held {
-                self.held.release_if(collection, id, value);
-            } else {
-                self.held.release(collection, id);
-            }
-        }
-        for (collection, id) in &deleted {
-            self.held.release(collection, id);
+        for (collection, id, base) in &released {
+            self.held.release_if(collection, id, base);
         }
         Ok(())
     }
@@ -523,12 +546,16 @@ impl Store {
     /// Delete several account-scoped records as one durable ProseQL commit. Records that
     /// are already absent or belong to another account are ignored.
     pub fn delete_batch(&self, account: &AccountId, records: &[(String, String)]) -> Result<usize> {
-        let held = records
+        let _writing = self.writing();
+        let released: Vec<_> = records
             .iter()
-            .filter(|(collection, id)| self.held_by(collection, account, id))
-            .count();
+            .filter_map(|(collection, id)| {
+                let held = self.held_by(collection, account, id)?;
+                Some((collection.clone(), id.clone(), held))
+            })
+            .collect();
+        let held = released.len();
         let account = account.clone();
-        let released = records.to_vec();
         let records = records.to_vec();
         let stored = self
             .mutate(move |database| {
@@ -546,17 +573,18 @@ impl Store {
                 Ok(removed)
             })
             .map_err(engine)?;
-        for (collection, id) in &released {
-            self.held.release(collection, id);
+        for (collection, id, base) in &released {
+            self.held.release_if(collection, id, base);
         }
         // A record both held and stored counts once.
         Ok(stored.max(held))
     }
 
-    fn held_by(&self, collection: &str, account: &AccountId, id: &str) -> bool {
+    /// The record held for this id in this account, if any.
+    fn held_by(&self, collection: &str, account: &AccountId, id: &str) -> Option<Value> {
         self.held
             .get(collection, id)
-            .is_some_and(|value| belongs_to(&value, account))
+            .filter(|value| belongs_to(value, account))
     }
 
     /// Host command receipts have no meaning once the addressed session is gone.
@@ -588,6 +616,7 @@ impl Store {
 
     /// Delete a record from an account's scope. Deleting another account's id is a no-op.
     pub fn delete(&self, collection: &str, account: &AccountId, id: &str) -> Result<bool> {
+        let _writing = self.writing();
         let held = self.held_by(collection, account, id);
         let collection_name = collection.to_string();
         let account_id = account.clone();
@@ -605,18 +634,21 @@ impl Store {
                 Ok(true)
             })
             .map_err(engine)?;
-        if held {
-            self.held.release(collection, id);
+        if let Some(base) = &held {
+            self.held.release_if(collection, id, base);
         }
-        Ok(stored || held)
+        Ok(stored || held.is_some())
     }
 
     // ---- internals ----------------------------------------------------------------
 
     fn upsert(&self, collection: &str, id: &str, mut value: Value) -> Result<()> {
-        self.held.fold(collection, id, &mut value);
+        let _writing = self.writing();
+        let base = self.held.fold(collection, id, &mut value);
         self.upsert_stored(collection, id, value)?;
-        self.held.release(collection, id);
+        if let Some(base) = base {
+            self.held.release_if(collection, id, &base);
+        }
         Ok(())
     }
 

@@ -457,7 +457,12 @@ async fn a_search_result_carries_the_id_that_seeds_its_station() {
 async fn a_large_continuation_survives_a_core_restart() {
     let continuation = "fixture-page-next-".repeat(512);
     let source = || station_source("restart").with_env("PYXIS_LAB_CONTINUATION", &continuation);
-    let (app, token, dir) = app_with(vec![source()]).await;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let host = PluginHost::start(vec![source()], HostPolicy::default()).unwrap();
+    let state = AppState::open_with_plugins(Store::open(dir.path()).unwrap(), host).unwrap();
+    let media = state.media.clone();
+    let app = router(state);
+    let token = claim(&app).await;
     let mut request = json!({"_tag":"source.station.next", "payload": {"pluginId":"restart", "stationId":"restart-station"}});
     let first = rpc(&app, request.clone(), Some(&token)).await;
     let cursor = first["outcome"]["value"]["cursor"].as_str().unwrap();
@@ -472,6 +477,9 @@ async fn a_large_continuation_survives_a_core_restart() {
     let other_token = other["outcome"]["value"]["bearerToken"].as_str().unwrap();
     let foreign = rpc(&app, request.clone(), Some(other_token)).await;
     assert_eq!(foreign["outcome"]["status"], "unknownStation");
+    // Stop as `main` does: the batch's held candidates become durable before the store
+    // is opened again, so the stopped core writes nothing under the next one (D161).
+    assert!(media.settle_candidates(std::time::Duration::from_secs(10)));
     drop(app);
 
     let store = Store::open(dir.path()).unwrap();

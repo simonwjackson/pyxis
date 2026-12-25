@@ -218,14 +218,22 @@ async fn search_with_no_source_plugins_is_an_honest_no_sources_outcome() {
     assert_eq!(result["outcome"]["status"], "noSources");
 }
 
+/// A search answers before its labels are durable (D161). A test that stops a core stops
+/// it as `main` does: the held candidates become durable first.
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(10);
+
 #[tokio::test]
+// The guard keeps the second search's commit after its answer, the order that once let
+// the reopened core read the first label (D161).
+#[allow(clippy::await_holding_lock)]
 async fn rediscovery_replaces_the_persisted_label_including_removed_fields() {
     let dir = tempfile::tempdir().unwrap();
     let open = |candidate| {
         let host = PluginHost::start(vec![candidate], HostPolicy::default()).unwrap();
-        router(AppState::open_with_plugins(Store::open(dir.path()).unwrap(), host).unwrap())
+        let state = AppState::open_with_plugins(Store::open(dir.path()).unwrap(), host).unwrap();
+        (router(state.clone()), state.media.clone())
     };
-    let app = open(search_plugin());
+    let (app, media) = open(search_plugin());
     let token = claim(&app).await;
     let search = json!({"_tag":"source.search.run","payload":{"query":"Bowie"}});
     let first = rpc(&app, search.clone(), Some(&token)).await;
@@ -238,19 +246,26 @@ async fn rediscovery_replaces_the_persisted_label_including_removed_fields() {
         first_label["outcome"]["value"]["tracks"][0],
         json!({"id":id,"title":"Heroes","artist":"David Bowie","albumTitle":"Heroes","durationMs":372000})
     );
+    // Stop as `main` does: what the search holds becomes durable first.
+    assert!(media.settle_candidates(SETTLE));
     drop(app);
 
-    let app = open(search_plugin().with_env("PYXIS_LAB_SEARCH", "Revised title|David Bowie"));
+    let (app, media) =
+        open(search_plugin().with_env("PYXIS_LAB_SEARCH", "Revised title|David Bowie"));
+    let held = media.hold_candidate_commits();
     let updated = rpc(&app, search, Some(&token)).await;
     assert_eq!(updated["outcome"]["value"]["tracks"][0]["id"], id);
+    let revised =
+        json!({"tracks":[{"id":id,"title":"Revised title","artist":"David Bowie"}],"misses":[]});
+    let before_commit = rpc(&app, lookup.clone(), Some(&token)).await;
+    assert_eq!(before_commit["outcome"]["value"], revised);
+    drop(held);
+    assert!(media.settle_candidates(SETTLE));
     drop(app);
 
     let app = router(AppState::open(Store::open(dir.path()).unwrap()).unwrap());
     let read = rpc(&app, lookup, Some(&token)).await;
-    assert_eq!(
-        read["outcome"]["value"],
-        json!({"tracks":[{"id":id,"title":"Revised title","artist":"David Bowie"}],"misses":[]})
-    );
+    assert_eq!(read["outcome"]["value"], revised);
 }
 
 #[tokio::test]
