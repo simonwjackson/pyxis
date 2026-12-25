@@ -8,6 +8,7 @@ mod media;
 pub mod realtime;
 pub mod session;
 mod source;
+pub use failover::RETURN_EVERY;
 pub use media::Stream;
 pub mod wire;
 

@@ -14,6 +14,9 @@ use std::time::Duration;
 /// A probe answers in this time or the core counts as down.
 const PROBE: Duration = Duration::from_secs(5);
 
+/// How often a player away from its first core checks whether that core is back (PD16).
+pub const RETURN_EVERY: Duration = Duration::from_secs(30);
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Listed {
@@ -259,6 +262,55 @@ impl Client {
                 Choice::Refused(_) | Choice::Down => None,
             }
         })
+    }
+
+    /// Go back to a core that comes before the one in use in trial order (this host's
+    /// core first) once it answers and accepts the token again (PD16). A switch is for
+    /// while a core is down, not for good: on a remote core this device's own session,
+    /// hosted here, is only a view, so the player would have no session of its own.
+    /// Returns the core now in use when it switched; `None` at the first core, when no
+    /// earlier core is healthy, or when another switch came first.
+    pub async fn fail_back(&self) -> Option<String> {
+        if self.pinned {
+            return None;
+        }
+        let now = self.cores.current();
+        let order = cores::trial_order(&now.known, &self.cores.local);
+        let at = order.iter().position(|k| k.url == now.url)?;
+        let earlier = &order[..at];
+        if earlier.is_empty() {
+            return None;
+        }
+        let probes = join_all(earlier.iter().map(|k| self.probe(&k.url))).await;
+        let Choice::Use(url) = pick(earlier, &probes, &now.known, "") else {
+            return None;
+        };
+        let listed = earlier
+            .iter()
+            .zip(probes)
+            .find_map(|(k, p)| match p {
+                Probe::Healthy(list) if k.url == url => Some(list),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let _switching = self.cores.switching.lock().await;
+        if self.cores.url() != now.url {
+            return None;
+        }
+        self.adopt(&url, listed);
+        Some(url)
+    }
+
+    /// Try [`Self::fail_back`] every `every` while `keep` holds; the app runs this for as
+    /// long as it uses this client.
+    pub async fn return_home(&self, every: Duration, keep: impl Fn() -> bool) {
+        loop {
+            tokio::time::sleep(every).await;
+            if !keep() {
+                return;
+            }
+            self.fail_back().await;
+        }
     }
 
     /// Ask the core in use for the account's cores again and keep the answer.

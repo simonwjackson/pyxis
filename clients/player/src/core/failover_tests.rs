@@ -692,3 +692,79 @@ fn no_code_outside_authorized_at_attaches_the_token_to_a_new_url() {
         "a line that can carry the token moved or appeared"
     );
 }
+
+/// asama, 2026-12-25: a deploy restarted this host's core, the player switched to unzen, and
+/// stayed there after this host's core came back a second later. Its own session, hosted
+/// here, was only a view on unzen, so the player had no session of its own and "Play
+/// phone's music here" refused without sending anything (PD16).
+#[tokio::test]
+async fn returns_to_the_first_core_once_it_answers_again() {
+    let mut a = LoopbackCore::start("a").await;
+    let b = LoopbackCore::start("b").await;
+    for core in [&a, &b] {
+        core.list(&[&a, &b]);
+    }
+    let client = client(&[&a, &b]);
+    a.stop();
+    assert_eq!(served_by(&client).await.unwrap(), "b");
+    assert_eq!(client.fail_back().await, None, "a is still down");
+    assert_eq!(client.cores().url(), b.url());
+
+    a.restart().await;
+    let changes = client.cores().subscribe();
+    assert_eq!(client.fail_back().await, Some(a.url()));
+    assert_eq!(client.cores().url(), a.url());
+    assert!(changes.has_changed().unwrap(), "realtime hears the switch");
+    assert_eq!(served_by(&client).await.unwrap(), "a");
+
+    let asked = a.served() + b.served();
+    assert_eq!(client.fail_back().await, None, "already on the first core");
+    assert_eq!(a.served() + b.served(), asked, "nothing is probed at home");
+}
+
+#[tokio::test]
+async fn an_earlier_core_that_refuses_the_token_is_not_returned_to() {
+    let mut a = LoopbackCore::start("a").await;
+    let b = LoopbackCore::start("b").await;
+    for core in [&a, &b] {
+        core.list(&[&a, &b]);
+    }
+    let client = client(&[&a, &b]);
+    a.stop();
+    assert_eq!(served_by(&client).await.unwrap(), "b");
+    *a.accepts.lock().unwrap() = "another device".into();
+    a.restart().await;
+    assert_eq!(client.fail_back().await, None);
+    assert_eq!(client.cores().url(), b.url());
+}
+
+#[tokio::test]
+async fn the_return_loop_goes_home_without_any_request_and_stops_when_told() {
+    let mut a = LoopbackCore::start("a").await;
+    let b = LoopbackCore::start("b").await;
+    for core in [&a, &b] {
+        core.list(&[&a, &b]);
+    }
+    let client = client(&[&a, &b]);
+    a.stop();
+    assert_eq!(served_by(&client).await.unwrap(), "b");
+    let keep = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (home, on) = (client.clone(), keep.clone());
+    let task = tokio::spawn(async move {
+        home.return_home(Duration::from_millis(20), move || on.load(Ordering::SeqCst))
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(client.cores().url(), b.url(), "a is still down");
+    a.restart().await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while client.cores().url() != a.url() {
+        assert!(std::time::Instant::now() < deadline, "never went home");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    keep.store(false, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the loop stops when the app no longer uses the client")
+        .unwrap();
+}

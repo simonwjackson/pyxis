@@ -53,8 +53,12 @@ impl Client {
     pub async fn realtime(&self, commands: mpsc::Sender<Notice>) {
         let mut delay = 1;
         loop {
+            // Back to this host's core when it answers again, before a new socket (PD16).
+            self.fail_back().await;
             // The core in use now: after a switch the socket follows it.
             let core = self.cores.url();
+            let mut moved = self.cores.subscribe();
+            moved.mark_unchanged();
             let mut url = self.base();
             let protocol = if url.scheme() == "https" { "wss" } else { "ws" };
             if url.set_scheme(protocol).is_err() {
@@ -81,9 +85,22 @@ impl Client {
                     .is_ok()
                 {
                     let mut welcomed = false;
-                    while let Ok(Some(Ok(frame))) =
-                        timeout(Duration::from_secs(90), socket.next()).await
-                    {
+                    loop {
+                        let frame = tokio::select! {
+                            frame = timeout(Duration::from_secs(90), socket.next()) => frame,
+                            // A switch of core, by any request: this socket is on the old
+                            // one, so it closes and the next one opens on the core in use.
+                            // `Cores` keeps the sender, so `changed` fails only with it.
+                            Ok(()) = moved.changed() => {
+                                if moved.borrow_and_update().url == core {
+                                    continue;
+                                }
+                                tracing::info!(from = %core, "realtime follows the switch of core");
+                                delay = 1;
+                                break;
+                            }
+                        };
+                        let Ok(Some(Ok(frame))) = frame else { break };
                         let Message::Text(text) = frame else { continue };
                         match serde_json::from_str::<Frame>(&text) {
                             Ok(Frame::Welcome { contract_id }) if contract_id == CONTRACT => {
@@ -125,3 +142,7 @@ impl Client {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "realtime_tests.rs"]
+mod tests;

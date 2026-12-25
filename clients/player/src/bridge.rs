@@ -214,6 +214,13 @@ impl Bridge {
                 session.post(move |app| app.global::<Core>().set_core_address(url.into()));
             }
         });
+        // A switch lasts while the first core is down, not for good (PD16).
+        let session = self.clone();
+        self.runtime.spawn(async move {
+            client
+                .return_home(crate::core::RETURN_EVERY, || session.current())
+                .await;
+        });
     }
 }
 
