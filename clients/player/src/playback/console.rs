@@ -70,7 +70,7 @@ impl<F: Fn(Update)> Host<F> {
             .filter(|s| self.client.local(s))
             .filter_map(|s| self.views.get(&s.id).map(|(_, host)| (s, *host)))
             .collect();
-        let choice = own::choose(&mine, &viewed);
+        let choice = own::choose(&mine, &viewed, &self.session.id);
         let mut own = None;
         self.others.clear();
         for mut s in rows {
