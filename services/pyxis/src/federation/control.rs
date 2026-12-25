@@ -91,6 +91,13 @@ enum Request {
     Media {
         account: String,
     },
+    /// Show this core's storage setting, or change it (D158).
+    MediaStorage {
+        #[serde(default)]
+        limit: Option<super::media::storage::LimitSetting>,
+        #[serde(default)]
+        reserve: Option<super::media::storage::ReserveSetting>,
+    },
     #[serde(rename_all = "camelCase")]
     MediaPermit {
         account: String,
@@ -184,6 +191,18 @@ async fn dispatch(
             let key = account_key(engine, &account)?;
             let evidence = super::sync::confirmation::placement(engine, dialer, key).await;
             blocking(engine, move |e| e.media_status(&account, &evidence)).await
+        }
+        Request::MediaStorage { limit, reserve } => {
+            let change = super::media::storage::Change::new(limit, reserve);
+            blocking(engine, move |e| {
+                let report = if change.is_empty() {
+                    e.media_storage()?
+                } else {
+                    e.media_storage_set(change)?
+                };
+                serde_json::to_value(report).map_err(|e| e.to_string())
+            })
+            .await
         }
         Request::MediaPin {
             account,
@@ -446,6 +465,16 @@ pub enum FederationCommand {
         #[arg(long)]
         account: String,
     },
+    /// Show this core's storage for copies, or change it: `--limit` (bytes, or a number with
+    /// K, M, G or T, or `unlimited`) caps the bytes copies take; `--reserve` (a size, or
+    /// `default`) is the free space every copy leaves on the media filesystem. Copies already
+    /// here stay; new copies wait until they fit (D158).
+    MediaStorage {
+        #[arg(long, value_parser = parse_limit)]
+        limit: Option<super::media::storage::LimitSetting>,
+        #[arg(long, value_parser = parse_reserve)]
+        reserve: Option<super::media::storage::ReserveSetting>,
+    },
     /// Grant (default) or take back (`--forbid`) copy permission for one original file
     /// (`--file`) or every original of one provenance kind (`--provenance operatorImport`,
     /// `providerDownload` or `unknown`). `--dry-run` lists what would change.
@@ -508,6 +537,9 @@ impl FederationCommand {
             FederationCommand::Media { account } => {
                 json!({ "op": "media", "account": account })
             }
+            FederationCommand::MediaStorage { limit, reserve } => {
+                json!({ "op": "mediaStorage", "limit": limit, "reserve": reserve })
+            }
             FederationCommand::MediaPin {
                 account,
                 kind,
@@ -543,6 +575,22 @@ impl FederationCommand {
                 "provenance": provenance, "permit": !forbid, "dryRun": dry_run,
             }),
         }
+    }
+}
+
+fn parse_limit(text: &str) -> Result<super::media::storage::LimitSetting, String> {
+    use super::media::storage::{parse_size, LimitSetting};
+    match text.trim() {
+        "unlimited" => Ok(LimitSetting::Unlimited),
+        size => parse_size(size).map(LimitSetting::Bytes),
+    }
+}
+
+fn parse_reserve(text: &str) -> Result<super::media::storage::ReserveSetting, String> {
+    use super::media::storage::{parse_size, ReserveSetting};
+    match text.trim() {
+        "default" => Ok(ReserveSetting::Default),
+        size => parse_size(size).map(ReserveSetting::Bytes),
     }
 }
 

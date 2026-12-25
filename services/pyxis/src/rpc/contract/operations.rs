@@ -33,6 +33,10 @@ pub enum RpcRequest {
     AccountCoresList(EmptyRequest),
     #[serde(rename = "account.conflict.resolve")]
     AccountConflictResolve(ConflictResolveRequest),
+    #[serde(rename = "core.storage.get")]
+    CoreStorageGet(EmptyRequest),
+    #[serde(rename = "core.storage.set")]
+    CoreStorageSet(CoreStorageSetRequest),
     #[serde(rename = "library.albums.snapshot")]
     LibraryAlbumsSnapshot(EmptyRequest),
     #[serde(rename = "auth.device.continue")]
@@ -191,6 +195,10 @@ pub enum RpcResponse {
     AccountCoresList(AccountCoresListOutcome),
     #[serde(rename = "account.conflict.resolve")]
     AccountConflictResolve(ConflictResolveOutcome),
+    #[serde(rename = "core.storage.get")]
+    CoreStorageGet(CoreStorageOutcome),
+    #[serde(rename = "core.storage.set")]
+    CoreStorageSet(CoreStorageOutcome),
     #[serde(rename = "library.albums.snapshot")]
     LibraryAlbumsSnapshot(LibrarySnapshotOutcome),
     #[serde(rename = "auth.device.continue")]
@@ -313,7 +321,7 @@ pub enum RpcResponse {
 }
 
 impl RpcRequest {
-    pub const KNOWN_TAGS: [&'static str; 70] = [
+    pub const KNOWN_TAGS: [&'static str; 72] = [
         "system.status.get",
         "system.identity.prove",
         "auth.device.claim",
@@ -327,6 +335,8 @@ impl RpcRequest {
         "account.conflicts.list",
         "account.cores.list",
         "account.conflict.resolve",
+        "core.storage.get",
+        "core.storage.set",
         "library.albums.snapshot",
         "auth.device.continue",
         "auth.device.revoke",
@@ -405,6 +415,8 @@ impl RpcRequest {
             RpcRequest::AccountConflictsList(_) => "account.conflicts.list",
             RpcRequest::AccountCoresList(_) => "account.cores.list",
             RpcRequest::AccountConflictResolve(_) => "account.conflict.resolve",
+            RpcRequest::CoreStorageGet(_) => "core.storage.get",
+            RpcRequest::CoreStorageSet(_) => "core.storage.set",
             RpcRequest::LibraryAlbumsSnapshot(_) => "library.albums.snapshot",
             RpcRequest::AuthDeviceContinue(_) => "auth.device.continue",
             RpcRequest::AuthDeviceRevoke(_) => "auth.device.revoke",
@@ -495,6 +507,10 @@ impl RpcRequest {
             RpcRequest::AccountConflictsList(_) => Some("account:read"),
             RpcRequest::AccountCoresList(_) => Some("account:read"),
             RpcRequest::AccountConflictResolve(_) => Some("account:admin"),
+            // The setting belongs to this core; any admin of an account federated here may
+            // read or change it (D158).
+            RpcRequest::CoreStorageGet(_) => Some("account:read"),
+            RpcRequest::CoreStorageSet(_) => Some("account:admin"),
             RpcRequest::LibraryAlbumsSnapshot(_) => Some("library:read"),
             RpcRequest::AuthDeviceContinue(_) => None,
             RpcRequest::AuthDeviceRevoke(_) => Some("account:admin"),
@@ -565,7 +581,7 @@ impl RpcRequest {
 }
 
 impl RpcResponse {
-    pub const KNOWN_OPERATION_TAGS: [&'static str; 70] = RpcRequest::KNOWN_TAGS;
+    pub const KNOWN_OPERATION_TAGS: [&'static str; 72] = RpcRequest::KNOWN_TAGS;
 
     pub fn tag(&self) -> &'static str {
         match self {
@@ -582,6 +598,8 @@ impl RpcResponse {
             RpcResponse::AccountConflictsList(_) => "account.conflicts.list",
             RpcResponse::AccountCoresList(_) => "account.cores.list",
             RpcResponse::AccountConflictResolve(_) => "account.conflict.resolve",
+            RpcResponse::CoreStorageGet(_) => "core.storage.get",
+            RpcResponse::CoreStorageSet(_) => "core.storage.set",
             RpcResponse::LibraryAlbumsSnapshot(_) => "library.albums.snapshot",
             RpcResponse::AuthDeviceContinue(_) => "auth.device.continue",
             RpcResponse::AuthDeviceRevoke(_) => "auth.device.revoke",

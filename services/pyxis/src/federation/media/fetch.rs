@@ -19,7 +19,7 @@ use crate::federation::wire;
 
 use super::channel::{Frame, CHUNK, FRAME_TIMEOUT, MEDIA_ALPN};
 use super::plan::Offer;
-use super::space::out_of_space;
+use super::space::{out_of_space, Admission};
 
 /// How one request ended.
 #[derive(Debug, PartialEq, Eq)]
@@ -75,6 +75,10 @@ pub(crate) async fn connection(engine: &Engine, peer: NodeId) -> Result<Connecti
 }
 
 /// Ask `peer` for the bytes of `offer` from the partial's length, at most `budget` bytes.
+/// `admission` proves the storage setting admitted this write (D158). The partial never
+/// grows past the manifest's length, so the file never takes more disk than the admission
+/// counted, whichever holder fills it and however often it is resumed.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn fetch<D: Dialer>(
     engine: &std::sync::Arc<Engine>,
     dialer: &D,
@@ -83,7 +87,9 @@ pub(crate) async fn fetch<D: Dialer>(
     offer: &Offer,
     partial: &Path,
     budget: u64,
+    admission: &Admission,
 ) -> Result<Fetched, String> {
+    tracing::trace!(write = ?admission.write(), "admitted media write");
     let total = offer.manifest.bytes;
     let mut have = tokio::fs::metadata(partial).await.map_or(0, |m| m.len());
     if have > total {

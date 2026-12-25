@@ -23,6 +23,7 @@ use crate::media::{MediaFileStatus, PeerFile, Provenance};
 
 use super::fetch::{fetch, Fetched};
 use super::plan::Offer;
+use super::space::Write;
 
 /// The engine as a peer source, dialing through `D`; registered on the media handle when
 /// the engine opens. Production dials over iroh (`Federation::start`); the federation fault
@@ -118,6 +119,21 @@ impl Engine {
         {
             return Ok(served(&offer, verified, wanted));
         }
+        // D158: a stream file keeps the free-space reserve, as a copy does. It is not kept,
+        // so the byte limit on copies decides only whether it is published as one.
+        let have = std::fs::metadata(&partial).map_or(0, |m| m.len());
+        let remaining = offer.manifest.bytes.saturating_sub(have);
+        let worker = self.clone();
+        let admission =
+            crate::ambient::blocking(move || worker.media_admit(Write::Stream { remaining }))
+                .await
+                .map_err(|e| e.to_string())??
+                .map_err(|short| {
+                    format!(
+                "not enough free space to stream it from a member: {} bytes short of the reserve",
+                short.bytes
+            )
+                })?;
         let mut last = String::from("no member serves it");
         for peer in plan
             .sources(self.id(), &offer)
@@ -132,6 +148,7 @@ impl Engine {
                 &offer,
                 &partial,
                 offer.manifest.bytes,
+                &admission,
             )
             .await
             {
@@ -159,6 +176,8 @@ impl Engine {
                 last = "the bytes do not match the signed digest".into();
                 continue;
             }
+            // The stream's bytes are on disk now; its admission ends before the copy's check.
+            drop(admission);
             return self
                 .keep(account, local, offer, partial, verified, peer, wanted)
                 .await;
@@ -181,18 +200,13 @@ impl Engine {
     ) -> Result<PeerFile, String> {
         let mirror = self.mirror().ok_or("no media mirror")?.clone();
         let worker = self.clone();
-        let owned = local.clone();
-        // The bytes are already on this filesystem; publishing renames them. The reserve must
-        // still hold, and the copy must fit the hard limit.
-        let bytes = offer.manifest.bytes;
-        let room = crate::ambient::blocking(move || {
-            Ok::<_, String>(
-                worker.media_shortfall(&owned, 0)? == 0 && worker.media_within_limit(bytes)?,
-            )
-        })
-        .await
-        .map_err(|e| e.to_string())??;
-        if mirror.capabilities.holds_media && room {
+        // The bytes are already on this filesystem, counted as a partial; publishing renames
+        // them. The reserve must still hold, and the copy must fit the limit (D158).
+        let admitted =
+            crate::ambient::blocking(move || worker.media_admit(Write::Keep { uncounted: 0 }))
+                .await
+                .map_err(|e| e.to_string())??;
+        if let (true, Ok(admission)) = (mirror.capabilities.holds_media, admitted) {
             let (worker, owned, published) = (self.clone(), local.clone(), offer.clone());
             let partial_path = partial.clone();
             crate::ambient::blocking(move || {
@@ -203,6 +217,7 @@ impl Engine {
                     &partial_path,
                     Some(peer),
                     None,
+                    &admission,
                 )
             })
             .await

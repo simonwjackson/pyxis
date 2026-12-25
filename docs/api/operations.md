@@ -23,6 +23,8 @@ Read [README.md](README.md) first for the envelope rules, and
 | `account.settings.get` | `account:read` | `ready`, `unavailable` |
 | `account.settings.set` | `account:admin` | `ready`, `conflict`, `invalid`, `unavailable` |
 | `account.cores.list` | `account:read` | `ready`, `unavailable` |
+| `core.storage.get` | `account:read` | `ready`, `rejected`, `unavailable` |
+| `core.storage.set` | `account:admin` | `ready`, `rejected`, `unavailable` |
 | `plugin.list` | `account:read` | `ready`, `unavailable` |
 | `output.targets.list` | `session:read` | `ready`, `unavailable` |
 | `output.session.create` | `session:control` | `ready`, `unknownTarget`, `unavailable` |
@@ -248,6 +250,25 @@ the core proves the node id the account listed for that URL: `system.identity.pr
 {nonce}` (public) answers the node id and an Ed25519 signature, by the node key, over
 `pyxis/api/v1/identity`, a zero byte and the 32 nonce bytes (D155). Any other process on
 that port cannot sign, so it gets no token. https URLs rely on TLS.
+
+## Storage on this core
+
+Each core keeps copies of the account's files from other cores (the federation media
+mirror) only within its own storage setting (D158). `core.storage.get` answers the setting of
+the core that answers: `limitBytes` (the byte limit on copies; absent means unlimited, the
+default), `reserveBytes` (free space every copy leaves on the filesystem of the media
+directory; by default the larger of `reserveFloorBytes`, 10 GiB, and `reservePercent`, 5 %, of
+that filesystem), where each came from (`setting`, `environment` or `default`), the
+filesystem as statvfs reports it, `mediaBytes` (every ready media file), `copyBytes` and
+`partialBytes` (what the limit counts), `roomBytes` (what more copies may take now) and
+`heldBack` (permitted files this core wants but the limit or the reserve holds back).
+
+`core.storage.set {limit?, reserve?}` changes it; an omitted value stays. `limit` is
+`{"kind": "unlimited"}` or `{"kind": "bytes", "value": n}` (0 copies nothing); `reserve` is
+`{"kind": "default"}` or `{"kind": "bytes", "value": n}`. A request with neither is
+`rejected`. Copies already on the core stay; only new copies wait until they fit. Both answer
+`unavailable` when federation is off or the caller's account is not federated on that core.
+Every core of an account has its own setting; set it on each core that should hold less.
 
 ## Library
 

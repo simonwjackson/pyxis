@@ -12,7 +12,11 @@
 //!   lost from the account: library tracks no other member can play, by reason
 //!   (`excludedByPermission`, `providerOnly`, `missing`), with counts and this core's bytes;
 //!   files whose permission allows no copy, by origin (Soulseek by name); paused sessions that a
-//!   peer continues from its view; conflicts listed only on this core.
+//!   peer continues from its view; conflicts listed only on this core; versions this core's
+//!   own storage setting holds back (`heldBackHere`, D160).
+//!
+//! The bytes blocker also names which of its versions members' storage settings hold back,
+//! and which no member with room will copy (`heldBack.stuck`): waiting does not clear those.
 //!
 //! `summary` says every blocker and every consequence in words. `checks` keeps the earlier
 //! per-check list, each entry marked `blocking`.
@@ -176,6 +180,7 @@ impl Engine {
             "filesStayingBehind": media.consequences["filesStayingBehind"].clone(),
             "supersededVersions": media.consequences["supersededVersions"].clone(),
             "acceptedLosses": media.consequences["acceptedLosses"].clone(),
+            "heldBackHere": media.consequences["heldBackHere"].clone(),
             "sessionsToContinueFromViews": sessions.queued,
             "conflictsListedOnlyHere": listed_here,
         });
@@ -206,8 +211,9 @@ fn with_blocking(mut check: Value, blocking: bool) -> Value {
     check
 }
 
-/// The bytes blocker as the summary reads it: (bytes, versions) when it blocks.
-fn media_bytes_view(ok: bool, blockers: &[Value]) -> Option<(u64, u64)> {
+/// The bytes blocker as the summary reads it, when it blocks: bytes and versions, and the
+/// versions and bytes no member with room will copy (D158).
+fn media_bytes_view(ok: bool, blockers: &[Value]) -> Option<[u64; 4]> {
     if ok {
         return None;
     }
@@ -215,16 +221,19 @@ fn media_bytes_view(ok: bool, blockers: &[Value]) -> Option<(u64, u64)> {
         .iter()
         .find(|b| b["check"] == "unreplicatedPermittedBytes")
         .map(|b| {
-            (
+            let stuck = &b["heldBack"]["stuck"];
+            [
                 b["bytes"].as_u64().unwrap_or(0),
                 b["versions"].as_u64().unwrap_or(0),
-            )
+                stuck["versions"].as_u64().unwrap_or(0),
+                stuck["bytes"].as_u64().unwrap_or(0),
+            ]
         })
 }
 
 fn summary(
     unsent: usize,
-    bytes: &Option<(u64, u64)>,
+    bytes: &Option<[u64; 4]>,
     sessions: &Settlement,
     conflicts_only_here: usize,
     member: bool,
@@ -241,8 +250,11 @@ fn summary(
             "blocker: {unsent} write(s) that no other member holds yet"
         ));
     }
-    if let Some((bytes, versions)) = bytes {
+    if let Some([bytes, versions, stuck, stuck_bytes]) = bytes {
         out.push(format!("blocker: {versions} permitted file version(s), {bytes} bytes, that no other member holds yet"));
+        if *stuck > 0 {
+            out.push(format!("blocker: {stuck} of them ({stuck_bytes} bytes) no member will copy as things stand: every member that holds media holds them back by its storage limit or reserve, or none holds media; they are lost on switch-off unless a member makes room, a pull pins them on a member with room, or you accept the loss"));
+        }
     }
     if sessions.playing > 0 {
         out.push(format!(
@@ -322,6 +334,14 @@ fn consequence_lines(out: &mut Vec<String>, sessions: &Settlement, consequences:
             "consequence: {} file version(s) only here are lost on switch-off; the operator accepted it ({} bytes)",
             accepted["files"].as_u64().unwrap_or(0),
             accepted["bytes"].as_u64().unwrap_or(0),
+        ));
+    }
+    let held = &consequences["heldBackHere"];
+    if held["files"].as_u64().unwrap_or(0) > 0 {
+        out.push(format!(
+            "consequence: this core never copied {} permitted file version(s) ({} bytes): its storage limit or reserve holds them back; other members hold them, so a switch-off loses none",
+            held["files"].as_u64().unwrap_or(0),
+            held["bytes"].as_u64().unwrap_or(0),
         ));
     }
     let superseded = &consequences["supersededVersions"];

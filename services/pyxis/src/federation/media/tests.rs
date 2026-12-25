@@ -497,3 +497,72 @@ fn federation_checks_held_files_only_through_the_verification_cache() {
     direct.sort();
     assert_eq!(direct, allowed, "check held files with MediaMirror::intact");
 }
+
+/// D158: every write of media bytes in federation passes the one storage check. Only the
+/// byte channel's receiver (`fetch`, which fills a partial) opens a media file for writing,
+/// and only `media_publish` turns bytes into a copy; both take an `Admission`, which only
+/// `space::Ledger::admit` makes after `space::check`. `guard.rs` creates the federation
+/// directory's lock file, which is not media. A new writer must take an admission too, and
+/// join this list.
+#[test]
+fn every_media_write_in_federation_passes_the_storage_check() {
+    fn walk(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                found.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/federation");
+    let mut files = Vec::new();
+    walk(&root, &mut files);
+    let shipping: Vec<(String, String)> = files
+        .iter()
+        .map(|path| {
+            let relative = path
+                .strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            (relative, std::fs::read_to_string(path).unwrap())
+        })
+        .filter(|(name, _)| !name.ends_with("tests.rs") && !name.starts_with("simulation/"))
+        .collect();
+    let mut writers: Vec<&str> = shipping
+        .iter()
+        .filter(|(_, text)| {
+            ["OpenOptions", "File::create", "fs::copy(", "publish_copy("]
+                .iter()
+                .any(|call| text.contains(call))
+        })
+        .map(|(name, _)| name.as_str())
+        .collect();
+    writers.sort();
+    assert_eq!(
+        writers,
+        ["guard.rs", "media/fetch.rs", "media/transfer.rs"],
+        "a new media writer must take a space::Admission"
+    );
+    let text = |name: &str| &shipping.iter().find(|(n, _)| n == name).unwrap().1;
+    let signature = |name: &str, function: &str| {
+        let body = text(name);
+        let start = body.find(&format!("fn {function}")).unwrap();
+        body[start..start + body[start..].find('{').unwrap()].to_string()
+    };
+    assert!(signature("media/fetch.rs", "fetch").contains("admission: &Admission"));
+    assert!(signature("media/transfer.rs", "media_publish").contains("admission: &Admission"));
+    assert_eq!(
+        text("media/transfer.rs").matches("publish_copy(").count(),
+        1
+    );
+    // One check: no other file does the arithmetic or makes an admission.
+    let checking: Vec<&str> = shipping
+        .iter()
+        .filter(|(_, text)| text.contains("check(limits") || text.contains("Admission {"))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(checking, ["media/space.rs"]);
+}

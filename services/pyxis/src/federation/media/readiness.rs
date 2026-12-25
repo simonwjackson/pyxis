@@ -65,6 +65,8 @@ pub struct OnlyHere {
     pub origin: String,
     pub version: String,
     pub bytes: u64,
+    /// The digest the origin signed: a peer names what its storage setting holds back by it.
+    pub digest: String,
 }
 
 impl OnlyHere {
@@ -153,6 +155,7 @@ pub fn assess_with(
                         origin: id.0.to_string(),
                         version: id.1.clone(),
                         bytes: file.bytes,
+                        digest: file.checksum.clone(),
                     };
                     if accepted.contains(&only.name()) {
                         assessment.accepted.push(only);
@@ -283,6 +286,50 @@ fn consequences(assessment: &Assessment) -> Value {
     })
 }
 
+/// Which only-here versions the members' storage settings hold back (D158), from each
+/// confirmed member's reply. A version is `stuck` when no confirmed member that advertises
+/// `holdsMedia` is free to copy it: waiting copies nothing, so it is lost on switch-off unless
+/// a member makes room or raises its limit, a pull pins it on a member with room, or the
+/// operator accepts the loss. A member whose reply predates D158 counts as free.
+fn held_back_on_peers(
+    plan: &Plan,
+    evidence: &crate::federation::sync::confirmation::Evidence,
+    only_here: &[OnlyHere],
+) -> Value {
+    let holding: Vec<(&NodeId, &BTreeSet<String>)> = evidence
+        .current
+        .iter()
+        .filter(|(node, _)| plan.holds(node))
+        .map(|(node, reply)| (node, &reply.held_back))
+        .collect();
+    let mut by_node: BTreeMap<String, u64> = BTreeMap::new();
+    let (mut versions, mut bytes, mut stuck, mut stuck_bytes) = (0u64, 0u64, 0u64, 0u64);
+    for only in only_here {
+        let holding_back: Vec<&NodeId> = holding
+            .iter()
+            .filter(|(_, held)| held.contains(&only.digest))
+            .map(|(node, _)| *node)
+            .collect();
+        for node in &holding_back {
+            *by_node.entry(node.to_string()).or_default() += 1;
+        }
+        if !holding_back.is_empty() {
+            versions += 1;
+            bytes += only.bytes;
+        }
+        if holding_back.len() == holding.len() {
+            stuck += 1;
+            stuck_bytes += only.bytes;
+        }
+    }
+    json!({
+        "versions": versions,
+        "bytes": bytes,
+        "byNode": by_node,
+        "stuck": { "versions": stuck, "bytes": stuck_bytes },
+    })
+}
+
 impl Engine {
     pub(super) fn retirement_plan(
         &self,
@@ -359,6 +406,8 @@ impl Engine {
                     // D114: every file only this core holds, by name; pull them to named cores
                     // (`media-pull`) or accept their loss (`media-accept`).
                     "files": assessment.only_here.iter().take(NAMED).collect::<Vec<_>>(),
+                    // D158: which of them members' storage settings hold back.
+                    "heldBack": held_back_on_peers(&plan, evidence, &assessment.only_here),
                     "byProvenance": by_provenance(&files),
                     "ok": assessment.uncopied_versions == 0,
                 }),
@@ -370,7 +419,13 @@ impl Engine {
                     "ok": count == 0,
                 }),
             ],
-            consequences: consequences(&assessment),
+            consequences: {
+                let mut listed = consequences(&assessment);
+                // D158: versions this core never copied because its own setting holds them
+                // back. Other members hold them, so a switch-off loses none of them.
+                listed["heldBackHere"] = json!(mirror.held_back_count(Some(local.as_str())));
+                listed
+            },
         })
     }
 }

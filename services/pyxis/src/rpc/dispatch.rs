@@ -21,6 +21,7 @@ mod plugin;
 mod session;
 mod sleep;
 mod source;
+mod storage;
 pub(crate) use formats::TrackFormats;
 pub use sleep::SleepLane;
 // Every operation module and the older helpers name their shared helpers through `super`.
@@ -89,6 +90,8 @@ pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>
         RpcRequest::AuthTokenRevoke(r) => account::auth_token_revoke(state, auth, r),
         RpcRequest::AccountConflictsList(r) => account::account_conflicts_list(state, auth, r),
         RpcRequest::AccountCoresList(r) => cores::list(state, auth, r),
+        RpcRequest::CoreStorageGet(r) => storage::get(state, auth, r),
+        RpcRequest::CoreStorageSet(r) => storage::set(state, auth, r),
         RpcRequest::AccountConflictResolve(r) => account::account_conflict_resolve(state, auth, r),
         RpcRequest::LibraryAlbumsSnapshot(r) => library::library_albums_snapshot(state, auth, r),
         RpcRequest::AuthDeviceContinue(r) => account::auth_device_continue(state, auth, r),

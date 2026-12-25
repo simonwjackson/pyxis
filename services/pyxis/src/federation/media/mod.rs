@@ -6,6 +6,8 @@
 //! - [`readiness`]: the two readiness checks that media owns.
 //! - [`channel`]: the byte channel, holder side; `fetch`: one request, receiver side.
 //! - [`transfer`]: the mirror pass: settle, fetch, verify, publish.
+//! - [`space`]: the one admission check every copy and peer stream write passes;
+//!   [`storage`]: this core's storage setting; `room`: the engine's side of both.
 //! - `state`: in-memory routing hints and counters; [`config`]: its settings.
 //!
 //! The domain exports, for every media file row of a bound account:
@@ -31,8 +33,10 @@ pub(crate) mod placement;
 pub mod plan;
 mod pull;
 pub(crate) mod readiness;
+pub(crate) mod room;
 pub mod space;
 mod state;
+pub mod storage;
 pub mod transfer;
 pub mod values;
 
@@ -63,6 +67,9 @@ pub struct MediaMirror {
     pub(crate) pins: pins::Pins,
     /// Losses accepted before retiring this core (D114).
     pub(crate) accepted: accepted::Accepted,
+    /// This core's storage setting (D158), and the writes it admitted that are in flight.
+    pub(crate) storage: storage::Storage,
+    pub(crate) ledger: space::Ledger,
     pub(crate) library: std::sync::OnceLock<crate::library::Library>,
     pub(crate) sessions: std::sync::OnceLock<crate::sessions::Sessions>,
 }
@@ -106,6 +113,8 @@ impl MediaMirror {
             me: std::sync::OnceLock::new(),
             pins: pins::Pins::new(dir),
             accepted: accepted::Accepted::new(dir),
+            storage: storage::Storage::new(dir),
+            ledger: space::Ledger::default(),
             library: std::sync::OnceLock::new(),
             sessions: std::sync::OnceLock::new(),
         }

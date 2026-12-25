@@ -418,3 +418,101 @@ async fn readiness_blocks_on_files_only_here_until_they_are_pulled_or_accepted()
         .iter()
         .any(|line| line.as_str().unwrap().contains("operator accepted")));
 }
+
+/// D158: a byte limit set on one core (through the operator socket, as `pyxis federation
+/// media-storage --limit` does) stops its copies at the limit, names what waits, and makes
+/// the origin's readiness say no member will copy the rest; raising it (through
+/// `core.storage.set`) copies the rest.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_storage_limit_stops_copies_there_and_readiness_names_what_waits() {
+    let mut a = Core::new("a");
+    let mut b = Core::new("b");
+    let large: Vec<Vec<u8>> = (0..3).map(|i| audio(2 * MIB, 31 + i)).collect();
+    let small = audio(MIB / 2, 35);
+    let tracks = ["f1", "f2", "f3", "small"];
+    let mut seeds: Vec<Seed> = large
+        .iter()
+        .zip(tracks)
+        .map(|(bytes, track)| Seed::own(track, bytes))
+        .collect();
+    seeds.push(Seed::own("small", &small));
+    seed(&a, ACCOUNT, &tracks, &seeds);
+    for core in [&mut a, &mut b] {
+        core.start().await;
+        core.claim().await;
+    }
+    // 5 MiB: two large files and the small one fit (4.5 MiB), the third large one does not.
+    let limit = 5 * MIB as u64;
+    let set = b
+        .ok(serde_json::json!({ "op": "mediaStorage", "limit": { "kind": "bytes", "value": limit } }))
+        .await;
+    assert_eq!(set["limitBytes"], limit, "{set}");
+    assert_eq!(set["limitSource"], "setting", "{set}");
+    pair(&a, ACCOUNT, &b, ACCOUNT).await;
+    eventually("b copies what fits and holds back the rest", || async {
+        let status = media(&b, ACCOUNT).await;
+        copies(&b, ACCOUNT).await.len() == 3 && status["storage"]["heldBack"]["files"] == 1
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let status = media(&b, ACCOUNT).await;
+    let copied: u64 = copies(&b, ACCOUNT)
+        .await
+        .iter()
+        .map(|f| f["bytes"].as_u64().unwrap())
+        .sum();
+    assert_eq!(copies(&b, ACCOUNT).await.len(), 3, "{status}");
+    assert!(copied <= limit, "copies stay inside the limit: {copied}");
+    assert_eq!(status["storage"]["copyBytes"], copied, "{status}");
+    assert_eq!(status["storage"]["heldBack"]["byLimit"], 1, "{status}");
+    let here = readiness(&b, ACCOUNT).await;
+    assert_eq!(here["consequences"]["heldBackHere"]["files"], 1, "{here}");
+    // The origin: the one version only it holds is one that b holds back, so no member will
+    // copy it as things stand. Readiness does not say ready, and says why.
+    let origin = readiness(&a, ACCOUNT).await;
+    let blocker = check(&origin, "unreplicatedPermittedBytes");
+    assert_eq!(origin["ready"], false, "{origin}");
+    assert_eq!(blocker["versions"], 1, "{origin}");
+    assert_eq!(blocker["heldBack"]["stuck"]["versions"], 1, "{origin}");
+    assert!(
+        origin["summary"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line.as_str().unwrap().contains("no member will copy")),
+        "{origin}"
+    );
+    // Raise the limit through the RPC contract with a device of the account.
+    let device = b.devices.get(ACCOUNT).unwrap().clone();
+    let raised = b
+        .rpc(
+            serde_json::json!({ "_tag": "core.storage.set", "payload": { "limit": { "kind": "unlimited" } } }),
+            Some(&device),
+        )
+        .await;
+    assert_eq!(raised["outcome"]["status"], "ready", "{raised}");
+    assert!(
+        raised["outcome"]["value"].get("limitBytes").is_none(),
+        "{raised}"
+    );
+    eventually("b copies the rest once the limit allows it", || async {
+        copies(&b, ACCOUNT).await.len() == 4
+    })
+    .await;
+    eventually(
+        "nothing waits and the origin's copies are held elsewhere",
+        || async {
+            media(&b, ACCOUNT).await["storage"]["heldBack"]["files"] == 0
+                && check(&readiness(&a, ACCOUNT).await, "unreplicatedPermittedBytes")["ok"] == true
+        },
+    )
+    .await;
+    let read = b
+        .rpc(
+            serde_json::json!({ "_tag": "core.storage.get", "payload": {} }),
+            Some(&device),
+        )
+        .await;
+    assert_eq!(read["outcome"]["value"]["limitSource"], "setting", "{read}");
+    assert_eq!(read["outcome"]["value"]["heldBack"]["files"], 0, "{read}");
+}

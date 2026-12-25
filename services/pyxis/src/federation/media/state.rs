@@ -11,10 +11,39 @@ use serde_json::{json, Value};
 use crate::db::store::AccountId;
 use crate::federation::records::NodeId;
 
+use super::plan::Offer;
+use super::room::HeldBackCount;
+use super::space::Short;
 use super::transfer::REJECT_FOR;
 use super::MediaMirror;
 
+fn held_key(local: &str, offer: &Offer) -> (String, String, String) {
+    (
+        local.to_string(),
+        offer.origin.to_string(),
+        offer.manifest.version.clone(),
+    )
+}
+
 const REJECTIONS_SHOWN: usize = 32;
+
+/// One version the storage setting held back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HeldBack {
+    pub digest: String,
+    /// The version's full length.
+    pub bytes: u64,
+    pub short: Short,
+}
+
+/// Versions held back for one account: version → bytes short by, as `media` shows them.
+fn short_of(s: &MirrorState, local: &AccountId) -> BTreeMap<String, u64> {
+    s.held_back
+        .iter()
+        .filter(|((account, _, _), _)| account == local.as_str())
+        .map(|((_, _, version), held)| (version.clone(), held.short.bytes))
+        .collect()
+}
 
 #[derive(Default)]
 pub(crate) struct MirrorState {
@@ -28,8 +57,10 @@ pub(crate) struct MirrorState {
     hashed_bytes: u64,
     published: u64,
     refused: BTreeMap<&'static str, u64>,
-    /// Versions that did not fit, with the bytes they were short by (D111).
-    short: BTreeMap<String, u64>,
+    /// Permitted versions this core wants that the storage setting held back when last
+    /// tried (D111, D158), by local account, origin and version. A pass drops the ones no
+    /// longer wanted; an admission or a publication drops one.
+    held_back: BTreeMap<(String, String, String), HeldBack>,
     /// When a write last hit a full disk, and how often that happened.
     full_at: Option<Instant>,
     no_space: u64,
@@ -146,8 +177,66 @@ impl MediaMirror {
         self.with(|s| s.published += 1);
     }
 
-    pub(crate) fn note_short(&self, version: &str, bytes: u64) {
-        self.with(|s| s.short.insert(version.to_string(), bytes));
+    /// The storage setting held this wanted version back (D158).
+    pub(crate) fn note_held_back(&self, local: &str, offer: &Offer, short: Short) {
+        self.with(|s| {
+            s.held_back.insert(
+                held_key(local, offer),
+                HeldBack {
+                    digest: offer.manifest.digest.clone(),
+                    bytes: offer.manifest.bytes,
+                    short,
+                },
+            )
+        });
+    }
+
+    /// The version fits now, or was published: it is no longer held back.
+    pub(crate) fn clear_held_back(&self, local: &str, offer: &Offer) {
+        self.with(|s| s.held_back.remove(&held_key(local, offer)));
+    }
+
+    /// Forget held-back versions of `local` that are no longer wanted.
+    pub(crate) fn retain_held_back<'a>(
+        &self,
+        local: &str,
+        wanted: impl Iterator<Item = &'a Offer>,
+    ) {
+        let keep: BTreeSet<(String, String, String)> =
+            wanted.map(|offer| held_key(local, offer)).collect();
+        self.with(|s| {
+            s.held_back
+                .retain(|key, _| key.0 != local || keep.contains(key))
+        });
+    }
+
+    /// Digests of the versions of `local` the setting holds back, for a peer's readiness.
+    pub(crate) fn held_back_digests(&self, local: &str) -> BTreeSet<String> {
+        self.with(|s| {
+            s.held_back
+                .iter()
+                .filter(|((account, _, _), _)| account == local)
+                .map(|(_, held)| held.digest.clone())
+                .collect()
+        })
+    }
+
+    /// How many versions the setting holds back: of one account, or of every account.
+    pub(crate) fn held_back_count(&self, local: Option<&str>) -> HeldBackCount {
+        self.with(|s| {
+            let mut count = HeldBackCount::default();
+            for ((account, _, _), held) in &s.held_back {
+                if local.is_none_or(|l| l == account) {
+                    count.add(held.bytes, held.short.by);
+                }
+            }
+            count
+        })
+    }
+
+    /// Versions of `local` held back, version → bytes short by.
+    pub(crate) fn short_for(&self, local: &str) -> BTreeMap<String, u64> {
+        self.with(|s| short_of(s, &AccountId::new(local)))
     }
 
     pub(crate) fn note_peer_corrupt(&self) {
@@ -166,15 +255,6 @@ impl MediaMirror {
 
     pub(crate) fn note_evicted(&self) {
         self.with(|s| s.evicted += 1);
-    }
-
-    /// Versions that did not fit when last tried, with the bytes they were short by.
-    pub(crate) fn short(&self) -> BTreeMap<String, u64> {
-        self.with(|s| s.short.clone())
-    }
-
-    pub(crate) fn clear_short(&self, version: &str) {
-        self.with(|s| s.short.remove(version));
     }
 
     pub(crate) fn note_no_space(&self) {
@@ -220,7 +300,7 @@ impl MediaMirror {
                 "noSpace": s.no_space,
                 "evicted": s.evicted,
                 "peerCorrupt": s.peer_corrupt,
-                "short": s.short,
+                "short": short_of(s, local),
                 "rejected": s.rejected.iter().take(REJECTIONS_SHOWN).map(|((peer, version), (_, reason))| {
                     json!({ "holder": peer.to_string(), "version": version, "reason": reason })
                 }).collect::<Vec<_>>(),

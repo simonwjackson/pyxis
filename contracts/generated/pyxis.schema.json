@@ -247,6 +247,38 @@
           "properties": {
             "_tag": {
               "type": "string",
+              "const": "core.storage.get"
+            },
+            "payload": {
+              "$ref": "#/$defs/EmptyRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "core.storage.set"
+            },
+            "payload": {
+              "$ref": "#/$defs/CoreStorageSetRequest"
+            }
+          },
+          "required": [
+            "_tag",
+            "payload"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
               "const": "library.albums.snapshot"
             },
             "payload": {
@@ -1322,6 +1354,104 @@
         "domain",
         "key",
         "choice"
+      ]
+    },
+    "CoreStorageSetRequest": {
+      "description": "Change this core's storage setting. An omitted value stays as it is. Copies already\nhere are never removed; new copies wait until they fit.",
+      "type": "object",
+      "properties": {
+        "limit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RpcStorageLimit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reserve": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RpcStorageReserve"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "RpcStorageLimit": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unlimited"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Copies may take at most this many bytes; 0 copies nothing.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "bytes"
+            },
+            "value": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RpcStorageReserve": {
+      "oneOf": [
+        {
+          "description": "Back to the environment's reserve, or the default rule.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "default"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Leave at least this many bytes free.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "bytes"
+            },
+            "value": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ]
+        }
       ]
     },
     "DeviceContinueRequest": {
@@ -3448,6 +3578,38 @@
           "properties": {
             "_tag": {
               "type": "string",
+              "const": "core.storage.get"
+            },
+            "outcome": {
+              "$ref": "#/$defs/CoreStorageOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "core.storage.set"
+            },
+            "outcome": {
+              "$ref": "#/$defs/CoreStorageOutcome"
+            }
+          },
+          "required": [
+            "_tag",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
               "const": "library.albums.snapshot"
             },
             "outcome": {
@@ -5409,6 +5571,206 @@
         "domain",
         "key",
         "resolved"
+      ]
+    },
+    "CoreStorageOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ready"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcCoreStorage"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "The request names no change, or a value out of range.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "rejected"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "description": "Federation is off here, the caller's account is not federated on this core, or the\nsetting could not be read or saved.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "value": {
+              "$ref": "#/$defs/RpcFailure"
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RpcCoreStorage": {
+      "description": "This core's storage for copies of the account's files from other cores (D158). The\nsetting belongs to the core that answers: every core of an account has its own.",
+      "type": "object",
+      "properties": {
+        "limitBytes": {
+          "description": "The byte limit on copies; absent: unlimited.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "limitSource": {
+          "$ref": "#/$defs/RpcStorageSource"
+        },
+        "reserveBytes": {
+          "description": "Free space every copy leaves on the filesystem of the media directory.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reserveSource": {
+          "$ref": "#/$defs/RpcStorageSource"
+        },
+        "reserveFloorBytes": {
+          "description": "The default reserve: the larger of this many bytes and `reservePercent` of the\nfilesystem.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reservePercent": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "filesystemBytes": {
+          "description": "The media directory's filesystem, as statvfs reports it.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "availableBytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "mediaBytes": {
+          "description": "Every ready media file of this core, originals and copies.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "copyBytes": {
+          "description": "Ready copies, which the limit counts with the partial files.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "partialBytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "roomBytes": {
+          "description": "Bytes more copies may take now before the limit or the reserve stops them.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "heldBack": {
+          "$ref": "#/$defs/RpcStorageHeldBack"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "limitSource",
+        "reserveBytes",
+        "reserveSource",
+        "reserveFloorBytes",
+        "reservePercent",
+        "filesystemBytes",
+        "availableBytes",
+        "mediaBytes",
+        "copyBytes",
+        "partialBytes",
+        "roomBytes",
+        "heldBack"
+      ]
+    },
+    "RpcStorageSource": {
+      "description": "Where a storage value in force came from (D158).",
+      "oneOf": [
+        {
+          "description": "`core.storage.set` or `pyxis federation media-storage` set it on this core.",
+          "type": "string",
+          "const": "setting"
+        },
+        {
+          "description": "The core's environment (`PYXIS_FEDERATION_MEDIA_LIMIT_BYTES`, `_RESERVE_BYTES`).",
+          "type": "string",
+          "const": "environment"
+        },
+        {
+          "description": "The built-in default: no limit; a reserve of the larger of the floor and the\npercentage of the filesystem.",
+          "type": "string",
+          "const": "default"
+        }
+      ]
+    },
+    "RpcStorageHeldBack": {
+      "description": "Permitted versions this core wants and its storage setting holds back.",
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "bytes": {
+          "description": "The full length of those versions.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "byLimit": {
+          "description": "Files the byte limit holds back.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "byReserve": {
+          "description": "Files the free-space reserve holds back.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "files",
+        "bytes",
+        "byLimit",
+        "byReserve"
       ]
     },
     "LibrarySnapshotOutcome": {

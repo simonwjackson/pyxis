@@ -92,6 +92,7 @@ impl Engine {
                         origin: origin.into(),
                         version: version.into(),
                         bytes: 0,
+                        digest: String::new(),
                     })
                 })
                 .filter(|o| file.is_none_or(|f| f == o.version))

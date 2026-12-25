@@ -21,6 +21,11 @@ pub(crate) struct Confirmation {
     pub digests: BTreeSet<String>,
     // Required: an older reply cannot distinguish read failures from absent files.
     unreadable: BTreeSet<String>,
+    /// Digests of permitted versions this peer wants and its storage setting holds back
+    /// (D158). A retiring core names the versions only it holds that no member with room
+    /// will copy. Absent from an older peer's reply: read as nothing held back.
+    #[serde(default)]
+    pub held_back: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -67,9 +72,14 @@ pub(super) async fn answer(
                     .map(|b| (AccountId::new(&b.local), b.log.held()))
             })
             .ok_or("unknown account")?;
-        let (digests, unreadable) = if let Some(mirror) = worker.mirror() {
+        let (digests, unreadable, held_back) = if let Some(mirror) = worker.mirror() {
             let files = mirror.media.held_files(&local).map_err(|e| e.to_string())?;
-            census(mirror, files)
+            let (digests, unreadable) = census(mirror, files);
+            (
+                digests,
+                unreadable,
+                mirror.held_back_digests(local.as_str()),
+            )
         } else {
             Default::default()
         };
@@ -80,6 +90,7 @@ pub(super) async fn answer(
             held,
             digests,
             unreadable,
+            held_back,
         })
     })
     .await

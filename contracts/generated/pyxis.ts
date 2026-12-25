@@ -88,6 +88,26 @@ export interface ConflictResolveRequest {
 	choice: string;
 }
 
+export type RpcStorageLimit =
+	| { kind: "unlimited", value?: undefined }
+	/** Copies may take at most this many bytes; 0 copies nothing. */
+	| { kind: "bytes", value: number };
+
+export type RpcStorageReserve =
+	/** Back to the environment's reserve, or the default rule. */
+	| { kind: "default", value?: undefined }
+	/** Leave at least this many bytes free. */
+	| { kind: "bytes", value: number };
+
+/**
+ * Change this core's storage setting. An omitted value stays as it is. Copies already
+ * here are never removed; new copies wait until they fit.
+ */
+export interface CoreStorageSetRequest {
+	limit?: RpcStorageLimit;
+	reserve?: RpcStorageReserve;
+}
+
 export interface CursorJumpCommand {
 	index: number;
 }
@@ -654,6 +674,60 @@ export interface RpcConflictResolution {
 /** The session an earlier continue created. */
 export interface RpcContinuedRef {
 	sessionId: string;
+}
+
+/** Where a storage value in force came from (D158). */
+export enum RpcStorageSource {
+	/** `core.storage.set` or `pyxis federation media-storage` set it on this core. */
+	Setting = "setting",
+	/** The core's environment (`PYXIS_FEDERATION_MEDIA_LIMIT_BYTES`, `_RESERVE_BYTES`). */
+	Environment = "environment",
+	/**
+	 * The built-in default: no limit; a reserve of the larger of the floor and the
+	 * percentage of the filesystem.
+	 */
+	Default = "default",
+}
+
+/** Permitted versions this core wants and its storage setting holds back. */
+export interface RpcStorageHeldBack {
+	files: number;
+	/** The full length of those versions. */
+	bytes: number;
+	/** Files the byte limit holds back. */
+	byLimit: number;
+	/** Files the free-space reserve holds back. */
+	byReserve: number;
+}
+
+/**
+ * This core's storage for copies of the account's files from other cores (D158). The
+ * setting belongs to the core that answers: every core of an account has its own.
+ */
+export interface RpcCoreStorage {
+	/** The byte limit on copies; absent: unlimited. */
+	limitBytes?: number;
+	limitSource: RpcStorageSource;
+	/** Free space every copy leaves on the filesystem of the media directory. */
+	reserveBytes: number;
+	reserveSource: RpcStorageSource;
+	/**
+	 * The default reserve: the larger of this many bytes and `reservePercent` of the
+	 * filesystem.
+	 */
+	reserveFloorBytes: number;
+	reservePercent: number;
+	/** The media directory's filesystem, as statvfs reports it. */
+	filesystemBytes: number;
+	availableBytes: number;
+	/** Every ready media file of this core, originals and copies. */
+	mediaBytes: number;
+	/** Ready copies, which the limit counts with the partial files. */
+	copyBytes: number;
+	partialBytes: number;
+	/** Bytes more copies may take now before the limit or the reserve stops them. */
+	roomBytes: number;
+	heldBack: RpcStorageHeldBack;
 }
 
 /**
@@ -1412,6 +1486,16 @@ export type ConflictsListOutcome =
 	| { status: "ready", value: RpcConflict[] }
 	| { status: "unavailable", value: RpcFailure };
 
+export type CoreStorageOutcome =
+	| { status: "ready", value: RpcCoreStorage }
+	/** The request names no change, or a value out of range. */
+	| { status: "rejected", value: RpcFailure }
+	/**
+	 * Federation is off here, the caller's account is not federated on this core, or the
+	 * setting could not be read or saved.
+	 */
+	| { status: "unavailable", value: RpcFailure };
+
 export type DeviceClaimOutcome =
 	| { status: "ready", value: RpcAuthGrant }
 	| { status: "pairingRequired", value?: undefined }
@@ -1569,6 +1653,8 @@ export type RpcRequest =
 	| { _tag: "account.conflicts.list", payload: EmptyRequest }
 	| { _tag: "account.cores.list", payload: EmptyRequest }
 	| { _tag: "account.conflict.resolve", payload: ConflictResolveRequest }
+	| { _tag: "core.storage.get", payload: EmptyRequest }
+	| { _tag: "core.storage.set", payload: CoreStorageSetRequest }
 	| { _tag: "library.albums.snapshot", payload: EmptyRequest }
 	| { _tag: "auth.device.continue", payload: DeviceContinueRequest }
 	| { _tag: "auth.device.revoke", payload: DeviceRevokeRequest }
@@ -1641,6 +1727,8 @@ export type RpcResponse =
 	| { _tag: "account.conflicts.list", outcome: ConflictsListOutcome }
 	| { _tag: "account.cores.list", outcome: AccountCoresListOutcome }
 	| { _tag: "account.conflict.resolve", outcome: ConflictResolveOutcome }
+	| { _tag: "core.storage.get", outcome: CoreStorageOutcome }
+	| { _tag: "core.storage.set", outcome: CoreStorageOutcome }
 	| { _tag: "library.albums.snapshot", outcome: LibrarySnapshotOutcome }
 	| { _tag: "auth.device.continue", outcome: DeviceContinueOutcome }
 	| { _tag: "auth.device.revoke", outcome: DeviceRevokeOutcome }

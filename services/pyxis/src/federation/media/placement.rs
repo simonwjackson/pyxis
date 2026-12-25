@@ -1,5 +1,5 @@
-//! Where copies may go on this core: disk space (D111), and what fills it in which order,
-//! with eviction (D112).
+//! What fills the space copies may take on this core, in which order, with eviction (D112).
+//! Whether a copy fits at all is `space::check` (D111, D158).
 
 use std::collections::BTreeSet;
 
@@ -9,45 +9,7 @@ use crate::federation::records::{AccountKey, NodeId};
 use crate::media::{HeldFile, MediaFileStatus, Provenance};
 
 use super::pins::{select, Pin, Selected};
-use super::space::{disk, shortfall};
 use super::transfer::UPDATED_BY;
-
-impl Engine {
-    /// Bytes of copies this core keeps, over every bound account (the hard limit counts
-    /// them all).
-    pub(crate) fn media_copy_bytes(&self) -> Result<u64, Fault> {
-        let mirror = self.mirror().ok_or("no media mirror")?;
-        let mut total = 0;
-        for (_, local) in self.active() {
-            total += mirror
-                .media
-                .held_files(&AccountId::new(&local))
-                .map_err(|e| e.to_string())?
-                .iter()
-                .filter(|f| {
-                    f.status == MediaFileStatus::Ready
-                        && matches!(f.provenance, Provenance::Mirror { .. })
-                })
-                .map(|f| f.bytes)
-                .sum::<u64>();
-        }
-        Ok(total)
-    }
-
-    /// Bytes that must be freed before `need` more bytes may be written for a copy; 0 when
-    /// they fit beside the reserve and inside the limit (D111).
-    pub(crate) fn media_shortfall(&self, _local: &str, need: u64) -> Result<u64, Fault> {
-        let mirror = self.mirror().ok_or("no media mirror")?;
-        let root = mirror.media.media_root();
-        let disk = disk(&root).map_err(|e| format!("free space of {}: {e}", root.display()))?;
-        Ok(shortfall(
-            &self.config.media,
-            disk,
-            self.media_copy_bytes()?,
-            need,
-        ))
-    }
-}
 
 /// Why a version is wanted here, in the order space goes to them (D112).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
@@ -219,25 +181,5 @@ impl Engine {
             mirror.note_evicted();
         }
         Ok(true)
-    }
-}
-
-impl Engine {
-    /// Whether `bytes` more of copies stay inside the optional hard limit (D111).
-    pub(crate) fn media_within_limit(&self, bytes: u64) -> Result<bool, Fault> {
-        Ok(match self.config.media.limit_bytes {
-            None => true,
-            Some(limit) => self.media_copy_bytes()? + bytes <= limit,
-        })
-    }
-}
-
-impl Engine {
-    /// The media filesystem's free space and the bytes of copies here, read once (D111).
-    pub(crate) fn media_space(&self) -> Result<(super::space::Disk, u64), Fault> {
-        let mirror = self.mirror().ok_or("no media mirror")?;
-        let root = mirror.media.media_root();
-        let disk = disk(&root).map_err(|e| format!("free space of {}: {e}", root.display()))?;
-        Ok((disk, self.media_copy_bytes()?))
     }
 }

@@ -1,5 +1,5 @@
-//! Wire shapes of the stage-2 federation operations: conflicts, the library snapshot and
-//! device continuation (D58, D59).
+//! Wire shapes of the stage-2 federation operations: conflicts, the library snapshot,
+//! device continuation (D58, D59) and this core's storage setting for copies (D158).
 //!
 //! Part of the protocol source of truth: `operations.rs` names these types in its request
 //! and response unions; typeshare and schemars read them from here.
@@ -190,5 +190,120 @@ pub enum DeviceRevokeOutcome {
     /// revoked there (D157).
     RevokedHereOnly,
     Unknown,
+    Unavailable(RpcFailure),
+}
+
+/// Where a storage value in force came from (D158).
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum RpcStorageSource {
+    /// `core.storage.set` or `pyxis federation media-storage` set it on this core.
+    Setting,
+    /// The core's environment (`PYXIS_FEDERATION_MEDIA_LIMIT_BYTES`, `_RESERVE_BYTES`).
+    Environment,
+    /// The built-in default: no limit; a reserve of the larger of the floor and the
+    /// percentage of the filesystem.
+    Default,
+}
+
+/// Permitted versions this core wants and its storage setting holds back.
+#[typeshare]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RpcStorageHeldBack {
+    #[typeshare(serialized_as = "number")]
+    pub files: u64,
+    /// The full length of those versions.
+    #[typeshare(serialized_as = "number")]
+    pub bytes: u64,
+    /// Files the byte limit holds back.
+    #[typeshare(serialized_as = "number")]
+    pub by_limit: u64,
+    /// Files the free-space reserve holds back.
+    #[typeshare(serialized_as = "number")]
+    pub by_reserve: u64,
+}
+
+/// This core's storage for copies of the account's files from other cores (D158). The
+/// setting belongs to the core that answers: every core of an account has its own.
+#[typeshare]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RpcCoreStorage {
+    /// The byte limit on copies; absent: unlimited.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[typeshare(serialized_as = "Option<number>")]
+    pub limit_bytes: Option<u64>,
+    pub limit_source: RpcStorageSource,
+    /// Free space every copy leaves on the filesystem of the media directory.
+    #[typeshare(serialized_as = "number")]
+    pub reserve_bytes: u64,
+    pub reserve_source: RpcStorageSource,
+    /// The default reserve: the larger of this many bytes and `reservePercent` of the
+    /// filesystem.
+    #[typeshare(serialized_as = "number")]
+    pub reserve_floor_bytes: u64,
+    #[typeshare(serialized_as = "number")]
+    pub reserve_percent: u64,
+    /// The media directory's filesystem, as statvfs reports it.
+    #[typeshare(serialized_as = "number")]
+    pub filesystem_bytes: u64,
+    #[typeshare(serialized_as = "number")]
+    pub available_bytes: u64,
+    /// Every ready media file of this core, originals and copies.
+    #[typeshare(serialized_as = "number")]
+    pub media_bytes: u64,
+    /// Ready copies, which the limit counts with the partial files.
+    #[typeshare(serialized_as = "number")]
+    pub copy_bytes: u64,
+    #[typeshare(serialized_as = "number")]
+    pub partial_bytes: u64,
+    /// Bytes more copies may take now before the limit or the reserve stops them.
+    #[typeshare(serialized_as = "number")]
+    pub room_bytes: u64,
+    pub held_back: RpcStorageHeldBack,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum RpcStorageLimit {
+    Unlimited,
+    /// Copies may take at most this many bytes; 0 copies nothing.
+    Bytes(#[typeshare(serialized_as = "number")] u64),
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum RpcStorageReserve {
+    /// Back to the environment's reserve, or the default rule.
+    Default,
+    /// Leave at least this many bytes free.
+    Bytes(#[typeshare(serialized_as = "number")] u64),
+}
+
+/// Change this core's storage setting. An omitted value stays as it is. Copies already
+/// here are never removed; new copies wait until they fit.
+#[typeshare]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CoreStorageSetRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<RpcStorageLimit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserve: Option<RpcStorageReserve>,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "status", content = "value", rename_all = "camelCase")]
+pub enum CoreStorageOutcome {
+    Ready(RpcCoreStorage),
+    /// The request names no change, or a value out of range.
+    Rejected(RpcFailure),
+    /// Federation is off here, the caller's account is not federated on this core, or the
+    /// setting could not be read or saved.
     Unavailable(RpcFailure),
 }

@@ -79,6 +79,8 @@ impl Engine {
         });
         mirror.describe_transfers(&AccountId::new(local), &mut status);
         status["pins"] = self.media_pins_view(local, &plan);
+        // D158: this core's storage setting, what media takes, and what the setting holds back.
+        status["storage"] = json!(self.media_storage()?);
         Ok(status)
     }
 
@@ -132,7 +134,7 @@ impl Engine {
             return json!([]);
         };
         let targets = self.media_targets(local);
-        let short = mirror.short();
+        let short = mirror.short_for(local);
         let me = self.id();
         let rows: Vec<Value> = targets
             .pins

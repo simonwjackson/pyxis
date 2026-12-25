@@ -503,6 +503,17 @@ it; compression, reflinks and copy-on-write (bcachefs, btrfs) make free space ap
 other programs write to the same disk at any time. The reserve is the margin; the ENOSPC
 handling is the guarantee.
 
+Storage setting (D158 to D160). The limit and the reserve are one setting per core, kept in
+`federation/media-storage.json`; it wins over the environment below and changes at runtime
+with `core.storage.set` or `pyxis federation media-storage --limit <size|unlimited>
+--reserve <size|default>`. Every write of media bytes, a copy or a peer stream file, first
+gets an admission from the one check (`federation/media/space.rs`), which counts copies,
+partial files and writes in flight; a stream file keeps the reserve but not the limit.
+Copies already present stay when the setting is lowered. What the setting holds back is
+counted in `media` and `core.storage.get` (`heldBack`), listed by readiness as
+`heldBackHere`, and sent in each confirmation reply, so a retiring core marks the versions
+only it holds that no member with room will copy (`heldBack.stuck`).
+
 Fill order and eviction (D112). Space goes first to versions a pin selects (an album,
 artist, playlist or shelf pinned on this core with `pyxis federation media-pin`; local
 intent in `federation/media-pins.json`, never replicated), then to the next tracks of the
@@ -919,15 +930,15 @@ the worked example.
 | `PYXIS_FEDERATION_MEDIA_HOLDS`, `_SERVES`, `_STREAMS_FROM_PEERS` | on | This core's media capabilities (D110) |
 | `PYXIS_FEDERATION_MEDIA_RESERVE_BYTES` | larger of 10 GiB and `_RESERVE_PERCENT` | Free space copies always leave on the media filesystem (D111) |
 | `PYXIS_FEDERATION_MEDIA_RESERVE_PERCENT` | 5 | Percentage of the media filesystem kept free when no byte reserve is set |
-| `PYXIS_FEDERATION_MEDIA_LIMIT_BYTES` | none | Hard limit on the bytes of copies this core keeps |
+| `PYXIS_FEDERATION_MEDIA_LIMIT_BYTES` | none | Hard limit on the bytes of copies this core keeps; the storage setting overrides it and the two reserve settings (D158) |
 
 `pyxis federation --state-dir <dir> <command>` talks to the running core:
 `status`, `invite --account`, `join --account --ticket [--label]`, `join-status --account`,
 `admit --account --code`, `refuse --account --code`, `remove --account --node`,
 `conflicts --account`, `readiness --account`, `media --account`,
-`media-permit --account (--file <id> | --provenance <kind>) [--forbid] [--dry-run]`.
-`--account` is always the local account id
-on that core.
+`media-permit --account (--file <id> | --provenance <kind>) [--forbid] [--dry-run]`,
+`media-storage [--limit <size|unlimited>] [--reserve <size|default>]` (this core's storage
+setting, D158; no flags shows it). `--account` is always the local account id on that core.
 
 ## Partition limits
 

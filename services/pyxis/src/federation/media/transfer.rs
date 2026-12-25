@@ -31,7 +31,7 @@ use crate::media::{CopyInput, MediaFileStatus, Provenance};
 use super::fetch::{fetch, Fetched};
 use super::placement::{Class, Targets};
 use super::plan::{Offer, VersionId};
-use super::space::shortfall;
+use super::space::{Admission, Usage, Write};
 
 /// Transfers one pass starts per account. A version that does not fit is skipped without
 /// counting, so one large file never keeps smaller ones that fit from being copied.
@@ -104,13 +104,14 @@ pub(crate) async fn pass<D: Dialer>(
     };
     let (wants, targets, mut partials) =
         blocking(engine, move |e| e.media_settle(&account, &owned, &snapshot)).await?;
+    mirror.retain_held_back(local, wants.iter().map(|w| &w.offer));
     let targets = Arc::new(targets);
     let mut budget = engine.config.media.turn_bytes;
     let back_off = engine.config.interval * BACK_OFF_INTERVALS;
     let mut started = 0;
     // Free space and copy bytes are read once and again only after the disk changes, so a
     // pass over many versions that do not fit costs arithmetic, not a store read each.
-    let mut space = blocking(engine, |e| e.media_space()).await?;
+    let mut usage = blocking(engine, |e| e.media_usage()).await?;
     let mut measured = 0;
     for want in wants {
         if budget == 0 || started >= PER_PASS || mirror.out_of_space(back_off) {
@@ -118,33 +119,38 @@ pub(crate) async fn pass<D: Dialer>(
         }
         // A started transfer changed the disk: read it again before the next decision.
         if measured != started {
-            space = blocking(engine, |e| e.media_space()).await?;
+            usage = blocking(engine, |e| e.media_usage()).await?;
             measured = started;
         }
         let version = want.offer.manifest.version.clone();
-        // D111: the remaining bytes plus the reserve must fit, before any byte is asked for.
+        let target = mirror.media.copy_path(
+            &AccountId::new(local),
+            &want.offer.origin.to_string(),
+            &version,
+            want.offer.manifest.format.as_deref(),
+        );
+        // A crash after the rename left the verified file in place: it becomes a copy.
+        let recovered = !want.partial.exists() && target.is_file();
         let have = std::fs::metadata(&want.partial).map_or(0, |m| m.len());
-        let need = want.offer.manifest.bytes.saturating_sub(have);
-        let mut short = shortfall(&engine.config.media, space.0, space.1, need);
-        // D112: a pinned or prefetched version may evict unprotected copies to fit.
-        if short > 0 && want.class != Class::Fill {
-            let (owned, wanted) = (local.to_string(), targets.clone());
-            let snapshot = confirmation::gather(engine, dialer, account).await;
-            let made = blocking(engine, move |e| {
-                e.media_make_room(&account, &owned, &wanted, short, &snapshot)
-            })
-            .await?;
-            if made {
-                space = blocking(engine, |e| e.media_space()).await?;
-                short = shortfall(&engine.config.media, space.0, space.1, need);
+        let write = if recovered {
+            Write::Keep {
+                uncounted: want.offer.manifest.bytes,
             }
-        }
-        if short > 0 {
-            mirror.note_short(&version, short);
+        } else {
+            Write::Copy {
+                remaining: want.offer.manifest.bytes.saturating_sub(have),
+            }
+        };
+        // D111, D158: the write must fit the limit and the reserve before any byte is asked for.
+        let Some(admission) = admit(
+            engine, dialer, account, local, &want, &targets, &mut usage, write,
+        )
+        .await?
+        else {
             continue;
-        }
+        };
         // A new transfer must fit beside the partials already held.
-        if have == 0 {
+        if have == 0 && !recovered {
             if partials + want.offer.manifest.bytes > engine.config.media.partial_budget {
                 continue;
             }
@@ -154,13 +160,6 @@ pub(crate) async fn pass<D: Dialer>(
         started += 1;
         let lock = mirror.partial_lock(&want.offer.manifest.digest);
         let _held = lock.lock().await;
-        let target = mirror.media.copy_path(
-            &AccountId::new(local),
-            &want.offer.origin.to_string(),
-            &version,
-            want.offer.manifest.format.as_deref(),
-        );
-        // A crash after the rename left the verified file in place: publish it.
         if !want.partial.exists() && target.is_file() {
             finish(
                 dialer,
@@ -170,14 +169,58 @@ pub(crate) async fn pass<D: Dialer>(
                 want.offer.clone(),
                 want.partial.clone(),
                 None,
+                admission,
             )
             .await;
             continue;
         }
-        let got = from_holders(engine, dialer, account, local, &want, budget).await;
+        let got = from_holders(engine, dialer, account, local, &want, budget, admission).await;
         budget = budget.saturating_sub(got);
     }
     Ok(())
+}
+
+/// Admit one wanted version's write (D158). A pinned or prefetched version that does not
+/// fit may evict unprotected copies first (D112). A version that still does not fit is
+/// noted as held back and gets no admission.
+#[allow(clippy::too_many_arguments)]
+async fn admit<D: Dialer>(
+    engine: &Arc<Engine>,
+    dialer: &D,
+    account: AccountKey,
+    local: &str,
+    want: &Want,
+    targets: &Arc<Targets>,
+    usage: &mut Usage,
+    write: Write,
+) -> Result<Option<Admission>, Fault> {
+    let mirror = engine.mirror().ok_or("no media mirror")?;
+    let mut admitted = engine.media_admit_with(*usage, write)?;
+    if let Err(short) = admitted {
+        if want.class != Class::Fill {
+            let (owned, wanted) = (local.to_string(), targets.clone());
+            let snapshot =
+                crate::federation::sync::confirmation::gather(engine, dialer, account).await;
+            let made = blocking(engine, move |e| {
+                e.media_make_room(&account, &owned, &wanted, short.bytes, &snapshot)
+            })
+            .await?;
+            if made {
+                *usage = blocking(engine, |e| e.media_usage()).await?;
+                admitted = engine.media_admit_with(*usage, write)?;
+            }
+        }
+    }
+    match admitted {
+        Ok(admission) => {
+            mirror.clear_held_back(local, &want.offer);
+            Ok(Some(admission))
+        }
+        Err(short) => {
+            mirror.note_held_back(local, &want.offer, short);
+            Ok(None)
+        }
+    }
 }
 
 /// Ask the holders of one wanted version in order until one completes or pauses the
@@ -189,6 +232,7 @@ async fn from_holders<D: Dialer>(
     local: &str,
     want: &Want,
     budget: u64,
+    admission: Admission,
 ) -> u64 {
     let Some(mirror) = engine.mirror() else {
         return 0;
@@ -206,6 +250,7 @@ async fn from_holders<D: Dialer>(
             &want.offer,
             &want.partial,
             budget,
+            &admission,
         )
         .await
         {
@@ -218,6 +263,7 @@ async fn from_holders<D: Dialer>(
                     want.offer.clone(),
                     want.partial.clone(),
                     source,
+                    admission,
                 )
                 .await;
                 return got;
@@ -246,7 +292,8 @@ async fn from_holders<D: Dialer>(
     0
 }
 
-/// Verify, check again and publish one completed transfer.
+/// Verify, check again and publish one completed transfer under its admission.
+#[allow(clippy::too_many_arguments)]
 async fn finish(
     dialer: &impl Dialer,
     engine: &Arc<Engine>,
@@ -255,12 +302,21 @@ async fn finish(
     offer: Offer,
     partial: PathBuf,
     from: Option<NodeId>,
+    admission: Admission,
 ) {
     // Transfers can outlast the census that selected the version.
     let evidence = crate::federation::sync::confirmation::placement(engine, dialer, account).await;
     let local = local.to_string();
     let result = blocking(engine, move |e| {
-        e.media_publish(&account, &local, &offer, &partial, from, Some(&evidence))
+        e.media_publish(
+            &account,
+            &local,
+            &offer,
+            &partial,
+            from,
+            Some(&evidence),
+            &admission,
+        )
     })
     .await;
     if let Err(error) = result {
@@ -396,7 +452,9 @@ impl Engine {
         Ok((wants, targets, used))
     }
 
-    /// Step 3 of a pass (see the module comment).
+    /// Step 3 of a pass (see the module comment). Only a write the storage setting admitted
+    /// as a copy (`space::Write::Copy` or `Keep`) may become one (D158).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn media_publish(
         &self,
         account: &AccountKey,
@@ -405,7 +463,11 @@ impl Engine {
         partial: &std::path::Path,
         from: Option<NodeId>,
         evidence: Option<&crate::federation::sync::confirmation::Evidence>,
+        admission: &Admission,
     ) -> Result<(), Fault> {
+        if !admission.keeps() {
+            return Err("a stream file's admission does not admit a copy".into());
+        }
         let mirror = self.mirror().ok_or("no media mirror")?;
         let local_id = AccountId::new(local);
         let manifest = &offer.manifest;
@@ -461,7 +523,7 @@ impl Engine {
             )
             .map_err(|e| e.to_string())?;
         mirror.note_published();
-        mirror.clear_short(&manifest.version);
+        mirror.clear_held_back(local, offer);
         // Replacement: the older copies of this (origin, track) go only now.
         let origin = offer.origin.to_string();
         for file in mirror
