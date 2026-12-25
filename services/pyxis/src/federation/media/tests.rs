@@ -566,3 +566,36 @@ fn every_media_write_in_federation_passes_the_storage_check() {
         .collect();
     assert_eq!(checking, ["media/space.rs"]);
 }
+
+/// D160: a version only this core holds is `stuck` only when no confirmed member that holds
+/// media is free to copy it and no such member is unconfirmed.
+#[test]
+fn a_version_is_stuck_only_when_no_member_that_holds_media_may_copy_it() {
+    use crate::federation::sync::confirmation::Evidence;
+    let (a, b) = (Node::new(), Node::new());
+    let mut book = Book::default();
+    book.write(&a, Value::Manifest(manifest("t1", "v1", b"only", true)));
+    let p = plan(&book.heads(), &[a.id(), b.id()].into());
+    let only = super::readiness::OnlyHere {
+        file: "v1".into(),
+        track: "t1".into(),
+        origin: a.id().to_string(),
+        version: "v1".into(),
+        bytes: 4,
+        digest: blake3::hash(b"only").to_hex().to_string(),
+    };
+    let stuck = |evidence: &Evidence| {
+        super::readiness::held_back_on_peers(&p, evidence, std::slice::from_ref(&only))["stuck"]
+            ["versions"]
+            .as_u64()
+            .unwrap()
+    };
+    // b did not answer: it may have room, so nothing is stuck.
+    let unconfirmed = Evidence {
+        missing: vec![b.id().to_string()],
+        ..Evidence::default()
+    };
+    assert_eq!(stuck(&unconfirmed), 0);
+    // No other member at all: nobody will copy it.
+    assert_eq!(stuck(&Evidence::default()), 1);
+}

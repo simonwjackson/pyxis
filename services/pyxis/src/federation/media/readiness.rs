@@ -290,8 +290,9 @@ fn consequences(assessment: &Assessment) -> Value {
 /// confirmed member's reply. A version is `stuck` when no confirmed member that advertises
 /// `holdsMedia` is free to copy it: waiting copies nothing, so it is lost on switch-off unless
 /// a member makes room or raises its limit, a pull pins it on a member with room, or the
-/// operator accepts the loss. A member whose reply predates D158 counts as free.
-fn held_back_on_peers(
+/// operator accepts the loss. A member whose reply predates D158 counts as free, and so does
+/// a member that did not answer: nothing is stuck while one that holds media is unconfirmed.
+pub(super) fn held_back_on_peers(
     plan: &Plan,
     evidence: &crate::federation::sync::confirmation::Evidence,
     only_here: &[OnlyHere],
@@ -302,6 +303,10 @@ fn held_back_on_peers(
         .filter(|(node, _)| plan.holds(node))
         .map(|(node, reply)| (node, &reply.held_back))
         .collect();
+    let unconfirmed_holder = evidence
+        .missing
+        .iter()
+        .any(|node| node.parse::<NodeId>().is_ok_and(|n| plan.holds(&n)));
     let mut by_node: BTreeMap<String, u64> = BTreeMap::new();
     let (mut versions, mut bytes, mut stuck, mut stuck_bytes) = (0u64, 0u64, 0u64, 0u64);
     for only in only_here {
@@ -317,7 +322,7 @@ fn held_back_on_peers(
             versions += 1;
             bytes += only.bytes;
         }
-        if holding_back.len() == holding.len() {
+        if holding_back.len() == holding.len() && !unconfirmed_holder {
             stuck += 1;
             stuck_bytes += only.bytes;
         }
