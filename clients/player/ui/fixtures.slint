@@ -1,10 +1,10 @@
 // Fixture data: Simon's library, as RpcLibraryAlbum records. Data file.
 // Tints are hand-picked from each cover (what a client derives from artworkUrl).
-import { Album, Shelf, Station, Listen } from "types.slint";
+import { Album, Shelf, SourceFailure, Station, Listen } from "types.slint";
 
 export global Mock {
     // Stress scenario, set with `--load-data`: ideal, empty-library, long-titles,
-    // album-40, search-failure, no-sessions.
+    // album-40, search-failure, stations-not-set-up, no-sessions.
     in-out property <string> scenario: "ideal";
 }
 
@@ -82,6 +82,10 @@ export global Library {
 
     out property <[string]> tags: ["rotation", "late-night", "comfort", "loud", "midwest-emo", "electronic", "instrumental", "post-hardcore", "indie", "metal", "blackgaze", "shoegaze"];
 
+    // The stations-not-set-up scenario: the only source with saved stations has no
+    // configuration on this core (asama, 2026-12-25).
+    out property <bool> stations-not-set-up: Mock.scenario == "stations-not-set-up";
+    out property <SourceFailure> station-failure: { source: "pandora", message: "Pandora isn't set up on this core.", retryable: false };
     out property <[Station]> stations: [
         { name: "Deafheaven radio", source: "YouTube Music", seed-kind: "Artist", seed: "Deafheaven", art: @image-url("art/a01.jpg"), tint: #F2868A, album-id: "sunbather" },
         { name: "Midwest emo", source: "Pandora", seed-kind: "Artist", seed: "American Football", art: @image-url("art/a03.jpg"), tint: #B08A62, album-id: "american-football" },

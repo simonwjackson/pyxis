@@ -28,9 +28,9 @@ export global Data {
     out property <Feed> listens-feed: self.fx ? { state: Library.recent.length == 0 ? Load.empty : Load.ready } : Core.listens-feed;
     out property <[Listen]> listens: self.fx ? Library.recent : Core.listens;
 
-    out property <Feed> stations-feed: self.fx ? { state: Load.ready } : Core.stations-feed;
-    out property <[Station]> stations: self.fx ? Library.stations : Core.stations;
-    out property <[SourceFailure]> stations-failures: self.fx ? [] : Core.stations-failures;
+    out property <Feed> stations-feed: self.fx ? { state: Library.stations-not-set-up ? Load.empty : Load.ready } : Core.stations-feed;
+    out property <[Station]> stations: self.fx ? (Library.stations-not-set-up ? [] : Library.stations) : Core.stations;
+    out property <[SourceFailure]> stations-failures: self.fx ? (Library.stations-not-set-up ? [Library.station-failure] : []) : Core.stations-failures;
 
     // The open album. Fixture mode reads its tracks by id.
     out property <Feed> album-feed: self.fx ? { state: Load.ready } : Core.album-feed;
