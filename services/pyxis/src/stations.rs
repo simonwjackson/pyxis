@@ -16,8 +16,9 @@ use crate::plugins::host::PluginHost;
 use crate::plugins::protocol::StationSeedKind;
 use crate::plugins::registry::PluginStatus;
 use crate::source_catalog::{
-    call_failure, register_source_tracks, unimplemented_operation, valid_optional_text, valid_text,
-    PluginSearchTrack, SearchFailure, SearchTrack, SourceCatalogError,
+    call_failure, not_configured, register_source_tracks, unimplemented_operation,
+    valid_optional_text, valid_text, PluginSearchTrack, SearchFailure, SearchTrack,
+    SourceCatalogError,
 };
 
 const DEFAULT_BATCH_LIMIT: u32 = 25;
@@ -142,11 +143,16 @@ impl Stations {
 
         let mut stations = Vec::new();
         let mut failures = Vec::new();
-        for source in sources {
+        for plugin in sources {
+            let source = plugin.id.clone();
             let config = self
                 .credentials
                 .get(&auth.account_id, &source)?
                 .map(serde_json::Value::from);
+            if plugin.requires_config && config.is_none() {
+                failures.push(not_configured(&plugin));
+                continue;
+            }
             let output: Option<PluginStationListOutput> = match self.plugins.call_for_account(
                 &source,
                 "source",
@@ -169,7 +175,7 @@ impl Stations {
                 },
                 Err(error) => {
                     if !unimplemented_operation(&error) {
-                        failures.push(call_failure(&source, "plugin.station", error));
+                        failures.push(call_failure(&plugin, "plugin.station", error));
                     }
                     None
                 }
@@ -302,7 +308,7 @@ impl Stations {
         }))
     }
 
-    fn live_sources(&self) -> Vec<String> {
+    fn live_sources(&self) -> Vec<crate::plugins::registry::PluginInfo> {
         self.plugins
             .list()
             .into_iter()
@@ -313,7 +319,6 @@ impl Stations {
                         .iter()
                         .any(|capability| capability == "source")
             })
-            .map(|plugin| plugin.id)
             .collect()
     }
 

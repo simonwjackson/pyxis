@@ -204,6 +204,56 @@ async fn one_failing_source_does_not_remove_another_sources_stations() {
     assert_eq!(value["stations"][0]["sourcePluginId"], "healthy");
     assert_eq!(value["failures"][0]["pluginId"], "broken");
     assert_eq!(value["failures"][0]["failure"]["code"], "plugin.station");
+    // Plain words that name the source, not the supervisor's error string (D163).
+    let message = value["failures"][0]["failure"]["message"].as_str().unwrap();
+    assert!(message.starts_with("Laboratory broken "), "{message}");
+    assert!(!message.contains("plugin '"), "{message}");
+}
+
+/// D163: a source whose manifest requires configuration and that has none for this account
+/// on this core is named in plain words and never asked; once configured, it answers.
+#[tokio::test]
+async fn a_source_that_is_not_set_up_here_is_named_and_not_asked() {
+    let calls = tempfile::tempdir().expect("call log dir");
+    let log = calls.path().join("calls.log");
+    let needs = station_source("needs-setup")
+        .with_env("PYXIS_LAB_REQUIRE_CONFIG", "username")
+        .with_env("PYXIS_LAB_CALL_LOG", log.display().to_string());
+    let (app, token, _dir) = app_with(vec![station_source("healthy"), needs]).await;
+    let list = json!({ "_tag": "source.station.list", "payload": {} });
+
+    let result = rpc(&app, list.clone(), Some(&token)).await;
+    let value = &result["outcome"]["value"];
+    assert_eq!(result["outcome"]["status"], "ready");
+    assert_eq!(value["stations"][0]["sourcePluginId"], "healthy");
+    assert_eq!(
+        value["failures"],
+        json!([{ "pluginId": "needs-setup", "failure": {
+            "code": "plugin.notConfigured",
+            "message": "Laboratory needs-setup isn't set up on this core.",
+            "retryable": false
+        }}])
+    );
+    assert!(!log.exists(), "the source was asked");
+
+    let set = rpc(
+        &app,
+        json!({ "_tag": "plugin.config.set", "payload": {
+            "pluginId": "needs-setup", "config": { "username": "simon" } } }),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(set["outcome"]["status"], "succeeded");
+    let result = rpc(&app, list, Some(&token)).await;
+    let value = &result["outcome"]["value"];
+    assert_eq!(value["failures"], json!([]));
+    let names: Vec<&str> = value["stations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"needs-setup Radio for simon"), "{names:?}");
 }
 
 #[tokio::test]

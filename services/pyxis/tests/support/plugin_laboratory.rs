@@ -42,7 +42,16 @@ fn main() -> anyhow::Result<()> {
             PLUGIN_PROTOCOL_VERSION
         },
         capabilities: vec![capability],
-        config_schema: PluginValue::Object(BTreeMap::new()),
+        // A required field makes the core report the source as not set up while the
+        // account has no configuration on that core.
+        config_schema: PluginValue::Object(
+            std::env::var("PYXIS_LAB_REQUIRE_CONFIG")
+                .map(|field| {
+                    let required = PluginValue::Array(vec![PluginValue::String(field)]);
+                    BTreeMap::from([("required".to_string(), required)])
+                })
+                .unwrap_or_default(),
+        ),
         source: declared_seed_kinds()
             .or_else(|| (!reads.is_empty()).then(Vec::new))
             .map(|station_seed_kinds| SourceFeatures {
@@ -109,6 +118,22 @@ fn main() -> anyhow::Result<()> {
                 .open(path)?
                 .write_all(line.as_bytes())?;
         }
+
+        let config_value = match required_config(&call.config) {
+            Ok(value) => value,
+            Err(failure) => {
+                let response =
+                    PluginResponse::CapabilityCall(PluginCallOutcome::Unavailable(failure));
+                send(
+                    &mut stdout,
+                    PluginResponseEnvelope {
+                        id: envelope.id,
+                        response,
+                    },
+                )?;
+                continue;
+            }
+        };
 
         if let Some(result) = reads.get(&call.operation) {
             send(
@@ -530,7 +555,11 @@ fn main() -> anyhow::Result<()> {
                                 "externalId".into(),
                                 PluginValue::String(format!("{}{copy}", fields[0])),
                             );
-                            summary.insert("name".into(), PluginValue::String(fields[1].into()));
+                            let name = match &config_value {
+                                Some(by) => format!("{} for {by}", fields[1]),
+                                None => fields[1].into(),
+                            };
+                            summary.insert("name".into(), PluginValue::String(name));
                             PluginValue::Object(summary)
                         })
                         .collect();
@@ -707,6 +736,28 @@ fn main() -> anyhow::Result<()> {
 
 /// Seed kinds this laboratory source declares. Absent leaves the manifest silent, which is how
 /// a plugin that predates the declaration behaves.
+/// A source that needs per-account configuration, as Pandora does: with
+/// `PYXIS_LAB_REQUIRE_CONFIG=<field>`, every call fails until the account's configuration
+/// holds that field. `Ok(Some(value))`: station names carry it, so a test can tell which
+/// edit a core used.
+fn required_config(config: &Option<PluginValue>) -> Result<Option<String>, PluginFailure> {
+    let Ok(field) = std::env::var("PYXIS_LAB_REQUIRE_CONFIG") else {
+        return Ok(None);
+    };
+    if let Some(PluginValue::Object(config)) = config {
+        if let Some(PluginValue::String(value)) = config.get(&field) {
+            if !value.is_empty() {
+                return Ok(Some(value.clone()));
+            }
+        }
+    }
+    Err(PluginFailure {
+        code: "laboratory.notConfigured".into(),
+        message: format!("Laboratory requires {field} for this account"),
+        retryable: false,
+    })
+}
+
 fn declared_seed_kinds() -> Option<Vec<StationSeedKind>> {
     let declared = std::env::var("PYXIS_LAB_STATION_SEEDS").ok()?;
     Some(

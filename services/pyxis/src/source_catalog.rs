@@ -358,6 +358,10 @@ impl SourceCatalog {
             .credentials
             .get(&auth.account_id, &source.id)?
             .map(serde_json::Value::from);
+        if source.requires_config && config.is_none() {
+            found.failures.push(not_configured(source));
+            return Ok(found);
+        }
         for kind in [
             RpcSearchKind::Tracks,
             RpcSearchKind::Albums,
@@ -391,7 +395,7 @@ impl SourceCatalog {
             }
             let Some(output) = self.search_kind(
                 auth,
-                &source.id,
+                source,
                 kind,
                 input,
                 config.clone(),
@@ -471,13 +475,14 @@ impl SourceCatalog {
     fn search_kind(
         &self,
         auth: &AuthContext,
-        plugin_id: &str,
+        source: &crate::plugins::registry::PluginInfo,
         kind: RpcSearchKind,
         input: serde_json::Value,
         config: Option<serde_json::Value>,
         abandoned: &std::sync::Arc<std::sync::atomic::AtomicBool>,
         failures: &mut Vec<SearchFailure>,
     ) -> Option<PluginSearchPage> {
+        let plugin_id = source.id.as_str();
         let output = match self.plugins.call_for_account_unless_abandoned(
             plugin_id,
             "source",
@@ -490,7 +495,7 @@ impl SourceCatalog {
             Ok(output) => output,
             Err(error) => {
                 if !unimplemented_operation(&error) {
-                    failures.push(call_failure(plugin_id, "plugin.search", error));
+                    failures.push(call_failure(source, "plugin.search", error));
                 }
                 return None;
             }
@@ -1052,7 +1057,26 @@ pub(crate) fn track_id(account_id: &str, plugin_id: &str, external_id: &str) -> 
     digest[..26].to_string()
 }
 
-pub(crate) fn call_failure(plugin_id: &str, code: &str, error: PluginCallError) -> SearchFailure {
+/// A source call that failed, as a list reports it beside what the other sources returned.
+/// The message is plain words that name the source by its manifest name, so every client
+/// can show it as it is (D163); the plugin's own words stay when it gave a reason.
+pub(crate) fn call_failure(
+    source: &crate::plugins::registry::PluginInfo,
+    code: &str,
+    error: PluginCallError,
+) -> SearchFailure {
+    let name = &source.name;
+    let message = match &error {
+        PluginCallError::Plugin { message, .. } => format!("{name} could not answer: {message}"),
+        PluginCallError::Timeout { .. } => format!("{name} did not answer in time."),
+        PluginCallError::Unavailable { .. } | PluginCallError::ProcessExited { .. } => {
+            format!("{name} is not running on this core right now.")
+        }
+        PluginCallError::Protocol { .. } => {
+            format!("{name} sent an answer this core cannot read.")
+        }
+        PluginCallError::CapabilityUnavailable { .. } => format!("{name} cannot do this."),
+    };
     let retryable = matches!(
         error,
         PluginCallError::Unavailable { .. }
@@ -1064,9 +1088,24 @@ pub(crate) fn call_failure(plugin_id: &str, code: &str, error: PluginCallError) 
             }
     );
     SearchFailure {
-        plugin_id: plugin_id.into(),
+        plugin_id: source.id.clone(),
         code: code.into(),
-        message: error.to_string(),
+        message,
         retryable,
     }
 }
+
+/// A source whose manifest requires configuration and that has none for this account on
+/// this core. A list reports it in plain words, without asking the source, so a client can
+/// say what is wrong rather than show the plugin's own refusal (D163).
+pub(crate) fn not_configured(source: &crate::plugins::registry::PluginInfo) -> SearchFailure {
+    SearchFailure {
+        plugin_id: source.id.clone(),
+        code: NOT_CONFIGURED.into(),
+        message: format!("{} isn't set up on this core.", source.name),
+        retryable: false,
+    }
+}
+
+/// The failure code of [`not_configured`].
+pub const NOT_CONFIGURED: &str = "plugin.notConfigured";
