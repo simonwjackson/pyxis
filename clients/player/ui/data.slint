@@ -30,6 +30,7 @@ export global Data {
 
     out property <Feed> stations-feed: self.fx ? { state: Load.ready } : Core.stations-feed;
     out property <[Station]> stations: self.fx ? Library.stations : Core.stations;
+    out property <[SourceFailure]> stations-failures: self.fx ? [] : Core.stations-failures;
 
     // The open album. Fixture mode reads its tracks by id.
     out property <Feed> album-feed: self.fx ? { state: Load.ready } : Core.album-feed;

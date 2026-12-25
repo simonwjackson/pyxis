@@ -10,7 +10,7 @@ import { AvailLabel } from "album.slint";
 import { Nav, Player } from "state.slint";
 import { Load } from "core.slint";
 import { Data } from "data.slint";
-import { FeedNote, Problem } from "feed.slint";
+import { FeedNote, SourceProblems } from "feed.slint";
 
 export component SearchBox inherits Rectangle {
     height: 48px;
@@ -264,11 +264,9 @@ export component SearchScreen inherits Rectangle {
             if root.asked && Data.search-failures.length > 0: VerticalLayout {
                 padding-left: root.pad;
                 padding-right: root.pad;
-                spacing: 8px;
-                for f in Data.search-failures: Problem {
+                SourceProblems {
                     max-width: 640px;
-                    text: f.message;
-                    retry: f.retryable;
+                    failures: Data.search-failures;
                     retried => { Data.search(Found.query); }
                 }
             }

@@ -125,23 +125,12 @@ pub fn results(hits: Vec<wire::Album>, provider: wire::Search, library: &[wire::
             Row::Song => songs[cover.index].id.to_string(),
         };
     }
-    let mut seen = HashSet::new();
     Results {
         feed: feed(albums.len() + artists.len() + songs.len()),
         albums: model(albums),
         artists: model(artists),
         songs: model(songs),
-        failures: model(
-            provider
-                .failures
-                .into_iter()
-                .filter(|f| seen.insert(f.plugin_id.clone()))
-                .map(|f| SourceFailure {
-                    source: f.plugin_id.into(),
-                    message: f.failure.message.into(),
-                    retryable: f.failure.retryable,
-                }),
-        ),
+        failures: super::source_failures(provider.failures),
         found: provider.tracks,
         art: covers,
     }

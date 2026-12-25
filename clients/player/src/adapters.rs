@@ -4,7 +4,9 @@ use chrono::{DateTime, NaiveDate};
 use slint::{ModelRc, SharedString, VecModel};
 use std::collections::HashMap;
 
+mod failures;
 mod search;
+pub use failures::{source_failures, stations};
 pub use search::{discography, results, song_album, source_album, Art, Row};
 
 pub fn model<T: Clone + 'static>(rows: impl IntoIterator<Item = T>) -> ModelRc<T> {

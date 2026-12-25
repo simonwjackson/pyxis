@@ -12,7 +12,7 @@ import { Mosaic, PlaylistView } from "playlist-parts.slint";
 import { CoreRow } from "firstrun.slint";
 import { Core, Load } from "core.slint";
 import { Data } from "data.slint";
-import { FeedNote } from "feed.slint";
+import { FeedNote, SourceProblems } from "feed.slint";
 import { SettingRow, SourceOrderList } from "settings.slint";
 
 component PageTitle inherits VerticalLayout {
@@ -41,7 +41,12 @@ export component StationsScreen inherits Rectangle {
             if Data.stations-feed.state != Load.ready: FeedNote {
                 feed: Data.stations-feed;
                 what: "stations";
-                empty-text: "No stations yet. Start one from an artist page.";
+                // While a source failed, "nothing yet" is not the answer.
+                empty-text: Data.stations-failures.length > 0 ? "" : "No stations yet. Start one from an artist page.";
+                retried => { Core.refresh(); }
+            }
+            if Data.stations-failures.length > 0: SourceProblems {
+                failures: Data.stations-failures;
                 retried => { Core.refresh(); }
             }
             if Data.stations-feed.state == Load.ready: Rectangle {

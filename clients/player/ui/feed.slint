@@ -4,6 +4,7 @@ import { Theme } from "tokens.slint";
 import { Icon } from "icons.slint";
 import { PillButton } from "components.slint";
 import { Feed, Load } from "core.slint";
+import { SourceFailure } from "types.slint";
 
 // What went wrong, in plain words, with an optional retry.
 export component Problem inherits Rectangle {
@@ -34,6 +35,19 @@ export component Problem inherits Rectangle {
             h: 36px;
             clicked => { root.retried(); }
         }
+    }
+}
+
+// One line per source that failed, beside whatever the other sources returned. Every
+// list that gathers several sources (search, stations) shows its failures through this.
+export component SourceProblems inherits VerticalLayout {
+    in property <[SourceFailure]> failures;
+    callback retried;
+    spacing: 8px;
+    for f in root.failures: Problem {
+        text: f.message;
+        retry: f.retryable;
+        retried => { root.retried(); }
     }
 }
 

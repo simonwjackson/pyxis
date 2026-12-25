@@ -1,4 +1,4 @@
-use crate::adapters::{failed, feed, message, model};
+use crate::adapters::{failed, feed, message};
 use crate::catalog::Catalog;
 use crate::core::{Client, Device, Error};
 use crate::{AppWindow, Connection, Core, Feed, Load, Player};
@@ -166,15 +166,14 @@ impl Bridge {
             session.post(move |app| {
                 let ui = app.global::<Core>();
                 ui.set_stations(Default::default());
+                ui.set_stations_failures(Default::default());
                 match stations {
-                    Ok(data) if data.stations.is_empty() && !data.failures.is_empty() => {
-                        ui.set_stations_feed(failed(Error::Rejected))
-                    }
-                    Ok(data) => {
-                        ui.set_stations_feed(feed(data.stations.len()));
-                        ui.set_stations(model(
-                            data.stations.into_iter().map(crate::adapters::station),
-                        ));
+                    // What came back, and a line per source that failed (D163).
+                    Ok(answer) => {
+                        let shown = crate::adapters::stations(answer);
+                        ui.set_stations_feed(shown.feed);
+                        ui.set_stations(shown.stations);
+                        ui.set_stations_failures(shown.failures);
                     }
                     Err(Error::NoSources) => ui.set_stations_feed(feed(0)),
                     Err(e) => ui.set_stations_feed(failed(e)),

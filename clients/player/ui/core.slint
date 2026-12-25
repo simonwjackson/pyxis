@@ -108,9 +108,11 @@ export global Core {
     in-out property <Feed> listens-feed: { state: Load.loading };
     in-out property <[Listen]> listens;
 
-    // Stations.
+    // Stations (source.station.list). As with search, each source that failed appears once
+    // in `stations-failures`; the stations the other sources returned still show.
     in-out property <Feed> stations-feed: { state: Load.loading };
     in-out property <[Station]> stations;
+    in-out property <[SourceFailure]> stations-failures;
 
     // Load every library model again (the retry on an error view).
     callback refresh();

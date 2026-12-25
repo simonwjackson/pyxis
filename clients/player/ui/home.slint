@@ -3,13 +3,13 @@ import { Theme } from "tokens.slint";
 import { Icon } from "icons.slint";
 import { Plan } from "plan.slint";
 import { AlbumCard, Cover, SectionHead, PillButton } from "components.slint";
-import { Album, Station } from "types.slint";
+import { Album, SourceFailure, Station } from "types.slint";
 import { Library } from "fixtures.slint";
 import { Nav, Player } from "state.slint";
 import { LibraryView } from "library.slint";
 import { Core, Feed, Load } from "core.slint";
 import { Data } from "data.slint";
-import { FeedNote } from "feed.slint";
+import { FeedNote, SourceProblems } from "feed.slint";
 
 // A horizontal row of album covers that scrolls; the cut-off cover at the edge shows more.
 component AlbumRow inherits Flickable {
@@ -180,6 +180,10 @@ component Section inherits VerticalLayout {
     in property <Feed> feed: { state: Load.ready };
     in property <string> what;
     in property <string> empty-text;
+    // Sources that failed: one line each, beside what the others returned. While any
+    // failed, "nothing yet" is not the answer, so the empty text stays hidden.
+    in property <[SourceFailure]> failures;
+    property <string> empty-note: root.failures.length > 0 ? "" : root.empty-text;
     property <bool> ready: root.feed.state == Load.ready;
     callback open;
     if !root.inline: VerticalLayout {
@@ -197,12 +201,18 @@ component Section inherits VerticalLayout {
             padding-right: root.pad;
             feed: root.feed;
             what: root.what;
-            empty-text: root.empty-text;
+            empty-text: root.empty-note;
             retried => { Core.refresh(); }
         }
         if root.ready && root.kind == "recent": RecentStrip { size: root.size; pad: root.pad; compact: false; }
         if root.ready && root.kind == "albums": AlbumRow { albums: root.albums; size: root.size; pad: root.pad; }
         if root.ready && root.kind == "stations": StationRow { pad: root.pad; w: root.station-w; }
+        if root.failures.length > 0: SourceProblems {
+            padding-left: root.pad;
+            padding-right: root.pad;
+            failures: root.failures;
+            retried => { Core.refresh(); }
+        }
     }
     if root.inline: HorizontalLayout {
         padding-left: root.pad;
@@ -215,17 +225,26 @@ component Section inherits VerticalLayout {
             openable: root.openable;
             open => { root.open(); }
         }
-        if !root.ready: FeedNote {
-            padding-right: root.pad;
+        // A row and its failure lines share the space beside the heading.
+        VerticalLayout {
             horizontal-stretch: 1;
-            feed: root.feed;
-            what: root.what;
-            empty-text: root.empty-text;
-            retried => { Core.refresh(); }
+            spacing: 8px;
+            if !root.ready: FeedNote {
+                padding-right: root.pad;
+                feed: root.feed;
+                what: root.what;
+                empty-text: root.empty-note;
+                retried => { Core.refresh(); }
+            }
+            if root.ready && root.kind == "recent": RecentStrip { size: root.size; pad: 0; compact: true; }
+            if root.ready && root.kind == "albums": AlbumRow { albums: root.albums; size: root.size; pad: 0; }
+            if root.ready && root.kind == "stations": StationRow { pad: 0; w: root.station-w; }
+            if root.failures.length > 0: SourceProblems {
+                padding-right: root.pad;
+                failures: root.failures;
+                retried => { Core.refresh(); }
+            }
         }
-        if root.ready && root.kind == "recent": RecentStrip { size: root.size; pad: 0; compact: true; }
-        if root.ready && root.kind == "albums": AlbumRow { albums: root.albums; size: root.size; pad: 0; }
-        if root.ready && root.kind == "stations": StationRow { pad: 0; w: root.station-w; }
     }
 }
 
@@ -270,6 +289,7 @@ export component HomeScreen inherits Rectangle {
                 inline: root.inline; pad: root.pad; size: root.size;
                 station-w: clamp(root.size * 1.9, 260px, 340px);
                 feed: Data.stations-feed; what: "stations";
+                failures: Data.stations-failures;
                 empty-text: "No stations yet. Start one from an artist page.";
                 open => { Nav.go("stations"); }
             }
