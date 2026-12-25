@@ -170,7 +170,7 @@ fn the_slint_row_draws_by_the_same_rule_and_settings_use_only_that_row() {
     );
     for gate in [
         "enabled: root.live;",
-        "if root.live && !root.editing: Icon { name: \"right\"",
+        "if root.live && !root.editing: Icon { name: root.open ? \"down\" : \"right\"",
     ] {
         assert!(row.contains(gate), "SettingRow lost `{gate}`");
     }
@@ -179,7 +179,7 @@ fn the_slint_row_draws_by_the_same_rule_and_settings_use_only_that_row() {
         .split("for s[i] in Data.settings:")
         .nth(1)
         .expect("settings list");
-    assert!(list.contains("SettingRow { setting: s; }"));
+    assert!(list.contains("SettingRow { setting: s; ordering <=> root.ordering; }"));
     assert!(
         !list.contains("TouchArea"),
         "a settings row drew its own tap target"
@@ -187,17 +187,42 @@ fn the_slint_row_draws_by_the_same_rule_and_settings_use_only_that_row() {
 }
 
 #[test]
-fn source_order_puts_saved_priority_first_and_a_tap_rotates_it() {
+fn source_order_puts_saved_priority_first() {
     let plugins = plugins();
     let order = source_order(&["pandora".into(), "gone".into()], &plugins);
     assert_eq!(order, ["pandora", "ytmusic"]);
-    assert_eq!(next_order(&order), ["ytmusic", "pandora"]);
-    assert_eq!(
-        order_names(&next_order(&order), &plugins),
-        "YouTube Music, Pandora"
-    );
+    assert_eq!(order_names(&order, &plugins), "Pandora, YouTube Music");
     assert_eq!(source_order(&[], &plugins), ["ytmusic", "pandora"]);
-    assert!(next_order(&[]).is_empty());
+}
+
+#[test]
+fn a_move_swaps_neighbours_and_stops_at_the_ends() {
+    let order = ["a", "b", "c"];
+    assert_eq!(moved(&order, 2, true).unwrap(), ["a", "c", "b"]);
+    assert_eq!(moved(&order, 0, false).unwrap(), ["b", "a", "c"]);
+    assert_eq!(moved(&order, 0, true), None);
+    assert_eq!(moved(&order, 2, false), None);
+    assert_eq!(moved(&order, 3, true), None);
+    assert_eq!(moved(&order, usize::MAX - 1, false), None);
+    assert_eq!(moved::<&str>(&[], 0, false), None);
+}
+
+#[test]
+fn moves_reach_every_order_of_four_sources() {
+    let mut reached = std::collections::HashSet::from([vec!['a', 'b', 'c', 'd']]);
+    let mut open: Vec<_> = reached.iter().cloned().collect();
+    while let Some(order) = open.pop() {
+        for from in 0..order.len() {
+            for up in [true, false] {
+                if let Some(next) = moved(&order, from, up) {
+                    if reached.insert(next.clone()) {
+                        open.push(next);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(reached.len(), 24);
 }
 
 #[test]

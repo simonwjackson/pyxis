@@ -52,6 +52,7 @@ export global More {
         { n: 5, title: "Uncomfortably Numb", artist: "American Football", duration: "4:39", avail: Avail.fetch, where: "YouTube Music", bookmarked: true },
     ];
 
+    out property <[string]> source-order: ["YouTube Music", "Pandora"];
     out property <[Setting]> settings: [
         { group: "Account", label: "Account", value: "default", icon: "person", available: true },
         { group: "Account", label: "Pair a new device", value: "Show a code", icon: "phone", available: true, action: "pair" },

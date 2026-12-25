@@ -121,13 +121,13 @@ async fn search_and_settings_probe() {
         Err(Error::Session(_))
     ));
 
-    // Source order: one tap moves the first source to the end; a stale revision is Changed.
+    // Source order: the first source moves down one place; a stale revision is Changed.
     let (now, plugins) = (
         client.account_settings().await.unwrap(),
         client.plugins().await.unwrap(),
     );
     let order = settings::source_order(&now.source_priority, &plugins);
-    let next = settings::next_order(&order);
+    let next = settings::moved(&order, 0, false).unwrap_or(order.clone());
     let saved = client
         .set_source_priority(now.revision, &next)
         .await

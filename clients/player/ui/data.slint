@@ -61,6 +61,8 @@ export global Data {
     out property <string> settings-message: self.fx ? "" : Core.settings-message;
     public function settings-action(a: string) { if (!self.fx && a != "") { Core.settings-action(a); } }
     public function settings-edit(a: string, text: string) { if (!self.fx && a != "") { Core.settings-edit(a, text); } }
+    out property <[string]> source-order: self.fx ? More.source-order : Core.source-order;
+    public function move-source(i: int, up: bool) { if (!self.fx) { Core.move-source(i, up); } }
     public function set-volume(v: float) { if (!self.fx) { Core.set-volume(v); } }
 
     // A remote command is in flight: repeat commands (play, pause, volume) wait.

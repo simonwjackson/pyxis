@@ -13,7 +13,7 @@ import { CoreRow } from "firstrun.slint";
 import { Core, Load } from "core.slint";
 import { Data } from "data.slint";
 import { FeedNote } from "feed.slint";
-import { SettingRow } from "settings.slint";
+import { SettingRow, SourceOrderList } from "settings.slint";
 
 component PageTitle inherits VerticalLayout {
     in property <string> title;
@@ -267,6 +267,8 @@ export component SettingsScreen inherits Rectangle {
     in property <length> cw;
     in property <length> ch;
     property <length> pad: Plan.pad(root.cw);
+    // The source order list is open.
+    in-out property <bool> ordering;
     Flickable {
         content-height: col.preferred-height;
         col := VerticalLayout {
@@ -324,7 +326,8 @@ export component SettingsScreen inherits Rectangle {
                     height: 44px;
                     vertical-alignment: bottom;
                 }
-                SettingRow { setting: s; }
+                SettingRow { setting: s; ordering <=> root.ordering; }
+                if root.ordering && s.action == "source-order": SourceOrderList { }
             }
         }
     }

@@ -123,6 +123,10 @@ export global Core {
     callback settings-action(string);
     // A row edited in place (action "rename": this device's name) was saved with this text.
     callback settings-edit(string /* action */, string /* text */);
+    // The source names in equal-quality order, for the list under that row. move-source
+    // moves the one at `index` a place up or down; Rust answers by refilling the list.
+    in-out property <[string]> source-order;
+    callback move-source(int /* index */, bool /* up */);
 
     // The Library grid's on-screen range of `albums` (first index, count), plus one row
     // above and below. Called on scroll, resize and new data, only when the range moves.

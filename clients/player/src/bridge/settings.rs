@@ -17,9 +17,10 @@ mod pending;
 
 type Answer<T> = Result<T, Error>;
 
-/// Every action a row can carry. A tap hands it to `Core.settings-action`, except
-/// `rename`, which edits in place and arrives through `Core.settings-edit`.
-pub(super) const ACTIONS: [&str; 3] = ["pair", "source-order", "rename"];
+/// Every action a row can carry. A tap hands it to `Core.settings-action`, except two
+/// that open in place: `rename` arrives through `Core.settings-edit`, and `source-order`
+/// opens the list whose arrows call `Core.move-source`.
+pub(super) const ACTIONS: [&str; 3] = ["pair", pending::SOURCE_ORDER, "rename"];
 
 /// What the core said about the account, its sources and its speakers.
 pub(super) struct Facts {
@@ -123,13 +124,16 @@ pub(super) fn source_order(priority: &[String], plugins: &[wire::Plugin]) -> Vec
     order
 }
 
-/// The order after one tap on "Source order": the first source moves to the end.
-pub(super) fn next_order(order: &[String]) -> Vec<String> {
-    let mut next = order.to_vec();
-    if !next.is_empty() {
-        next.rotate_left(1);
+/// `order` with the item at `from` moved one place, up or down. `None` when there is no
+/// such item or no place to go. Neighbour moves reach every order.
+pub(super) fn moved<T: Clone>(order: &[T], from: usize, up: bool) -> Option<Vec<T>> {
+    let to = if up { from.checked_sub(1)? } else { from + 1 };
+    if from.max(to) >= order.len() {
+        return None;
     }
-    next
+    let mut next = order.to_vec();
+    next.swap(from, to);
+    Some(next)
 }
 
 pub(super) fn order_names(order: &[String], plugins: &[wire::Plugin]) -> String {
@@ -163,7 +167,7 @@ fn sources(rows: &mut Vec<Setting>, facts: &Facts) {
             match order.len() {
                 0 => info("Sources", label, "No sources", "sort"),
                 1 => info("Sources", label, &value, "sort"),
-                _ => act("Sources", label, &value, "sort", "source-order"),
+                _ => act("Sources", label, &value, "sort", pending::SOURCE_ORDER),
             }
         }
         Err(e) => unbacked("Sources", label, message(*e), "sort"),
@@ -227,7 +231,9 @@ pub(super) fn rows(facts: &Facts, device: &str) -> Vec<Setting> {
 pub(super) fn clear(ui: &Core<'_>) {
     ui.on_settings_action(|_| {});
     ui.on_settings_edit(|_, _| {});
+    ui.on_move_source(|_, _| {});
     ui.set_settings(Default::default());
+    ui.set_source_order(Default::default());
     ui.set_settings_message("".into());
 }
 
@@ -236,15 +242,22 @@ pub(super) fn install(bridge: &Bridge, app: &AppWindow, client: Client) {
     clear(&ui);
     let edits: pending::Shared =
         Arc::new(Mutex::new(pending::Edits::new(client.device_name.clone())));
-    let (view, rpc, state) = (bridge.clone(), client.clone(), edits.clone());
+    // Saves run one at a time, in the order they were made.
+    let turns = actions::Turns::default();
+    let (view, rpc) = (bridge.clone(), client.clone());
     ui.on_settings_action(move |action| match action.as_str() {
         "pair" => view.pair(rpc.clone()),
-        "source-order" => view.reorder(rpc.clone(), state.clone()),
         other => tracing::warn!(action = other, "unknown settings action"),
     });
-    let (view, rpc, state) = (bridge.clone(), client.clone(), edits.clone());
+    let save = actions::Save::new(bridge, &client, &edits, &turns);
+    ui.on_move_source(move |from, up| {
+        if let Ok(from) = usize::try_from(from) {
+            save.clone().move_source(from, up);
+        }
+    });
+    let save = actions::Save::new(bridge, &client, &edits, &turns);
     ui.on_settings_edit(move |action, text| match action.as_str() {
-        "rename" => view.rename(rpc.clone(), state.clone(), text.to_string()),
+        "rename" => save.clone().rename(text.to_string()),
         other => tracing::warn!(action = other, "unknown settings edit"),
     });
     bridge.reload(client.clone(), edits.clone());
@@ -261,20 +274,28 @@ pub(super) fn install(bridge: &Bridge, app: &AppWindow, client: Client) {
 
 impl Bridge {
     /// Read the facts again and redraw the rows, keeping the values of saves in flight.
+    /// A save that begins or ends meanwhile makes this read stale; its end reads again.
     fn reload(&self, client: Client, edits: pending::Shared) {
         let view = self.clone();
+        let epoch = edits.lock().unwrap().epoch();
         self.runtime.spawn(async move {
             let facts = Facts::read(&client).await;
             view.post(move |app| {
                 let mut state = edits.lock().unwrap();
-                if let (Ok(plugins), Ok(priority)) = (&facts.plugins, &facts.priority) {
-                    state.order = source_order(priority, plugins)
-                        .into_iter()
-                        .map(|id| (id.clone(), order_names(&[id], plugins)))
-                        .collect();
+                if state.epoch() != epoch {
+                    return;
                 }
-                let rows = state.overlay(rows(&facts, &state.name));
-                app.global::<Core>().set_settings(model(rows));
+                if let (Ok(plugins), Ok(priority)) = (&facts.plugins, &facts.priority) {
+                    state.read(
+                        source_order(priority, plugins)
+                            .into_iter()
+                            .map(|id| (id.clone(), order_names(&[id], plugins)))
+                            .collect(),
+                    );
+                }
+                let ui = app.global::<Core>();
+                ui.set_settings(model(state.overlay(rows(&facts, &state.name))));
+                actions::draw_order(&ui, &state);
             });
         });
     }

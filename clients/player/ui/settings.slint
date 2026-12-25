@@ -1,8 +1,10 @@
 // One Settings row. Whether a row looks tappable follows from its action alone: a row
 // with no action draws no chevron, no hover and no press, whatever it shows. `rename`
-// edits the value in place; any other action is a tap handed to Data.settings-action.
+// edits the value in place and `source-order` opens SourceOrderList under the row; any
+// other action is a tap handed to Data.settings-action.
 import { Theme } from "tokens.slint";
 import { Icon } from "icons.slint";
+import { IconButton } from "components.slint";
 import { Plan } from "plan.slint";
 import { Setting } from "types.slint";
 import { Data } from "data.slint";
@@ -16,6 +18,9 @@ export component SettingRow inherits Rectangle {
     in property <Setting> setting;
     property <bool> live: SettingLook.interactive(root.setting);
     property <bool> editing: false;
+    // The page's open source order list; only the source order row reads it.
+    in-out property <bool> ordering;
+    property <bool> open: root.ordering && root.setting.action == "source-order";
     height: 56px;
     max-width: 720px;
     border-radius: Theme.r-card;
@@ -29,11 +34,16 @@ export component SettingRow inherits Rectangle {
             if (root.setting.action == "rename") {
                 // A tap while editing cancels; Enter in the field saves.
                 root.editing = !root.editing;
+            } else if (root.setting.action == "source-order") {
+                root.ordering = !root.ordering;
             } else {
                 Data.settings-action(root.setting.action);
             }
         }
     }
+    // The label's full width, measured outside the layout: a text's own minimum cannot
+    // follow its own preferred width.
+    label-size := Text { visible: false; width: 0; text: root.setting.label; font-size: Theme.t-md; }
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
@@ -45,9 +55,13 @@ export component SettingRow inherits Rectangle {
             color: Theme.bone;
             vertical-alignment: center;
             horizontal-stretch: root.editing ? 0 : 1;
+            // A long value never squeezes the label to a stub; 112px still leaves a value
+            // some room on a 320px window.
+            min-width: min(label-size.preferred-width, 112px);
             overflow: elide;
         }
-        if !root.editing: Text {
+        // The open list shows the order itself.
+        if !root.editing && !root.open: Text {
             text: root.setting.value;
             font-size: Theme.t-sm;
             color: Theme.ash;
@@ -68,6 +82,37 @@ export component SettingRow inherits Rectangle {
             }
         }
         if root.editing: Icon { name: "close"; size: 18px; color: Theme.ash; }
-        if root.live && !root.editing: Icon { name: "right"; size: 18px; color: Theme.smoke; }
+        if root.live && !root.editing: Icon { name: root.open ? "down" : "right"; size: 18px; color: Theme.smoke; }
+    }
+}
+
+// The sources in their order, first choice on top. The arrows move one a place up or down.
+export component SourceOrderList inherits VerticalLayout {
+    max-width: 720px;
+    for name[i] in Data.source-order: HorizontalLayout {
+        height: 48px;
+        // Names line up with the row's label (its padding, icon and gap).
+        padding-left: 44px;
+        spacing: 8px;
+        Text {
+            text: (i + 1) + ". " + name;
+            font-size: Theme.t-md;
+            color: Theme.bone;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: "up";
+            enabled: i > 0;
+            clicked => { Data.move-source(i, true); }
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: "down";
+            enabled: i < Data.source-order.length - 1;
+            clicked => { Data.move-source(i, false); }
+        }
     }
 }
