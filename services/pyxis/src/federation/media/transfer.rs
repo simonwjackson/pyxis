@@ -174,59 +174,76 @@ pub(crate) async fn pass<D: Dialer>(
             .await;
             continue;
         }
-        for peer in &want.sources {
-            if mirror.skipped(peer, &version, engine.config.interval * BACK_OFF_INTERVALS) {
-                continue;
+        let got = from_holders(engine, dialer, account, local, &want, budget).await;
+        budget = budget.saturating_sub(got);
+    }
+    Ok(())
+}
+
+/// Ask the holders of one wanted version in order until one completes or pauses the
+/// transfer. Returns the bytes taken from the turn's budget.
+async fn from_holders<D: Dialer>(
+    engine: &Arc<Engine>,
+    dialer: &D,
+    account: AccountKey,
+    local: &str,
+    want: &Want,
+    budget: u64,
+) -> u64 {
+    let Some(mirror) = engine.mirror() else {
+        return 0;
+    };
+    let version = &want.offer.manifest.version;
+    for peer in &want.sources {
+        if mirror.skipped(peer, version, engine.config.interval * BACK_OFF_INTERVALS) {
+            continue;
+        }
+        match fetch(
+            engine,
+            dialer,
+            *peer,
+            account,
+            &want.offer,
+            &want.partial,
+            budget,
+        )
+        .await
+        {
+            Ok(Fetched::Complete { got, source }) => {
+                finish(
+                    dialer,
+                    engine,
+                    account,
+                    local,
+                    want.offer.clone(),
+                    want.partial.clone(),
+                    source,
+                )
+                .await;
+                return got;
             }
-            match fetch(
-                engine,
-                dialer,
-                *peer,
-                account,
-                &want.offer,
-                &want.partial,
-                budget,
-            )
-            .await
-            {
-                Ok(Fetched::Complete { got, source }) => {
-                    budget = budget.saturating_sub(got);
-                    finish(
-                        dialer,
-                        engine,
-                        account,
-                        local,
-                        want.offer.clone(),
-                        want.partial.clone(),
-                        source,
-                    )
-                    .await;
-                    break;
+            Ok(Fetched::Paused { got }) => {
+                if got > 0 {
+                    return got;
                 }
-                Ok(Fetched::Paused { got }) => {
-                    budget = budget.saturating_sub(got);
-                    if got > 0 {
-                        break;
-                    }
-                }
-                Ok(Fetched::Refused(reason)) => {
-                    mirror.note_unavailable(*peer, &version);
-                    tracing::debug!(%peer, %reason, "media holder refused");
-                }
-                Ok(Fetched::Rejected(reason)) => mirror.reject(*peer, &version, reason),
-                Ok(Fetched::NoSpace) => {
-                    tracing::warn!(%version, "the disk filled during a copy; partial discarded");
-                    mirror.note_no_space();
-                    break;
-                }
-                Err(error) => {
-                    tracing::debug!(%peer, %error, "media holder unreachable");
-                    mirror.back_off(*peer);
-                }
+            }
+            Ok(Fetched::Refused(reason)) => {
+                mirror.note_unavailable(*peer, version);
+                tracing::debug!(%peer, %reason, "media holder refused");
+            }
+            Ok(Fetched::Rejected(reason)) => mirror.reject(*peer, version, reason),
+            Ok(Fetched::NoSpace) => {
+                tracing::warn!(%version, "the disk filled during a copy; partial discarded");
+                mirror.note_no_space();
+                return 0;
+            }
+            Err(error) => {
+                tracing::debug!(%peer, %error, "media holder unreachable");
+                mirror.back_off(*peer);
             }
         }
     }
-    Ok(())
+    0
 }
 
 /// Verify, check again and publish one completed transfer.

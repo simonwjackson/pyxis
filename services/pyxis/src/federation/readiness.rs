@@ -261,6 +261,15 @@ fn summary(
             "blocker: {conflicts_only_here} conflict(s) with records only this core holds"
         ));
     }
+    consequence_lines(&mut out, sessions, consequences);
+    if out.is_empty() {
+        out.push("nothing blocks a switch-off and nothing stays behind".into());
+    }
+    out
+}
+
+/// The summary's consequence lines: what a switch-off costs although nothing is lost.
+fn consequence_lines(out: &mut Vec<String>, sessions: &Settlement, consequences: &Value) {
     let tracks = &consequences["tracks"];
     let n = |reason: &str, field: &str| tracks[reason][field].as_u64().unwrap_or(0);
     if n("excludedByPermission", "count") > 0 {
@@ -335,8 +344,4 @@ fn summary(
     if here > 0 {
         out.push(format!("consequence: {here} conflict listing(s) exist only on this core; their records stay on the peers"));
     }
-    if out.is_empty() {
-        out.push("nothing blocks a switch-off and nothing stays behind".into());
-    }
-    out
 }

@@ -80,150 +80,84 @@ use crate::stations::{StationCreateOutcome, StationListOutcome, StationNextOutco
 
 pub fn dispatch(state: &AppState, request: RpcRequest, auth: Option<AuthContext>) -> RpcResponse {
     match request {
-        RpcRequest::SystemStatusGet(request) => account::system_status_get(state, auth, request),
-        RpcRequest::SystemIdentityProve(request) => cores::prove(state, request),
-        RpcRequest::AuthDeviceClaim(request) => account::auth_device_claim(state, auth, request),
-        RpcRequest::AuthDevicePair(request) => account::auth_device_pair(state, auth, request),
-        RpcRequest::AuthPairingCreate(request) => {
-            account::auth_pairing_create(state, auth, request)
+        RpcRequest::SystemStatusGet(r) => account::system_status_get(state, auth, r),
+        RpcRequest::SystemIdentityProve(r) => cores::prove(state, r),
+        RpcRequest::AuthDeviceClaim(r) => account::auth_device_claim(state, auth, r),
+        RpcRequest::AuthDevicePair(r) => account::auth_device_pair(state, auth, r),
+        RpcRequest::AuthPairingCreate(r) => account::auth_pairing_create(state, auth, r),
+        RpcRequest::AuthTokenCreate(r) => account::auth_token_create(state, auth, r),
+        RpcRequest::AuthTokenRevoke(r) => account::auth_token_revoke(state, auth, r),
+        RpcRequest::AccountConflictsList(r) => account::account_conflicts_list(state, auth, r),
+        RpcRequest::AccountCoresList(r) => cores::list(state, auth, r),
+        RpcRequest::AccountConflictResolve(r) => account::account_conflict_resolve(state, auth, r),
+        RpcRequest::LibraryAlbumsSnapshot(r) => library::library_albums_snapshot(state, auth, r),
+        RpcRequest::AuthDeviceContinue(r) => account::auth_device_continue(state, auth, r),
+        RpcRequest::AuthDeviceRevoke(r) => account::auth_device_revoke(state, auth, r),
+        RpcRequest::AuthDeviceRename(r) => account::auth_device_rename(state, auth, r),
+        RpcRequest::AccountSettingsGet(r) => account::account_settings_get(state, auth, r),
+        RpcRequest::AccountSettingsSet(r) => account::account_settings_set(state, auth, r),
+        RpcRequest::AccountList(r) => account::account_list(state, auth, r),
+        RpcRequest::AccountCreate(r) => account::account_create(state, auth, r),
+        RpcRequest::PluginList(r) => plugin::plugin_list(state, auth, r),
+        RpcRequest::OutputTargetsList(r) => output::output_targets_list(state, auth, r),
+        RpcRequest::OutputSessionCreate(r) => output::output_session_create(state, auth, r),
+        RpcRequest::OutputGroupSet(r) => output::output_group_set(state, auth, r),
+        RpcRequest::SessionCreate(r) => session::session_create(state, auth, r),
+        RpcRequest::SessionRetire(r) => session::session_retire(state, auth, r),
+        RpcRequest::SessionList(r) => session::session_list(state, auth, r),
+        RpcRequest::SessionStateGet(r) => session::session_state_get(state, auth, r),
+        RpcRequest::SessionCommandRun(r) => session::session_command_run(state, auth, r),
+        RpcRequest::SessionCommandSend(r) => session::session_command_send(state, auth, r),
+        RpcRequest::SessionHandoffCancel(r) => session::session_handoff_cancel(state, auth, r),
+        RpcRequest::SessionContinue(r) => session::session_continue(state, auth, r),
+        RpcRequest::SessionPeersList(r) => session::session_peers_list(state, auth, r),
+        RpcRequest::SessionStrandedList(r) => session::session_stranded_list(state, auth, r),
+        RpcRequest::SessionStrandedContinue(r) => {
+            session::session_stranded_continue(state, auth, r)
         }
-        RpcRequest::AuthTokenCreate(request) => account::auth_token_create(state, auth, request),
-        RpcRequest::AuthTokenRevoke(request) => account::auth_token_revoke(state, auth, request),
-        RpcRequest::AccountConflictsList(request) => {
-            account::account_conflicts_list(state, auth, request)
-        }
-        RpcRequest::AccountCoresList(request) => cores::list(state, auth, request),
-        RpcRequest::AccountConflictResolve(request) => {
-            account::account_conflict_resolve(state, auth, request)
-        }
-        RpcRequest::LibraryAlbumsSnapshot(request) => {
-            library::library_albums_snapshot(state, auth, request)
-        }
-        RpcRequest::AuthDeviceContinue(request) => {
-            account::auth_device_continue(state, auth, request)
-        }
-        RpcRequest::AuthDeviceRevoke(request) => account::auth_device_revoke(state, auth, request),
-        RpcRequest::AuthDeviceRename(request) => account::auth_device_rename(state, auth, request),
-        RpcRequest::AccountSettingsGet(request) => {
-            account::account_settings_get(state, auth, request)
-        }
-        RpcRequest::AccountSettingsSet(request) => {
-            account::account_settings_set(state, auth, request)
-        }
-        RpcRequest::AccountList(request) => account::account_list(state, auth, request),
-        RpcRequest::AccountCreate(request) => account::account_create(state, auth, request),
-        RpcRequest::PluginList(request) => plugin::plugin_list(state, auth, request),
-        RpcRequest::OutputTargetsList(request) => output::output_targets_list(state, auth, request),
-        RpcRequest::OutputSessionCreate(request) => {
-            output::output_session_create(state, auth, request)
-        }
-        RpcRequest::OutputGroupSet(request) => output::output_group_set(state, auth, request),
-        RpcRequest::SessionCreate(request) => session::session_create(state, auth, request),
-        RpcRequest::SessionRetire(request) => session::session_retire(state, auth, request),
-        RpcRequest::SessionList(request) => session::session_list(state, auth, request),
-        RpcRequest::SessionStateGet(request) => session::session_state_get(state, auth, request),
-        RpcRequest::SessionCommandRun(request) => {
-            session::session_command_run(state, auth, request)
-        }
-        RpcRequest::SessionCommandSend(request) => {
-            session::session_command_send(state, auth, request)
-        }
-        RpcRequest::SessionHandoffCancel(request) => {
-            session::session_handoff_cancel(state, auth, request)
-        }
-        RpcRequest::SessionContinue(request) => session::session_continue(state, auth, request),
-        RpcRequest::SessionPeersList(request) => session::session_peers_list(state, auth, request),
-        RpcRequest::SessionStrandedList(request) => {
-            session::session_stranded_list(state, auth, request)
-        }
-        RpcRequest::SessionStrandedContinue(request) => {
-            session::session_stranded_continue(state, auth, request)
-        }
-        RpcRequest::SessionHandoff(request) => session::session_handoff(state, auth, request),
-        RpcRequest::SourceArtistDiscography(request) => {
-            source::source_artist_discography(state, auth, request)
-        }
-        RpcRequest::SourcePlaylistTracks(request) => {
-            source::source_playlist_tracks(state, auth, request)
-        }
-        RpcRequest::SourceTrackRelated(request) => {
-            source::source_track_related(state, auth, request)
-        }
-        RpcRequest::SourceTrackDetails(request) => {
-            source::source_track_details(state, auth, request)
-        }
-        RpcRequest::SourceTrackLyrics(request) => source::source_track_lyrics(state, auth, request),
-        RpcRequest::SourceTrackCredits(request) => {
-            source::source_track_credits(state, auth, request)
-        }
-        RpcRequest::SourceSearchSuggest(request) => {
-            source::source_search_suggest(state, auth, request)
-        }
-        RpcRequest::SourceSearchRun(request) => source::source_search_run(state, auth, request),
-        RpcRequest::LibraryAlbumAdd(request) => library::library_album_add(state, auth, request),
+        RpcRequest::SessionHandoff(r) => session::session_handoff(state, auth, r),
+        RpcRequest::SourceArtistDiscography(r) => source::source_artist_discography(state, auth, r),
+        RpcRequest::SourcePlaylistTracks(r) => source::source_playlist_tracks(state, auth, r),
+        RpcRequest::SourceTrackRelated(r) => source::source_track_related(state, auth, r),
+        RpcRequest::SourceTrackDetails(r) => source::source_track_details(state, auth, r),
+        RpcRequest::SourceTrackLyrics(r) => source::source_track_lyrics(state, auth, r),
+        RpcRequest::SourceTrackCredits(r) => source::source_track_credits(state, auth, r),
+        RpcRequest::SourceSearchSuggest(r) => source::source_search_suggest(state, auth, r),
+        RpcRequest::SourceSearchRun(r) => source::source_search_run(state, auth, r),
+        RpcRequest::LibraryAlbumAdd(r) => library::library_album_add(state, auth, r),
         // --- library.tracks.get (U40) ---
-        RpcRequest::LibraryTracksGet(request) => library::library_tracks_get(state, auth, request),
+        RpcRequest::LibraryTracksGet(r) => library::library_tracks_get(state, auth, r),
         // --- library.albums.query (U41) ---
-        RpcRequest::LibraryAlbumsQuery(request) => {
-            library::library_albums_query(state, auth, request)
-        }
+        RpcRequest::LibraryAlbumsQuery(r) => library::library_albums_query(state, auth, r),
         // --- Shelves (U43) ---
-        RpcRequest::LibraryShelfSave(request) => library::library_shelf_save(state, auth, request),
-        RpcRequest::LibraryShelfRemove(request) => {
-            library::library_shelf_remove(state, auth, request)
+        RpcRequest::LibraryShelfSave(r) => library::library_shelf_save(state, auth, r),
+        RpcRequest::LibraryShelfRemove(r) => library::library_shelf_remove(state, auth, r),
+        RpcRequest::LibraryShelvesList(r) => library::library_shelves_list(state, auth, r),
+        RpcRequest::LibraryShelfAlbumsList(r) => library::library_shelf_albums_list(state, auth, r),
+        RpcRequest::LibraryAlbumsList(r) => library::library_albums_list(state, auth, r),
+        RpcRequest::LibraryAlbumCommandRun(r) => library::library_album_command_run(state, auth, r),
+        RpcRequest::LibraryBookmarksList(r) => library::library_bookmarks_list(state, auth, r),
+        RpcRequest::LibraryBookmarkCommandRun(r) => {
+            library::library_bookmark_command_run(state, auth, r)
         }
-        RpcRequest::LibraryShelvesList(request) => {
-            library::library_shelves_list(state, auth, request)
+        RpcRequest::LibraryPlaylistTracksAdd(r) => {
+            library::library_playlist_tracks_add(state, auth, r)
         }
-        RpcRequest::LibraryShelfAlbumsList(request) => {
-            library::library_shelf_albums_list(state, auth, request)
-        }
-        RpcRequest::LibraryAlbumsList(request) => {
-            library::library_albums_list(state, auth, request)
-        }
-        RpcRequest::LibraryAlbumCommandRun(request) => {
-            library::library_album_command_run(state, auth, request)
-        }
-        RpcRequest::LibraryBookmarksList(request) => {
-            library::library_bookmarks_list(state, auth, request)
-        }
-        RpcRequest::LibraryBookmarkCommandRun(request) => {
-            library::library_bookmark_command_run(state, auth, request)
-        }
-        RpcRequest::LibraryPlaylistTracksAdd(request) => {
-            library::library_playlist_tracks_add(state, auth, request)
-        }
-        RpcRequest::LibraryPlaylistCreate(request) => {
-            library::library_playlist_create(state, auth, request)
-        }
-        RpcRequest::LibraryPlaylistsList(request) => {
-            library::library_playlists_list(state, auth, request)
-        }
-        RpcRequest::ListenEventsAppend(request) => {
-            listen::listen_events_append(state, auth, request)
-        }
-        RpcRequest::ListenJournalList(request) => listen::listen_journal_list(state, auth, request),
-        RpcRequest::ListenHistoryList(request) => listen::listen_history_list(state, auth, request),
-        RpcRequest::MatchingEvaluate(request) => matching::matching_evaluate(state, auth, request),
-        RpcRequest::MatchingOverrideSet(request) => {
-            matching::matching_override_set(state, auth, request)
-        }
-        RpcRequest::MatchingOverrideRemove(request) => {
-            matching::matching_override_remove(state, auth, request)
-        }
-        RpcRequest::PluginConfigSet(request) => plugin::plugin_config_set(state, auth, request),
-        RpcRequest::PluginConfigRemove(request) => {
-            plugin::plugin_config_remove(state, auth, request)
-        }
-        RpcRequest::SourceAlbumSearch(request) => source::source_album_search(state, auth, request),
-        RpcRequest::SourceAlbumGet(request) => source::source_album_get(state, auth, request),
-        RpcRequest::SourceStationList(request) => source::source_station_list(state, auth, request),
-        RpcRequest::SourceStationSearch(request) => {
-            source::source_station_search(state, auth, request)
-        }
-        RpcRequest::SourceStationCreate(request) => {
-            source::source_station_create(state, auth, request)
-        }
-        RpcRequest::SourceStationNext(request) => source::source_station_next(state, auth, request),
+        RpcRequest::LibraryPlaylistCreate(r) => library::library_playlist_create(state, auth, r),
+        RpcRequest::LibraryPlaylistsList(r) => library::library_playlists_list(state, auth, r),
+        RpcRequest::ListenEventsAppend(r) => listen::listen_events_append(state, auth, r),
+        RpcRequest::ListenJournalList(r) => listen::listen_journal_list(state, auth, r),
+        RpcRequest::ListenHistoryList(r) => listen::listen_history_list(state, auth, r),
+        RpcRequest::MatchingEvaluate(r) => matching::matching_evaluate(state, auth, r),
+        RpcRequest::MatchingOverrideSet(r) => matching::matching_override_set(state, auth, r),
+        RpcRequest::MatchingOverrideRemove(r) => matching::matching_override_remove(state, auth, r),
+        RpcRequest::PluginConfigSet(r) => plugin::plugin_config_set(state, auth, r),
+        RpcRequest::PluginConfigRemove(r) => plugin::plugin_config_remove(state, auth, r),
+        RpcRequest::SourceAlbumSearch(r) => source::source_album_search(state, auth, r),
+        RpcRequest::SourceAlbumGet(r) => source::source_album_get(state, auth, r),
+        RpcRequest::SourceStationList(r) => source::source_station_list(state, auth, r),
+        RpcRequest::SourceStationSearch(r) => source::source_station_search(state, auth, r),
+        RpcRequest::SourceStationCreate(r) => source::source_station_create(state, auth, r),
+        RpcRequest::SourceStationNext(r) => source::source_station_next(state, auth, r),
     }
 }
