@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod app_id_tests;
 mod inhibit;
+pub mod insets;
 mod mpris;
 
 /// The desktop id the player is installed under (Flatpak app-id, desktop file, AppStream id).

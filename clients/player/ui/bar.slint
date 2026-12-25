@@ -189,6 +189,8 @@ export component NowPlayingBar inherits Rectangle {
     in property <bool> short: false;
     // One surface, the same as the phone dock: the panel with the album's tint mixed in.
     background: Player.active ? Theme.panel.mix(Player.album.tint, 0.88) : Theme.panel;
+    // It runs on under the bar, through the strip the shell covers.
+    Rectangle { y: root.height; height: Plan.bottom-inset; background: root.background; }
     Rectangle { y: 0; height: 1px; background: Theme.line; }
 
     // Full: every group inline.

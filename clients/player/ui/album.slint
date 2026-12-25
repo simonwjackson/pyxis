@@ -271,7 +271,7 @@ export component AlbumScreen inherits Rectangle {
         col := VerticalLayout {
             padding-left: root.pad;
             padding-right: root.pad;
-            padding-top: root.short ? 12px : Plan.top-inset + (root.cw < 600px ? Theme.s4 : Theme.s5);
+            padding-top: root.short ? 12px : root.cw < 600px ? Theme.s4 : Theme.s5;
             padding-bottom: 40px;
             spacing: 0;
             head := VerticalLayout {
@@ -353,10 +353,9 @@ export component AlbumScreen inherits Rectangle {
     // Once the header scrolls away, its title and Play stay on the surface.
     if -flick.content-y > root.header-h - 40px: Rectangle {
         y: 0;
-        height: 60px + Plan.top-inset;
+        height: 60px;
         background: root.album.tint.mix(Theme.canvas, 0.18);
         HorizontalLayout {
-            padding-top: Plan.top-inset;
             padding-left: root.pad;
             padding-right: root.pad;
             spacing: 12px;

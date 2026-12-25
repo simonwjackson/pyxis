@@ -138,7 +138,6 @@ component Tab inherits Rectangle {
 export component Dock inherits Rectangle {
     in property <length> mini-h;
     in property <length> tabs-h;
-    in property <length> inset-bottom;
     in property <bool> show-mini: true;
     property <color> tint: Player.active ? Player.album.tint : Theme.panel;
     // A neutral panel; the album's light only behind the mini-player, and a hairline

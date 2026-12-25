@@ -332,12 +332,10 @@ component TopRow inherits HorizontalLayout {
 export component NowPlayingScreen inherits Rectangle {
     in property <length> cw;
     in property <length> ch;
-    in property <length> inset-top;
-    in property <length> inset-bottom;
     property <length> pad: Plan.pad(root.cw);
     property <bool> wide: root.cw >= 900px;
     property <length> cover: root.wide
-        ? min(root.ch - 300px, root.cw * 0.42, 560px)
+        ? min(root.ch - Plan.bottom-inset - 300px, root.cw * 0.42, 560px)
         : min(root.cw - 2 * root.pad, root.ch * 0.46, 440px);
     background: Theme.canvas;
 
@@ -352,11 +350,11 @@ export component NowPlayingScreen inherits Rectangle {
     Rectangle { background: @linear-gradient(180deg, transparent 60%, Theme.canvas 100%); }
 
     if root.wide: VerticalLayout {
-        TopRow { pad: root.pad; height: 64px + root.inset-top; padding-top: root.inset-top; }
+        TopRow { pad: root.pad; height: 64px; }
         HorizontalLayout {
             padding-left: root.pad;
             padding-right: root.pad;
-            padding-bottom: 24px;
+            padding-bottom: 24px + Plan.bottom-inset;
             spacing: max(32px, root.cw * 0.05);
             VerticalLayout {
                 alignment: center;
@@ -388,14 +386,14 @@ export component NowPlayingScreen inherits Rectangle {
     }
 
     if !root.wide: VerticalLayout {
-        TopRow { pad: root.pad; height: 56px + root.inset-top; padding-top: root.inset-top; }
+        TopRow { pad: root.pad; height: 56px; }
         Flickable {
             content-height: ncol.preferred-height;
             ncol := VerticalLayout {
                 padding-left: root.pad;
                 padding-right: root.pad;
                 padding-top: 8px;
-                padding-bottom: 32px + root.inset-bottom;
+                padding-bottom: 32px + Plan.bottom-inset;
                 spacing: 24px;
                 HorizontalLayout {
                     alignment: center;

@@ -63,6 +63,7 @@ export component AppWindow inherits Window {
     in-out property <bool> session-busy <=> Core.session-busy;
     in-out property <[Setting]> settings <=> Core.settings;
     in-out property <string> settings-message <=> Core.settings-message;
+    in-out property <length> bottom-inset <=> Plan.bottom-inset;
 
     property <NavMode> nav: Plan.nav(self.width, self.height);
     property <BarMode> bar: Plan.bar(self.width, self.height);
@@ -70,18 +71,16 @@ export component AppWindow inherits Window {
     property <bool> np: Nav.screen == "now-playing";
     // The page under Now playing stays drawn while it rises and falls.
     property <string> page: root.np ? Nav.back : Nav.screen;
-    property <length> bar-h: root.np && root.nav != NavMode.bottom ? 0 : Plan.bar-h(self.width, self.height);
     property <length> cw: Plan.content-w(self.width, self.height);
-    property <length> ch: Plan.content-h(self.width, self.height) + (root.np && root.nav != NavMode.bottom ? Plan.bar-h(self.width, self.height) : 0);
+    // What lies under the page; nothing when Now playing took the bar's place.
+    property <length> foot: root.np && root.nav != NavMode.bottom ? 0 : Plan.foot-h(self.width, self.height);
+    property <length> ch: self.height - root.cy - root.foot;
     property <length> cx: root.nav == NavMode.sidebar ? Plan.sidebar-w : root.nav == NavMode.rail ? Plan.rail-w : 0;
     property <length> cy: root.nav == NavMode.top ? Plan.top-h : 0;
     property <bool> short: self.height < Plan.short-h;
-    property <length> inset-top: Plan.inset-top(self.width, self.height);
-    property <length> inset-bottom: Plan.inset-bottom(self.width, self.height);
     property <bool> bottom: root.nav == NavMode.bottom;
     property <bool> pointer: !Plan.phone(self.width, self.height);
-    init => { Plan.top-inset = root.inset-top; Plan.pointer = root.pointer; }
-    changed inset-top => { Plan.top-inset = root.inset-top; }
+    init => { Plan.pointer = root.pointer; }
     changed pointer => { Plan.pointer = root.pointer; }
 
     // Space plays and pauses; arrows step through the queue; Escape closes what is open.
@@ -103,13 +102,13 @@ export component AppWindow inherits Window {
         x: 0;
         y: 0;
         width: Plan.sidebar-w;
-        height: root.height - root.bar-h;
+        height: root.height - root.foot;
     }
     if root.nav == NavMode.rail: Rail {
         x: 0;
         y: 0;
         width: Plan.rail-w;
-        height: root.height - root.bar-h;
+        height: root.height - root.foot;
     }
     if root.nav == NavMode.top: TopTabs {
         x: 0;
@@ -137,9 +136,9 @@ export component AppWindow inherits Window {
 
     if !root.np && !root.bottom: NowPlayingBar {
         x: 0;
-        y: root.height - root.bar-h;
+        y: root.height - root.foot;
         width: root.width;
-        height: root.bar-h;
+        height: Plan.bar-h(root.width, root.height);
         mode: root.bar;
         short: root.short;
     }
@@ -148,10 +147,9 @@ export component AppWindow inherits Window {
         x: 0;
         y: root.height - self.height;
         width: root.width;
-        height: Plan.bar-h(root.width, root.height) + Plan.bottom-h + root.inset-bottom;
+        height: root.foot;
         mini-h: Plan.bar-h(root.width, root.height);
         tabs-h: Plan.bottom-h;
-        inset-bottom: root.inset-bottom;
     }
 
     // Full Now playing rises over the page it was opened from; on a phone it takes the
@@ -162,8 +160,6 @@ export component AppWindow inherits Window {
         height: root.bottom ? root.height : root.height - root.cy;
         cw: root.cw;
         ch: self.height;
-        inset-top: root.bottom ? root.inset-top : 0;
-        inset-bottom: root.bottom ? root.inset-bottom : 0;
         y: root.np ? (root.bottom ? 0 : root.cy) : root.height + 24px;
         visible: self.y < root.height;
         animate y { duration: 280ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
@@ -180,7 +176,7 @@ export component AppWindow inherits Window {
         property <length> pad: Plan.pad(root.cw);
         width: min(root.cw - 2 * self.pad, 480px);
         x: root.cx + self.pad;
-        y: root.height - (root.bottom ? Plan.bar-h(root.width, root.height) + Plan.bottom-h + root.inset-bottom : root.bar-h) - self.height - 8px;
+        y: root.height - root.foot - self.height - 8px;
         background: Theme.raised;
         text: Player.playback-error;
     }
@@ -191,12 +187,12 @@ export component AppWindow inherits Window {
     }
     if Nav.menu == "album": AlbumMenu {
         x: root.nav == NavMode.bottom ? (root.width - self.width) / 2 : root.cx + min(root.cw - self.width - 16px, 420px);
-        y: root.nav == NavMode.bottom ? root.height - Plan.bottom-h - root.inset-bottom - root.bar-h - self.height - 8px : min(root.cy + 350px, root.height - root.bar-h - self.height - 8px);
+        y: root.nav == NavMode.bottom ? root.height - root.foot - self.height - 8px : min(root.cy + 350px, root.height - root.foot - self.height - 8px);
     }
     if Nav.menu == "bar": BarMenu {
         mode: root.bar;
         x: root.width - self.width - 12px;
-        y: root.height - root.bar-h - self.height - 8px;
+        y: root.height - root.foot - self.height - 8px;
     }
 
     // Until the player has a core, the first-run screen takes the whole window.

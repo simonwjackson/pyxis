@@ -204,12 +204,12 @@ export component SearchScreen inherits Rectangle {
     // The box stays put; results scroll under it.
     box := Rectangle {
         y: 0;
-        height: (root.short ? 64px : 80px) + Plan.top-inset;
+        height: root.short ? 64px : 80px;
         background: Theme.canvas;
         SearchBox {
             x: root.pad;
             width: min(root.cw - 2 * root.pad, 640px);
-            y: Plan.top-inset + (parent.height - Plan.top-inset - self.height) / 2;
+            y: (parent.height - self.height) / 2;
         }
     }
 

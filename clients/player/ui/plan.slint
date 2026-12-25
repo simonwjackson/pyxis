@@ -16,24 +16,16 @@ export global Plan {
     out property <length> top-h: 52px;
     out property <length> bottom-h: 68px;
 
-    // A phone-shaped window draws under the status bar and the gesture area; these are
-    // the room it leaves them. Guesses for asama until measured.
-    out property <length> status-h: 0px;
-    out property <length> gesture-h: 8px;
-    // Set by the window from `inset-top`, so pages can pad below the status bar.
-    in-out property <length> top-inset: 0;
+    // How much of the window's bottom edge the shell's own bar (a phone's home pill) covers,
+    // as the compositor reports it (src/desktop/insets.rs). 0 where nothing covers the window.
+    // The top needs none: a phone shell places the window below its status bar.
+    in-out property <length> bottom-inset: 0;
     // Hover feedback only where a pointer is likely; a phone-shaped window is touch.
     // Slint cannot tell touch from mouse here, so this follows the window shape.
     in-out property <bool> pointer: true;
 
     public pure function phone(w: length, h: length) -> bool {
         return self.nav(w, h) == NavMode.bottom && h >= 1.5 * w;
-    }
-    public pure function inset-top(w: length, h: length) -> length {
-        return self.phone(w, h) ? self.status-h : 0;
-    }
-    public pure function inset-bottom(w: length, h: length) -> length {
-        return self.phone(w, h) ? self.gesture-h : 0;
     }
     out property <length> min-cell: 152px;
 
@@ -64,10 +56,10 @@ export global Plan {
         return w;
     }
 
-    public pure function content-h(w: length, h: length) -> length {
-        if (self.nav(w, h) == NavMode.top) { return h - self.top-h - self.bar-h(w, h); }
-        if (self.nav(w, h) == NavMode.bottom) { return h - self.bottom-h - self.inset-bottom(w, h) - self.bar-h(w, h); }
-        return h - self.bar-h(w, h);
+    // Everything under the page: the now-playing bar, the phone's tabs, and the strip the
+    // shell covers. Controls stay above that strip in every nav mode.
+    public pure function foot-h(w: length, h: length) -> length {
+        return self.bar-h(w, h) + (self.nav(w, h) == NavMode.bottom ? self.bottom-h : 0) + self.bottom-inset;
     }
 
     // Page padding scales with the container; spacing yields first.
@@ -93,7 +85,7 @@ export global Plan {
     // Vertical padding yields first when height is scarce.
     public pure function vpad(cw: length, ch: length) -> length {
         if (self.inline-heads(cw, ch)) { return 8px; }
-        return self.top-inset + (cw < 600px ? 16px : 24px);
+        return cw < 600px ? 16px : 24px;
     }
 
     // Library grid: add a column whenever another min-cell fits.

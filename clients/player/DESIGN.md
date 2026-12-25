@@ -56,6 +56,11 @@ Thresholds are named constants there, all guesses until measured on real windows
 | 700 ≤ w < 1100 | nav = rail, bar = medium |
 | w < 700 | nav = bottom bar, bar = mini (above the nav) |
 
+Insets come from the compositor, never from the window's size or the device. A phone shell
+places the window below its status bar, so the top has none. Denial reports the strip its
+home pill covers (`src/desktop/insets.rs` sets `Plan.bottom-inset`); surfaces run on
+through it, controls stay above it, in every nav mode. Without a report it is 0.
+
 Now-playing bar groups, moved whole, tail first:
 1. Track (cover, title, artist): always inline; title truncates.
 2. Transport (previous, play, next): always inline.

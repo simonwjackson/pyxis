@@ -51,8 +51,8 @@ export component FirstRunScreen inherits Rectangle {
     property <bool> failed: root.c == Connection.unreachable || root.c == Connection.error;
     property <length> pad: Plan.pad(root.width);
     property <length> w: min(440px, root.width - 2 * root.pad);
-    // The form sits a third of the way down when there is room, never above the inset.
-    property <length> top: max(Plan.inset-top(root.width, root.height) + 24px, (root.height - col.preferred-height) / 3);
+    // The form sits a third of the way down when there is room.
+    property <length> top: max(24px, (root.height - col.preferred-height) / 3);
     background: Theme.canvas;
 
     // The typed address starts as the saved one, so a retry needs no retyping.
@@ -62,7 +62,7 @@ export component FirstRunScreen inherits Rectangle {
     function sign-in() { if (root.code != "") { Core.submit-pairing-code(root.code); } }
 
     Flickable {
-        content-height: col.preferred-height + root.top + 32px;
+        content-height: col.preferred-height + root.top + 32px + Plan.bottom-inset;
         col := VerticalLayout {
             x: (root.width - root.w) / 2;
             y: root.top;

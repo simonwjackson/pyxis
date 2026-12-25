@@ -18,11 +18,13 @@ in rustPlatform.buildRustPackage {
   version = (lib.importTOML ./Cargo.toml).package.version;
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.unions [ ./Cargo.lock ./Cargo.toml ./build.rs ./src ./ui ./player.svg ./packaging/io.github.simonwjackson.Pyxis.yml ];
+    fileset = lib.fileset.unions [ ./Cargo.lock ./Cargo.toml ./build.rs ./src ./ui ./protocol ./player.svg ./packaging/io.github.simonwjackson.Pyxis.yml ];
   };
   cargoLock.lockFile = ./Cargo.lock;
   nativeBuildInputs = [ pkg-config cmake makeWrapper ];
   buildInputs = runtime;
+  # The tests open libwayland at run time, as winit does.
+  preCheck = "export LD_LIBRARY_PATH=${lib.makeLibraryPath runtime}";
   postInstall = ''
     install -Dm644 ${desktop}/share/applications/${appId}.desktop \
       $out/share/applications/${appId}.desktop
